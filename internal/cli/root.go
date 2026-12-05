@@ -21,7 +21,7 @@ func Main(version string) {
 		SilenceErrors: true,
 	}
 	root.PersistentFlags().BoolVar(&jsonOutput, "json", false, "output JSON")
-	root.AddCommand(providerCmd(), keyCmd(), tokenCmd())
+	root.AddCommand(providerCmd(), keyCmd(), agentCmd(), tokenCmd())
 
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)

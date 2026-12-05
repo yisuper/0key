@@ -81,15 +81,15 @@ func TestAgentPerInstanceGatewayKeyAndModelRef(t *testing.T) {
 	keyID := d.FindProvider("openrouter").FindKey("main").ID
 
 	// Same Name with different Profiles is allowed; (Name, Profile) must be unique.
-	a1, err := d.AddAgent("dsh", AgentDSH, "/home/u/.dsh", "web")
+	a1, err := d.AddAgent("dsh", AgentDSH, "/home/u/.dsh", "web", AgentSourceScanned)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a2, err := d.AddAgent("dsh", AgentDSH, "/home/u/.dsh", "desktop")
+	a2, err := d.AddAgent("dsh", AgentDSH, "/home/u/.dsh", "desktop", AgentSourceScanned)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.AddAgent("dsh", AgentDSH, "/home/u/.dsh", "web"); err == nil {
+	if _, err := d.AddAgent("dsh", AgentDSH, "/home/u/.dsh", "web", AgentSourceScanned); err == nil {
 		t.Fatal("duplicate (name, profile) accepted")
 	}
 	// Model IDs containing '/' work safely with structured ModelRef.
@@ -182,6 +182,107 @@ func TestResolveDir(t *testing.T) {
 func TestMask(t *testing.T) {
 	if got := Mask("sk-1234567890abcd"); got != "sk-****abcd" {
 		t.Fatalf("Mask = %q", got)
+	}
+	if got := Mask("0key-1234567890abcdef"); got != "0key-****cdef" {
+		t.Fatalf("Mask gateway key = %q", got)
+	}
+}
+
+func TestAgentOperationsAndModelBinding(t *testing.T) {
+	t.Setenv("AGENT_0KEY_HOME", t.TempDir())
+	s, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _ := s.Load()
+	_ = d.AddProvider("anyrouter", "https://anyrouter.example")
+	_, _ = d.AddKey("anyrouter", "main", "claude", "sk-1234567890123456")
+	k := d.FindProvider("anyrouter").FindKey("main")
+	k.Models = []Model{
+		{ID: "claude-sonnet-5-5", Protocols: []Protocol{ProtoAnthropic}, Enabled: true},
+		{ID: "gpt-6.1-sol", Protocols: []Protocol{ProtoResponses}, Enabled: true},
+		{ID: "claude-haiku-5-5", Protocols: []Protocol{ProtoAnthropic}, Enabled: false},
+	}
+
+	cc, err := d.AddAgent("claude-code", AgentClaudeCode, "/tmp/cc", "", AgentSourceScanned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manual, err := d.AddAgent("custom-cc", AgentClaudeCode, "", "", AgentSourceManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Gateway key rotate & custom set
+	k1, err := s.EnsureGatewayKey(cc.GatewayKeyRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k2, err := s.RotateGatewayKey(cc.GatewayKeyRef)
+	if err != nil || k2 == k1 {
+		t.Fatalf("RotateGatewayKey failed: %q vs %q, err=%v", k1, k2, err)
+	}
+	if err := s.SetGatewayKey(cc.GatewayKeyRef, "0key-custom-secret-value-1234"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetSecret(cc.GatewayKeyRef); got != "0key-custom-secret-value-1234" {
+		t.Fatalf("custom gateway key = %q", got)
+	}
+
+	// Hide scanned ok, hide manual fails
+	if err := d.SetAgentHidden(cc.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if !d.FindAgent(cc.ID).Hidden {
+		t.Fatal("expected scanned agent hidden")
+	}
+	if err := d.SetAgentHidden(manual.ID, true); err == nil {
+		t.Fatal("expected hiding manual agent to fail")
+	}
+	// Enable unhides
+	if err := d.SetAgentManaged(cc.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if d.FindAgent(cc.ID).Hidden || !d.FindAgent(cc.ID).Managed {
+		t.Fatal("expected enable to unhide and mark managed")
+	}
+
+	// Rename preserves ID and GatewayKeyRef
+	if err := d.RenameAgent("claude-code", "cc-work"); err != nil {
+		t.Fatal(err)
+	}
+	if a := d.FindAgent("cc-work"); a == nil || a.ID != cc.ID || a.GatewayKeyRef != cc.GatewayKeyRef {
+		t.Fatalf("rename broke identity: %+v", a)
+	}
+
+	// Model resolution and protocol filtering
+	sonnetRef, _, _, _, err := d.ResolveModelRef("anyrouter/claude-sonnet-5-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gptRef, _, _, _, err := d.ResolveModelRef("anyrouter/main/gpt-6.1-sol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	haikuRef, _, _, _, err := d.ResolveModelRef("anyrouter/claude-haiku-5-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := d.SetAgentDefaultModel("cc-work", sonnetRef); err != nil {
+		t.Fatalf("expected anthropic model accepted for claude-code: %v", err)
+	}
+	if err := d.AddAgentModel("cc-work", gptRef); err == nil {
+		t.Fatal("expected responses-only model rejected for claude-code")
+	}
+	if err := d.AddAgentModel("cc-work", haikuRef); err == nil {
+		t.Fatal("expected disabled model rejected for claude-code")
+	}
+	if err := d.RemoveAgentModel("cc-work", sonnetRef); err != nil {
+		t.Fatal(err)
+	}
+	if d.FindAgent("cc-work").DefaultModel != nil || len(d.FindAgent("cc-work").Models) != 0 {
+		t.Fatalf("expected default and models cleared: %+v", d.FindAgent("cc-work"))
 	}
 }
 

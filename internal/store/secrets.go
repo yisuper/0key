@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"strings"
 )
 
 // Secrets are kept apart from data.json, in secrets.json (mode 0600).
@@ -56,15 +57,42 @@ func (s *Store) EnsureGatewayKey(ref string) (string, error) {
 	if v, err := s.GetSecret(ref); err == nil {
 		return v, nil
 	}
-	b := make([]byte, 24)
-	if _, err := rand.Read(b); err != nil {
+	return s.RotateGatewayKey(ref)
+}
+
+// RotateGatewayKey generates and persists a brand-new gateway key under ref.
+func (s *Store) RotateGatewayKey(ref string) (string, error) {
+	if ref == "" {
+		return "", fmt.Errorf("gateway key ref must not be empty")
+	}
+	key, err := generateGatewayKey()
+	if err != nil {
 		return "", err
 	}
-	key := "0key-" + hex.EncodeToString(b)
 	if err := s.SetSecret(ref, key); err != nil {
 		return "", err
 	}
 	return key, nil
+}
+
+// SetGatewayKey persists a user-supplied gateway key under ref.
+func (s *Store) SetGatewayKey(ref, value string) error {
+	if ref == "" {
+		return fmt.Errorf("gateway key ref must not be empty")
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fmt.Errorf("gateway key must not be empty")
+	}
+	return s.SetSecret(ref, value)
+}
+
+func generateGatewayKey() (string, error) {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return "0key-" + hex.EncodeToString(b), nil
 }
 
 // newID generates a prefixed random identifier such as "prv_a1b2c3d4e5f67890".
@@ -76,10 +104,13 @@ func newID(prefix string) (string, error) {
 	return prefix + "_" + hex.EncodeToString(b), nil
 }
 
-// Mask shows a secret as sk-****abcd.
+// Mask shows a secret as sk-****abcd (or 0key-****abcd for gateway keys).
 func Mask(secret string) string {
 	if len(secret) <= 16 {
 		return "****"
+	}
+	if strings.HasPrefix(secret, "0key-") {
+		return "0key-****" + secret[len(secret)-4:]
 	}
 	return secret[:3] + "****" + secret[len(secret)-4:]
 }

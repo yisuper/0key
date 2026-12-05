@@ -199,9 +199,22 @@ func (d *Data) RemoveKey(provider, name string) (string, error) {
 	return ref, nil
 }
 
+// FindAgentByTypePathProfile looks up an existing agent instance by its
+// discovered identity (Type, ConfigPath, Profile).
+func (d *Data) FindAgentByTypePathProfile(agentType AgentType, configPath, profile string) *AgentConfig {
+	for i := range d.Agents {
+		if d.Agents[i].Type == agentType &&
+			d.Agents[i].ConfigPath == configPath &&
+			d.Agents[i].Profile == profile {
+			return &d.Agents[i]
+		}
+	}
+	return nil
+}
+
 // AddAgent registers a new agent instance with its own immutable ID and
 // dedicated gateway key reference. (Name, Profile) must be unique.
-func (d *Data) AddAgent(name string, agentType AgentType, configDir, profile string) (AgentConfig, error) {
+func (d *Data) AddAgent(name string, agentType AgentType, configPath, profile string, source AgentSource) (AgentConfig, error) {
 	if err := checkName(name); err != nil {
 		return AgentConfig{}, err
 	}
@@ -219,6 +232,9 @@ func (d *Data) AddAgent(name string, agentType AgentType, configDir, profile str
 		}
 		return AgentConfig{}, fmt.Errorf("agent %q already exists", name)
 	}
+	if source == "" {
+		source = AgentSourceManual
+	}
 	id, err := newID("agt")
 	if err != nil {
 		return AgentConfig{}, err
@@ -227,12 +243,75 @@ func (d *Data) AddAgent(name string, agentType AgentType, configDir, profile str
 		ID:            id,
 		Name:          name,
 		Type:          agentType,
-		ConfigDir:     configDir,
+		ConfigPath:    configPath,
 		Profile:       profile,
+		Source:        source,
 		GatewayKeyRef: "gateway:" + id,
 	}
 	d.Agents = append(d.Agents, cfg)
 	return cfg, nil
+}
+
+// RenameAgent updates an agent's human-friendly name without changing its
+// immutable ID or gateway key reference.
+func (d *Data) RenameAgent(idOrRef, newName string) error {
+	if err := checkName(newName); err != nil {
+		return err
+	}
+	a := d.FindAgent(idOrRef)
+	if a == nil {
+		return fmt.Errorf("agent %q not found", idOrRef)
+	}
+	if a.Name == newName {
+		return nil
+	}
+	if existing := d.FindAgentByNameProfile(newName, a.Profile); existing != nil && existing.ID != a.ID {
+		if a.Profile != "" {
+			return fmt.Errorf("agent %s/%s already exists", newName, a.Profile)
+		}
+		return fmt.Errorf("agent %q already exists", newName)
+	}
+	a.Name = newName
+	return nil
+}
+
+// SetAgentConfigPath sets (or clears when empty) an agent's config file path.
+func (d *Data) SetAgentConfigPath(idOrRef, configPath string) error {
+	a := d.FindAgent(idOrRef)
+	if a == nil {
+		return fmt.Errorf("agent %q not found", idOrRef)
+	}
+	a.ConfigPath = configPath
+	return nil
+}
+
+// SetAgentManaged marks an agent as managed or unmanaged.
+func (d *Data) SetAgentManaged(idOrRef string, managed bool) error {
+	a := d.FindAgent(idOrRef)
+	if a == nil {
+		return fmt.Errorf("agent %q not found", idOrRef)
+	}
+	a.Managed = managed
+	if managed {
+		a.Hidden = false
+	}
+	return nil
+}
+
+// SetAgentHidden hides or unhides a discovered agent.
+func (d *Data) SetAgentHidden(idOrRef string, hidden bool) error {
+	a := d.FindAgent(idOrRef)
+	if a == nil {
+		return fmt.Errorf("agent %q not found", idOrRef)
+	}
+	if hidden && a.IsManual() {
+		return fmt.Errorf("manual agent %q cannot be hidden; use `agent rm` to remove it", a.Ref())
+	}
+	a.Hidden = hidden
+	if hidden {
+		a.Managed = false
+	}
+	return nil
 }
 
 // RemoveAgent removes an agent by ID or name and returns its gateway key ref.
@@ -245,6 +324,160 @@ func (d *Data) RemoveAgent(idOrName string) (string, error) {
 	agentID := a.ID
 	d.Agents = slices.DeleteFunc(d.Agents, func(x AgentConfig) bool { return x.ID == agentID })
 	return ref, nil
+}
+
+// ResolveModelRef resolves a user-supplied model specification into a ModelRef.
+// Accepted formats:
+//   - <key_id>/<model_id>
+//   - <provider>/<key>/<model_id>
+//   - <provider>/<model_id> (when unambiguous across the provider's keys)
+func (d *Data) ResolveModelRef(spec string) (ModelRef, *Provider, *Key, *Model, error) {
+	spec = strings.TrimSpace(spec)
+	first, rest, ok := strings.Cut(spec, "/")
+	if !ok || first == "" || rest == "" {
+		return ModelRef{}, nil, nil, nil, fmt.Errorf("invalid model %q: expected <provider>/<model> or <provider>/<key>/<model>", spec)
+	}
+
+	// 1. Try immutable key ID: <key_id>/<model_id>
+	if p, k := d.FindKeyByID(first); k != nil {
+		if m := findModel(k, rest); m != nil {
+			return ModelRef{KeyID: k.ID, ModelID: m.ID}, p, k, m, nil
+		}
+		return ModelRef{}, nil, nil, nil, fmt.Errorf("model %q not found in key %s/%s", rest, p.Name, k.Name)
+	}
+
+	p := d.FindProvider(first)
+	if p == nil {
+		return ModelRef{}, nil, nil, nil, fmt.Errorf("provider %q not found", first)
+	}
+
+	// 2. Try <provider>/<key>/<model_id>
+	if kname, modelID, hasSlash := strings.Cut(rest, "/"); hasSlash && kname != "" && modelID != "" {
+		if k := p.FindKey(kname); k != nil {
+			if m := findModel(k, modelID); m != nil {
+				return ModelRef{KeyID: k.ID, ModelID: m.ID}, p, k, m, nil
+			}
+			return ModelRef{}, nil, nil, nil, fmt.Errorf("model %q not found in key %s/%s", modelID, p.Name, k.Name)
+		}
+	}
+
+	// 3. Try <provider>/<model_id> across keys of p (preferring enabled matches).
+	type match struct {
+		key   *Key
+		model *Model
+	}
+	var allMatches, enabledMatches []match
+	for i := range p.Keys {
+		k := &p.Keys[i]
+		if m := findModel(k, rest); m != nil {
+			allMatches = append(allMatches, match{key: k, model: m})
+			if m.Enabled {
+				enabledMatches = append(enabledMatches, match{key: k, model: m})
+			}
+		}
+	}
+	candidates := enabledMatches
+	if len(candidates) == 0 {
+		candidates = allMatches
+	}
+	if len(candidates) == 0 {
+		return ModelRef{}, nil, nil, nil, fmt.Errorf("model %q not found in provider %q", rest, p.Name)
+	}
+	if len(candidates) > 1 {
+		var keyNames []string
+		for _, c := range candidates {
+			keyNames = append(keyNames, p.Name+"/"+c.key.Name+"/"+c.model.ID)
+		}
+		return ModelRef{}, nil, nil, nil, fmt.Errorf("model %q matches multiple keys in %q; specify one of: %s", rest, p.Name, strings.Join(keyNames, ", "))
+	}
+	m := candidates[0]
+	return ModelRef{KeyID: m.key.ID, ModelID: m.model.ID}, p, m.key, m.model, nil
+}
+
+// FormatModelRef renders a ModelRef as "<provider>/<key>/<model_id>", falling
+// back to "<key_id>/<model_id>" if the owning key no longer exists.
+func (d *Data) FormatModelRef(ref ModelRef) string {
+	p, k := d.FindKeyByID(ref.KeyID)
+	if p == nil || k == nil {
+		return ref.KeyID + "/" + ref.ModelID
+	}
+	if len(p.Keys) == 1 {
+		return p.Name + "/" + ref.ModelID
+	}
+	return p.Name + "/" + k.Name + "/" + ref.ModelID
+}
+
+// AddAgentModel adds an enabled, protocol-compatible model to an agent's model list.
+func (d *Data) AddAgentModel(idOrRef string, ref ModelRef) error {
+	a := d.FindAgent(idOrRef)
+	if a == nil {
+		return fmt.Errorf("agent %q not found", idOrRef)
+	}
+	if err := d.validateAgentModel(a, ref); err != nil {
+		return err
+	}
+	if !slices.Contains(a.Models, ref) {
+		a.Models = append(a.Models, ref)
+	}
+	return nil
+}
+
+// RemoveAgentModel removes a model from an agent's model list and clears
+// DefaultModel if it pointed to the removed model.
+func (d *Data) RemoveAgentModel(idOrRef string, ref ModelRef) error {
+	a := d.FindAgent(idOrRef)
+	if a == nil {
+		return fmt.Errorf("agent %q not found", idOrRef)
+	}
+	a.Models = slices.DeleteFunc(a.Models, func(x ModelRef) bool { return x == ref })
+	if a.DefaultModel != nil && *a.DefaultModel == ref {
+		a.DefaultModel = nil
+	}
+	return nil
+}
+
+// SetAgentDefaultModel sets an agent's default model (also ensuring it is in Models).
+func (d *Data) SetAgentDefaultModel(idOrRef string, ref ModelRef) error {
+	a := d.FindAgent(idOrRef)
+	if a == nil {
+		return fmt.Errorf("agent %q not found", idOrRef)
+	}
+	if err := d.validateAgentModel(a, ref); err != nil {
+		return err
+	}
+	r := ref
+	a.DefaultModel = &r
+	if !slices.Contains(a.Models, ref) {
+		a.Models = append(a.Models, ref)
+	}
+	return nil
+}
+
+func (d *Data) validateAgentModel(a *AgentConfig, ref ModelRef) error {
+	p, k := d.FindKeyByID(ref.KeyID)
+	if p == nil || k == nil {
+		return fmt.Errorf("key %q not found", ref.KeyID)
+	}
+	m := findModel(k, ref.ModelID)
+	if m == nil {
+		return fmt.Errorf("model %q not found in key %s/%s", ref.ModelID, p.Name, k.Name)
+	}
+	if !m.Enabled {
+		return fmt.Errorf("model %s/%s/%s is not enabled (enable it with `key models %s/%s --enable %s`)", p.Name, k.Name, m.ID, p.Name, k.Name, m.ID)
+	}
+	if !a.Type.SupportsModel(*m) {
+		return fmt.Errorf("model %q (protocols: %v) is not compatible with %s (allowed: %v)", m.ID, m.Protocols, a.Type, a.Type.AllowedProtocols())
+	}
+	return nil
+}
+
+func findModel(k *Key, modelID string) *Model {
+	for i := range k.Models {
+		if k.Models[i].ID == modelID {
+			return &k.Models[i]
+		}
+	}
+	return nil
 }
 
 // SetModelsEnabled turns models on or off for a key. Unknown model IDs are an error.

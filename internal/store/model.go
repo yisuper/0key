@@ -36,6 +36,38 @@ var KnownAgentTypes = []AgentType{
 	AgentDSH,
 }
 
+// AllowedProtocols returns the wire protocols natively supported by this agent type.
+func (t AgentType) AllowedProtocols() []Protocol {
+	switch t {
+	case AgentClaudeCode:
+		return []Protocol{ProtoAnthropic}
+	case AgentCodex:
+		return []Protocol{ProtoResponses}
+	case AgentOpenCode, AgentPi, AgentDSH:
+		return []Protocol{ProtoAnthropic, ProtoResponses, ProtoChat}
+	default:
+		return nil
+	}
+}
+
+// SupportsModel reports whether an agent of this type can use model m based on its protocols.
+func (t AgentType) SupportsModel(m Model) bool {
+	for _, p := range t.AllowedProtocols() {
+		if m.HasProtocol(p) {
+			return true
+		}
+	}
+	return false
+}
+
+// AgentSource records whether an agent instance was discovered by auto-scan or added manually.
+type AgentSource string
+
+const (
+	AgentSourceScanned AgentSource = "scanned"
+	AgentSourceManual  AgentSource = "manual"
+)
+
 type Provider struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
@@ -96,13 +128,20 @@ type AgentConfig struct {
 	ID            string              `json:"id"`
 	Name          string              `json:"name"`
 	Type          AgentType           `json:"type"`
-	ConfigDir     string              `json:"config_dir"`
+	ConfigPath    string              `json:"config_path,omitempty"`
 	Profile       string              `json:"profile,omitempty"`
+	Source        AgentSource         `json:"source,omitempty"`
 	Managed       bool                `json:"managed"`
+	Hidden        bool                `json:"hidden,omitempty"`
 	GatewayKeyRef string              `json:"gateway_key_ref,omitempty"`
 	DefaultModel  *ModelRef           `json:"default_model,omitempty"`
 	Models        []ModelRef          `json:"models,omitempty"`
 	TierMap       map[string]ModelRef `json:"tier_map,omitempty"`
+}
+
+// IsManual reports whether the agent instance was added manually by the user.
+func (a AgentConfig) IsManual() bool {
+	return a.Source == AgentSourceManual
 }
 
 // Ref returns "name/profile" when Profile is set, or "name" otherwise.

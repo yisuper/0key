@@ -3,3 +3,4 @@ bin/
 frontend/node_modules/
 frontend/dist/
 build/bin/
+ui/node_modules

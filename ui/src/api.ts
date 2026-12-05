@@ -1,0 +1,195 @@
+export interface ModelRef {
+  key_id: string
+  model_id: string
+}
+
+export interface ModelItem {
+  id: string
+  protocols: string[]
+  context_window?: number
+  max_tokens?: number
+  reasoning?: boolean
+  input?: string[]
+  enabled: boolean
+}
+
+export interface KeyItem {
+  id: string
+  name: string
+  group?: string
+  secret_ref: string
+  last4: string
+  models: ModelItem[]
+}
+
+export interface ProviderItem {
+  id: string
+  name: string
+  url: string
+  keys: KeyItem[]
+  is_new?: boolean
+}
+
+export interface AgentItem {
+  id: string
+  name: string
+  type: string
+  config_path?: string
+  profile?: string
+  source?: string
+  managed: boolean
+  hidden?: boolean
+  default_model?: ModelRef
+  models?: ModelRef[]
+  tier_map?: Record<string, ModelRef>
+  default_model_display?: string
+  allowed_protocols: string[]
+  gateway_key_masked?: string
+  issues_count: number
+}
+
+export interface DoctorIssue {
+  severity: 'error' | 'warning'
+  code: string
+  message: string
+  fix?: string
+}
+
+export interface DoctorReport {
+  agent_id: string
+  agent_name: string
+  type: string
+  issues: DoctorIssue[]
+}
+
+export interface ActivityEntry {
+  id: number
+  timestamp: string
+  agent_id: string
+  agent_name: string
+  model: string
+  provider_name?: string
+  key_name?: string
+  protocol: string
+  status_code: number
+  latency_ms: number
+  input_tokens?: number
+  output_tokens?: number
+  error?: string
+}
+
+export interface HistoryEntry {
+  id: string
+  timestamp: string
+  agent_id: string
+  agent_name: string
+  action: string
+  summary?: string
+  files: { path: string; existed: boolean }[]
+}
+
+export interface StatusResponse {
+  gateway: {
+    running: boolean
+    port: number
+    health?: {
+      pid: number
+      port: number
+      uptime_sec: number
+      stats: {
+        today_requests: number
+        today_errors: number
+        error_rate: number
+        p50_latency_ms: number
+      }
+    }
+  }
+  settings: {
+    gateway_port: number
+    gateway_disabled: boolean
+    show_gateway_page: boolean
+  }
+  capabilities: {
+    is_desktop: boolean
+    allow_key_access: boolean
+  }
+}
+
+export class APIError extends Error {
+  status: number
+  code?: string
+  hint?: string
+  constructor(status: number, message: string, code?: string, hint?: string) {
+    super(message)
+    this.status = status
+    this.code = code
+    this.hint = hint
+  }
+}
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    ...init,
+  })
+  const text = await res.text()
+  const data = text ? JSON.parse(text) : {}
+  if (!res.ok) {
+    throw new APIError(res.status, data.error || res.statusText, data.code, data.hint)
+  }
+  return data as T
+}
+
+export const api = {
+  login: (key: string) => req<{ ok: boolean }>('/0key/auth/login', { method: 'POST', body: JSON.stringify({ key }) }),
+  status: () => req<StatusResponse>('/0key/api/status'),
+  updateSettings: (body: Partial<StatusResponse['settings']>) =>
+    req('/0key/api/settings', { method: 'PATCH', body: JSON.stringify(body) }),
+
+  providers: () => req<{ providers: ProviderItem[] }>('/0key/api/providers'),
+  addProvider: (name: string, url: string) =>
+    req<ProviderItem>('/0key/api/providers', { method: 'POST', body: JSON.stringify({ name, url }) }),
+  deleteProvider: (id: string) => req(`/0key/api/providers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  syncProvider: (id: string) => req(`/0key/api/providers/${encodeURIComponent(id)}/sync`, { method: 'POST' }),
+  addKey: (provId: string, name: string, group: string, secret: string) =>
+    req<KeyItem>(`/0key/api/providers/${encodeURIComponent(provId)}/keys`, {
+      method: 'POST',
+      body: JSON.stringify({ name, group, secret }),
+    }),
+  deleteKey: (provId: string, keyId: string) =>
+    req(`/0key/api/providers/${encodeURIComponent(provId)}/keys/${encodeURIComponent(keyId)}`, { method: 'DELETE' }),
+  getKeySecret: (keyId: string) => req<{ secret: string }>(`/0key/api/keys/${encodeURIComponent(keyId)}/secret`),
+  updateKeyModels: (keyId: string, body: { enable?: string[]; disable?: string[]; protocols?: Record<string, string[]> }) =>
+    req<KeyItem>(`/0key/api/keys/${encodeURIComponent(keyId)}/models`, { method: 'PATCH', body: JSON.stringify(body) }),
+
+  agents: () => req<{ agents: AgentItem[] }>('/0key/api/agents'),
+  scanAgents: () => req('/0key/api/agents/scan', { method: 'POST' }),
+  addAgent: (body: { type: string; name: string; profile?: string; config_path?: string }) =>
+    req<AgentItem>('/0key/api/agents', { method: 'POST', body: JSON.stringify(body) }),
+  updateAgent: (id: string, body: Record<string, unknown>) =>
+    req<{ agent: AgentItem; apply_result?: { backup_id?: string; needs_restart?: boolean } }>(
+      `/0key/api/agents/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(body) },
+    ),
+  deleteAgent: (id: string) => req(`/0key/api/agents/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  copyModels: (srcId: string, targetIds: string[]) =>
+    req(`/0key/api/agents/${encodeURIComponent(srcId)}/copy-models`, {
+      method: 'POST',
+      body: JSON.stringify({ target_ids: targetIds }),
+    }),
+  getAgentGatewayKey: (id: string) => req<{ gateway_key: string }>(`/0key/api/agents/${encodeURIComponent(id)}/gateway-key`),
+  rotateAgentGatewayKey: (id: string) => req<{ gateway_key_masked: string }>(`/0key/api/agents/${encodeURIComponent(id)}/rotate-key`, { method: 'POST' }),
+  doctorAgent: (id: string) => req<DoctorReport>(`/0key/api/agents/${encodeURIComponent(id)}/doctor`),
+
+  history: (agentId?: string) => req<{ history: HistoryEntry[] }>(`/0key/api/history${agentId ? `?agent=${encodeURIComponent(agentId)}` : ''}`),
+  restoreHistory: (id: string) => req(`/0key/api/history/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
+
+  activity: (agent?: string, errorsOnly?: boolean) => {
+    const p = new URLSearchParams()
+    if (agent) p.set('agent', agent)
+    if (errorsOnly) p.set('errors', '1')
+    const qs = p.toString()
+    return req<{ entries: ActivityEntry[] }>(`/0key/api/activity${qs ? `?${qs}` : ''}`)
+  },
+}

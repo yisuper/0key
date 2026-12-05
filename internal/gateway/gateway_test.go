@@ -1,0 +1,231 @@
+package gateway
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/agent-0key/agent-0key/internal/store"
+)
+
+func setupTestGateway(t *testing.T, upstreamURL string) (*store.Store, *Gateway, string) {
+	t.Helper()
+	dir := t.TempDir()
+	s := &store.Store{Dir: dir}
+	d := &store.Data{Version: 1, GatewayPort: 4100}
+
+	if err := d.AddProvider("acme", upstreamURL); err != nil {
+		t.Fatal(err)
+	}
+	keyRef, err := d.AddKey("acme", "main", "default", "sk-real-upstream-secret-1234")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSecret(keyRef, "sk-real-upstream-secret-1234"); err != nil {
+		t.Fatal(err)
+	}
+	p := d.FindProvider("acme")
+	k := p.FindKey("main")
+	k.Models = []store.Model{
+		{ID: "claude-sonnet-4-5", Protocols: []store.Protocol{store.ProtoAnthropic}, ContextWindow: 200000, MaxTokens: 16384, Reasoning: true, Input: []string{"text", "image"}, Enabled: true},
+		{ID: "gpt-5.4", Protocols: []store.Protocol{store.ProtoResponses}, ContextWindow: 400000, MaxTokens: 32768, Reasoning: true, Input: []string{"text", "image"}, Enabled: true},
+		{ID: "deepseek-chat", Protocols: []store.Protocol{store.ProtoChat}, ContextWindow: 128000, MaxTokens: 8192, Enabled: true},
+	}
+
+	agt, err := d.AddAgent("opencode", store.AgentOpenCode, "", "", store.AgentSourceManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetAgentManaged(agt.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range k.Models {
+		if err := d.AddAgentModel(agt.ID, store.ModelRef{KeyID: k.ID, ModelID: m.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.SetAgentDefaultModel(agt.ID, store.ModelRef{KeyID: k.ID, ModelID: "claude-sonnet-4-5"}); err != nil {
+		t.Fatal(err)
+	}
+	gwToken, err := s.EnsureGatewayKey(agt.GatewayKeyRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(d); err != nil {
+		t.Fatal(err)
+	}
+
+	gw := New(s, Options{Port: 4100})
+	return s, gw, gwToken
+}
+
+func TestGatewayProxyAllProtocolsAndSSE(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/messages":
+			if r.Header.Get("x-api-key") != "sk-real-upstream-secret-1234" {
+				t.Errorf("expected real x-api-key, got %q", r.Header.Get("x-api-key"))
+			}
+			if r.Header.Get("Authorization") != "" {
+				t.Errorf("expected no Authorization header for anthropic, got %q", r.Header.Get("Authorization"))
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"msg_1","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":12,"output_tokens":5}}`))
+		case "/v1/responses":
+			if r.Header.Get("Authorization") != "Bearer sk-real-upstream-secret-1234" {
+				t.Errorf("expected Bearer real key, got %q", r.Header.Get("Authorization"))
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			flusher, _ := w.(http.Flusher)
+			fmt.Fprintln(w, `data: {"type":"response.output_text.delta","delta":"hel"}`)
+			fmt.Fprintln(w)
+			flusher.Flush()
+			fmt.Fprintln(w, `data: {"type":"response.completed","response":{"usage":{"input_tokens":20,"output_tokens":7}}}`)
+			fmt.Fprintln(w)
+			flusher.Flush()
+		case "/v1/chat/completions":
+			if r.Header.Get("Authorization") != "Bearer sk-real-upstream-secret-1234" {
+				t.Errorf("expected Bearer real key, got %q", r.Header.Get("Authorization"))
+			}
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["model"] != "deepseek-chat" {
+				t.Errorf("expected rewritten model deepseek-chat, got %v", body["model"])
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"chat_1","choices":[],"usage":{"prompt_tokens":30,"completion_tokens":9}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	_, gw, token := setupTestGateway(t, upstream.URL)
+	ts := httptest.NewServer(gw.Handler())
+	defer ts.Close()
+
+	// 1. Health check
+	resp, err := http.Get(ts.URL + "/0key/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("health status = %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// 2. Unauthorized request
+	req, _ := http.NewRequest("POST", ts.URL+"/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-5"}`))
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// 3. Anthropic pass-through
+	req, _ = http.NewRequest("POST", ts.URL+"/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-5"}`))
+	req.Header.Set("x-api-key", token)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("anthropic status = %d: %s", resp.StatusCode, b)
+	}
+	resp.Body.Close()
+
+	// 4. Responses SSE pass-through
+	req, _ = http.NewRequest("POST", ts.URL+"/v1/responses", strings.NewReader(`{"model":"gpt-5.4","stream":true}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sseBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !bytes.Contains(sseBody, []byte("response.completed")) {
+		t.Fatalf("responses SSE failed: status=%d body=%s", resp.StatusCode, sseBody)
+	}
+
+	// 5. Chat completions with qualified model name (should rewrite to upstream ID)
+	req, _ = http.NewRequest("POST", ts.URL+"/v1/chat/completions", strings.NewReader(`{"model":"acme/deepseek-chat"}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("chat status = %d: %s", resp.StatusCode, b)
+	}
+	resp.Body.Close()
+
+	// 6. Protocol mismatch must be rejected (no protocol translation)
+	req, _ = http.NewRequest("POST", ts.URL+"/v1/messages", strings.NewReader(`{"model":"gpt-5.4"}`))
+	req.Header.Set("x-api-key", token)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for protocol mismatch, got %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// 7. GET /v1/models
+	req, _ = http.NewRequest("GET", ts.URL+"/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var modelsResp struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&modelsResp)
+	resp.Body.Close()
+	if len(modelsResp.Data) != 3 {
+		t.Fatalf("expected 3 models, got %d", len(modelsResp.Data))
+	}
+
+	// 8. GET /0key/catalog/opencode
+	resp, err = http.Get(ts.URL + "/0key/catalog/opencode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var catResp struct {
+		Models []catalogModel `json:"models"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&catResp)
+	resp.Body.Close()
+	if len(catResp.Models) != 3 {
+		t.Fatalf("expected 3 catalog models, got %d", len(catResp.Models))
+	}
+
+	// 9. Verify activity log & token sniffing
+	entries := gw.Activity().List(ActivityFilter{})
+	if len(entries) != 4 { // 3 ok + 1 protocol mismatch
+		t.Fatalf("expected 4 activity entries, got %d", len(entries))
+	}
+	// Newest-first: [0]=mismatch, [1]=chat(30/9), [2]=responses(20/7), [3]=anthropic(12/5)
+	if entries[1].InputTokens != 30 || entries[1].OutputTokens != 9 {
+		t.Errorf("chat tokens = %d/%d, want 30/9", entries[1].InputTokens, entries[1].OutputTokens)
+	}
+	if entries[2].InputTokens != 20 || entries[2].OutputTokens != 7 {
+		t.Errorf("responses SSE tokens = %d/%d, want 20/7", entries[2].InputTokens, entries[2].OutputTokens)
+	}
+	if entries[3].InputTokens != 12 || entries[3].OutputTokens != 5 {
+		t.Errorf("anthropic tokens = %d/%d, want 12/5", entries[3].InputTokens, entries[3].OutputTokens)
+	}
+}

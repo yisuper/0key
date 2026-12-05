@@ -143,6 +143,35 @@ func planDSH(c adapterContext) ([]FileChange, bool, error) {
 	cfgMap["providers"] = providersMap
 	entries[idx]["config"] = cfgMap
 
+	// Also set default model selection if configured.
+	if def := c.defaultModel(); def != nil {
+		defProvider := "0key-" + string(def.Model.PrimaryProtocol())
+		defModelID := def.ExposedID
+		if c.direct {
+			defProvider = fmt.Sprintf("0key-%s-%s-%s", def.Provider.Name, def.Key.Name, def.Model.PrimaryProtocol())
+			defModelID = def.Model.ID
+		}
+		defIdx := -1
+		for i, e := range entries {
+			if id, _ := e["id"].(string); id == "agent-default-model" {
+				defIdx = i
+				break
+			}
+		}
+		defEntry := map[string]any{
+			"id": "agent-default-model",
+			"config": map[string]any{
+				"provider": defProvider,
+				"model":    defModelID,
+			},
+		}
+		if defIdx == -1 {
+			entries = append(entries, defEntry)
+		} else {
+			entries[defIdx] = defEntry
+		}
+	}
+
 	patchOut, err := yaml.Marshal(entries)
 	if err != nil {
 		return nil, false, err
@@ -236,7 +265,13 @@ func buildDSHModels(ms []resolvedModel, useUpstreamID bool) []map[string]any {
 			"input":         inputs,
 		}
 		if m.Model.Reasoning {
-			item["reasoningEfforts"] = []string{"low", "medium", "high"}
+			item["reasoningEfforts"] = map[string]string{
+				"low":    "low",
+				"medium": "medium",
+				"high":   "high",
+			}
+		} else {
+			item["reasoningEfforts"] = false
 		}
 		out = append(out, item)
 	}

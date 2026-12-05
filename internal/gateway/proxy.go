@@ -292,6 +292,7 @@ type catalogModel struct {
 	ID                         string                  `json:"id"`
 	DisplayName                string                  `json:"display_name"`
 	Description                *string                 `json:"description"`
+	BaseInstructions           string                  `json:"base_instructions"`
 	SupportedReasoningLevels   []any                   `json:"supported_reasoning_levels"`
 	ShellType                  string                  `json:"shell_type"`
 	Visibility                 string                  `json:"visibility"`

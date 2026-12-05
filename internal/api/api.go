@@ -1,0 +1,1276 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/agent-0key/agent-0key/internal/agents"
+	"github.com/agent-0key/agent-0key/internal/apply"
+	"github.com/agent-0key/agent-0key/internal/backup"
+	"github.com/agent-0key/agent-0key/internal/catalog"
+	"github.com/agent-0key/agent-0key/internal/doctor"
+	"github.com/agent-0key/agent-0key/internal/gateway"
+	"github.com/agent-0key/agent-0key/internal/provider"
+	"github.com/agent-0key/agent-0key/internal/store"
+)
+
+// Host abstracts desktop-specific capabilities (Wails vs WebUI/CLI).
+type Host interface {
+	IsDesktop() bool
+	Notify(title, body string)
+}
+
+// HeadlessHost is the default Host for WebUI and background gateway processes.
+type HeadlessHost struct{}
+
+func (HeadlessHost) IsDesktop() bool     { return false }
+func (HeadlessHost) Notify(string, string) {}
+
+// Options configures the management API handler.
+type Options struct {
+	Store          *store.Store
+	Gateway        *gateway.Gateway // optional; used for live activity/health
+	Host           Host
+	AllowKeyAccess bool // if false (WebUI default), reading/writing secrets returns 403
+}
+
+// Server implements the /0key/api/... JSON & SSE endpoints.
+type Server struct {
+	store          *store.Store
+	gw             *gateway.Gateway
+	host           Host
+	allowKeyAccess bool
+
+	mu     sync.Mutex // serializes store mutations
+	evMu   sync.Mutex
+	evSubs map[uint64]chan sseEvent
+	nextID uint64
+}
+
+type sseEvent struct {
+	Type string `json:"type"`
+	Data any    `json:"data"`
+}
+
+// New creates a management API Server.
+func New(opts Options) *Server {
+	host := opts.Host
+	if host == nil {
+		host = HeadlessHost{}
+	}
+	allowKeys := opts.AllowKeyAccess || host.IsDesktop()
+	return &Server{
+		store:          opts.Store,
+		gw:             opts.Gateway,
+		host:           host,
+		allowKeyAccess: allowKeys,
+		evSubs:         make(map[uint64]chan sseEvent),
+	}
+}
+
+// Handler returns an http.Handler mounted at /0key/api/...
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /0key/api/status", s.handleStatus)
+	mux.HandleFunc("PATCH /0key/api/settings", s.handleUpdateSettings)
+
+	mux.HandleFunc("GET /0key/api/providers", s.handleListProviders)
+	mux.HandleFunc("POST /0key/api/providers", s.handleAddProvider)
+	mux.HandleFunc("DELETE /0key/api/providers/{id}", s.handleDeleteProvider)
+	mux.HandleFunc("POST /0key/api/providers/{id}/sync", s.handleSyncProvider)
+	mux.HandleFunc("POST /0key/api/providers/{id}/test", s.handleTestProvider)
+	mux.HandleFunc("POST /0key/api/providers/import", s.handleImportProvider)
+
+	mux.HandleFunc("POST /0key/api/providers/{id}/keys", s.handleAddKey)
+	mux.HandleFunc("DELETE /0key/api/providers/{id}/keys/{keyId}", s.handleDeleteKey)
+	mux.HandleFunc("GET /0key/api/keys/{keyId}/secret", s.handleGetKeySecret)
+	mux.HandleFunc("PUT /0key/api/keys/{keyId}/secret", s.handleUpdateKeySecret)
+	mux.HandleFunc("PATCH /0key/api/keys/{keyId}/models", s.handleUpdateKeyModels)
+
+	mux.HandleFunc("GET /0key/api/agents", s.handleListAgents)
+	mux.HandleFunc("POST /0key/api/agents/scan", s.handleScanAgents)
+	mux.HandleFunc("POST /0key/api/agents", s.handleAddAgent)
+	mux.HandleFunc("PATCH /0key/api/agents/{id}", s.handleUpdateAgent)
+	mux.HandleFunc("DELETE /0key/api/agents/{id}", s.handleDeleteAgent)
+	mux.HandleFunc("POST /0key/api/agents/{id}/apply", s.handleApplyAgent)
+	mux.HandleFunc("POST /0key/api/agents/{id}/copy-models", s.handleCopyModels)
+	mux.HandleFunc("GET /0key/api/agents/{id}/gateway-key", s.handleGetAgentGatewayKey)
+	mux.HandleFunc("POST /0key/api/agents/{id}/rotate-key", s.handleRotateAgentGatewayKey)
+	mux.HandleFunc("GET /0key/api/agents/{id}/doctor", s.handleDoctorAgent)
+	mux.HandleFunc("GET /0key/api/doctor", s.handleDoctorAll)
+
+	mux.HandleFunc("GET /0key/api/history", s.handleListHistory)
+	mux.HandleFunc("POST /0key/api/history/{id}/restore", s.handleRestoreHistory)
+
+	mux.HandleFunc("GET /0key/api/activity", s.handleListActivity)
+	mux.HandleFunc("GET /0key/api/events", s.handleEvents)
+
+	return mux
+}
+
+func (s *Server) broadcast(evType string, data any) {
+	s.evMu.Lock()
+	subs := make([]chan sseEvent, 0, len(s.evSubs))
+	for _, ch := range s.evSubs {
+		subs = append(subs, ch)
+	}
+	s.evMu.Unlock()
+	ev := sseEvent{Type: evType, Data: data}
+	for _, ch := range subs {
+		select {
+		case ch <- ev:
+		default:
+		}
+	}
+}
+
+func (s *Server) requireKeyAccess(w http.ResponseWriter) bool {
+	if s.allowKeyAccess {
+		return true
+	}
+	writeJSON(w, http.StatusForbidden, map[string]any{
+		"error": "WebUI does not allow reading or writing keys by default. Restart WebUI with `agent-0key web --allow-key-access` to enable key access (only on a trusted network).",
+		"code":  "key_access_disabled",
+		"hint":  "agent-0key web --allow-key-access",
+	})
+	return false
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	port := d.GatewayPort
+	if port <= 0 {
+		port = store.DefaultGatewayPort
+	}
+	var health *gateway.HealthInfo
+	running := false
+	if s.gw != nil {
+		running = true
+		health = &gateway.HealthInfo{
+			OK:        true,
+			PID:       os.Getpid(),
+			Port:      s.gw.Port(),
+			StartedAt: s.gw.StartedAt(),
+			UptimeSec: int64(time.Since(s.gw.StartedAt()).Seconds()),
+			Stats:     s.gw.Activity().Stats(),
+		}
+	} else if h, err := gateway.CheckHealth(port); err == nil {
+		running = true
+		health = h
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"gateway": map[string]any{
+			"running": running,
+			"port":    port,
+			"health":  health,
+		},
+		"settings": map[string]any{
+			"gateway_port":      port,
+			"gateway_disabled":  d.GatewayDisabled,
+			"show_gateway_page": d.ShowGatewayPage,
+		},
+		"capabilities": map[string]any{
+			"is_desktop":       s.host.IsDesktop(),
+			"allow_key_access": s.allowKeyAccess,
+		},
+	})
+}
+
+func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		GatewayPort     *int  `json:"gateway_port"`
+		GatewayDisabled *bool `json:"gateway_disabled"`
+		ShowGatewayPage *bool `json:"show_gateway_page"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if body.GatewayPort != nil && *body.GatewayPort > 0 && *body.GatewayPort <= 65535 {
+		d.GatewayPort = *body.GatewayPort
+	}
+	if body.GatewayDisabled != nil {
+		d.GatewayDisabled = *body.GatewayDisabled
+	}
+	if body.ShowGatewayPage != nil {
+		d.ShowGatewayPage = *body.ShowGatewayPage
+	}
+	if err := s.store.Save(d); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "settings"})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"gateway_port":      d.GatewayPort,
+		"gateway_disabled":  d.GatewayDisabled,
+		"show_gateway_page": d.ShowGatewayPage,
+	})
+}
+
+func (s *Server) handleListProviders(w http.ResponseWriter, _ *http.Request) {
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"providers": d.Providers})
+}
+
+func (s *Server) handleAddProvider(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+		URL  string `json:"url"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if err := d.AddProvider(body.Name, body.URL); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.store.Save(d); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	p := d.FindProvider(body.Name)
+	s.broadcast("state_changed", map[string]string{"scope": "providers"})
+	writeJSON(w, http.StatusCreated, p)
+}
+
+func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {
+	if !s.requireKeyAccess(w) {
+		return
+	}
+	id := r.PathValue("id")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	p := findProviderAny(d, id)
+	if p == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("provider %q not found", id))
+		return
+	}
+	refs, err := d.RemoveProvider(p.Name)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	for _, ref := range refs {
+		_ = s.store.DeleteSecret(ref)
+	}
+	if err := s.store.Save(d); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "providers"})
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
+}
+
+func (s *Server) handleSyncProvider(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	p := findProviderAny(d, id)
+	if p == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("provider %q not found", id))
+		return
+	}
+	cat, _ := catalog.EnsureFresh(r.Context(), s.store.CatalogPath(), catalog.Options{})
+	client := provider.NewClient()
+	type keyResult struct {
+		KeyID   string `json:"key_id"`
+		KeyName string `json:"key_name"`
+		Status  int    `json:"status"`
+		Models  int    `json:"models"`
+		Error   string `json:"error,omitempty"`
+	}
+	var results []keyResult
+	for i := range p.Keys {
+		k := &p.Keys[i]
+		secret, err := s.store.GetSecret(k.SecretRef)
+		if err != nil {
+			results = append(results, keyResult{KeyID: k.ID, KeyName: k.Name, Error: err.Error()})
+			continue
+		}
+		res, err := client.FetchModels(r.Context(), p.URL, secret)
+		if err != nil {
+			results = append(results, keyResult{KeyID: k.ID, KeyName: k.Name, Status: res.StatusCode, Error: err.Error()})
+			continue
+		}
+		k.Models = provider.MergeModels(k.Models, res.Models, cat)
+		results = append(results, keyResult{KeyID: k.ID, KeyName: k.Name, Status: res.StatusCode, Models: len(k.Models)})
+	}
+	p.IsNew = false
+	if err := s.store.Save(d); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "providers"})
+	writeJSON(w, http.StatusOK, map[string]any{"provider": p, "results": results})
+}
+
+func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	p := findProviderAny(d, id)
+	if p == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("provider %q not found", id))
+		return
+	}
+	client := provider.NewClient()
+	type testRes struct {
+		KeyID   string `json:"key_id"`
+		KeyName string `json:"key_name"`
+		OK      bool   `json:"ok"`
+		Status  int    `json:"status"`
+		Error   string `json:"error,omitempty"`
+	}
+	var out []testRes
+	for _, k := range p.Keys {
+		secret, err := s.store.GetSecret(k.SecretRef)
+		if err != nil {
+			out = append(out, testRes{KeyID: k.ID, KeyName: k.Name, Error: err.Error()})
+			continue
+		}
+		res, err := client.FetchModels(r.Context(), p.URL, secret)
+		if err != nil {
+			out = append(out, testRes{KeyID: k.ID, KeyName: k.Name, Status: res.StatusCode, Error: err.Error()})
+			continue
+		}
+		out = append(out, testRes{KeyID: k.ID, KeyName: k.Name, OK: true, Status: res.StatusCode})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": out})
+}
+
+// ImportPayload supports both browser extension payloads and New API clipboard JSON.
+type ImportPayload struct {
+	Type     string `json:"_type,omitempty"`
+	URL      string `json:"url"`
+	Key      string `json:"key"`
+	Name     string `json:"name,omitempty"`
+	KeyName  string `json:"key_name,omitempty"`
+	Group    string `json:"group,omitempty"`
+	SyncNow  *bool  `json:"sync,omitempty"`
+}
+
+// ImportKey imports a provider + key into store and optionally syncs its models.
+func ImportKey(ctx context.Context, st *store.Store, payload ImportPayload) (*store.Provider, *store.Key, error) {
+	baseURL := store.NormalizeProviderURL(payload.URL)
+	secret := strings.TrimSpace(payload.Key)
+	if baseURL == "" || secret == "" {
+		return nil, nil, fmt.Errorf("both url and key are required")
+	}
+	d, err := st.Load()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// Reuse existing provider with matching normalized URL if present.
+	var p *store.Provider
+	for i := range d.Providers {
+		if strings.EqualFold(d.Providers[i].URL, baseURL) {
+			p = &d.Providers[i]
+			break
+		}
+	}
+	if p == nil {
+		provName := strings.TrimSpace(payload.Name)
+		if provName == "" {
+			provName = deriveProviderName(baseURL)
+		}
+		if d.FindProvider(provName) != nil {
+			provName = fmt.Sprintf("%s-%d", provName, time.Now().Unix()%1000)
+		}
+		if err := d.AddProvider(provName, baseURL); err != nil {
+			return nil, nil, err
+		}
+		p = d.FindProvider(provName)
+		p.IsNew = true
+	}
+
+	keyName := strings.TrimSpace(payload.KeyName)
+	if keyName == "" {
+		if strings.TrimSpace(payload.Group) != "" {
+			keyName = strings.TrimSpace(payload.Group)
+		} else {
+			keyName = fmt.Sprintf("key-%d", len(p.Keys)+1)
+		}
+	}
+	if p.FindKey(keyName) != nil {
+		keyName = fmt.Sprintf("%s-%d", keyName, len(p.Keys)+1)
+	}
+
+	ref, err := d.AddKey(p.Name, keyName, strings.TrimSpace(payload.Group), secret)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := st.SetSecret(ref, secret); err != nil {
+		return nil, nil, err
+	}
+	k := p.FindKey(keyName)
+
+	shouldSync := payload.SyncNow == nil || *payload.SyncNow
+	if shouldSync {
+		cat, _ := catalog.EnsureFresh(ctx, st.CatalogPath(), catalog.Options{})
+		client := provider.NewClient()
+		if res, err := client.FetchModels(ctx, p.URL, secret); err == nil {
+			k.Models = provider.MergeModels(k.Models, res.Models, cat)
+		}
+	}
+
+	if err := st.Save(d); err != nil {
+		return nil, nil, err
+	}
+	return p, k, nil
+}
+
+func deriveProviderName(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err == nil && u.Hostname() != "" {
+		host := strings.ToLower(u.Hostname())
+		host = strings.TrimPrefix(host, "api.")
+		host = strings.TrimPrefix(host, "www.")
+		return strings.ReplaceAll(host, ".", "-")
+	}
+	return "provider"
+}
+
+func (s *Server) handleImportProvider(w http.ResponseWriter, r *http.Request) {
+	if !s.requireKeyAccess(w) {
+		return
+	}
+	var body ImportPayload
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, k, err := ImportKey(r.Context(), s.store, body)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.host.Notify("agent-0key", fmt.Sprintf("Imported %s/%s (%d models)", p.Name, k.Name, len(k.Models)))
+	s.broadcast("imported", map[string]any{"provider": p.Name, "key": k.Name, "models": len(k.Models)})
+	s.broadcast("state_changed", map[string]string{"scope": "providers"})
+	writeJSON(w, http.StatusCreated, map[string]any{"provider": p, "key": k})
+}
+
+func (s *Server) handleAddKey(w http.ResponseWriter, r *http.Request) {
+	if !s.requireKeyAccess(w) {
+		return
+	}
+	provID := r.PathValue("id")
+	var body struct {
+		Name   string `json:"name"`
+		Group  string `json:"group"`
+		Secret string `json:"secret"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	p := findProviderAny(d, provID)
+	if p == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("provider %q not found", provID))
+		return
+	}
+	ref, err := d.AddKey(p.Name, body.Name, body.Group, body.Secret)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.store.SetSecret(ref, body.Secret); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if err := s.store.Save(d); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	k := p.FindKey(body.Name)
+	s.broadcast("state_changed", map[string]string{"scope": "providers"})
+	writeJSON(w, http.StatusCreated, k)
+}
+
+func (s *Server) handleDeleteKey(w http.ResponseWriter, r *http.Request) {
+	if !s.requireKeyAccess(w) {
+		return
+	}
+	provID := r.PathValue("id")
+	keyID := r.PathValue("keyId")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	p := findProviderAny(d, provID)
+	if p == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("provider %q not found", provID))
+		return
+	}
+	k := p.FindKeyByID(keyID)
+	if k == nil {
+		k = p.FindKey(keyID)
+	}
+	if k == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("key %q not found", keyID))
+		return
+	}
+	ref, err := d.RemoveKey(p.Name, k.Name)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	_ = s.store.DeleteSecret(ref)
+	if err := s.store.Save(d); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "providers"})
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": keyID})
+}
+
+func (s *Server) handleGetKeySecret(w http.ResponseWriter, r *http.Request) {
+	if !s.requireKeyAccess(w) {
+		return
+	}
+	keyID := r.PathValue("keyId")
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	_, k := d.FindKeyByID(keyID)
+	if k == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("key %q not found", keyID))
+		return
+	}
+	secret, err := s.store.GetSecret(k.SecretRef)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"secret": secret})
+}
+
+func (s *Server) handleUpdateKeySecret(w http.ResponseWriter, r *http.Request) {
+	if !s.requireKeyAccess(w) {
+		return
+	}
+	keyID := r.PathValue("keyId")
+	var body struct {
+		Secret string `json:"secret"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	body.Secret = strings.TrimSpace(body.Secret)
+	if body.Secret == "" {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("secret must not be empty"))
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	_, k := d.FindKeyByID(keyID)
+	if k == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("key %q not found", keyID))
+		return
+	}
+	if err := s.store.SetSecret(k.SecretRef, body.Secret); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	last4 := body.Secret
+	if len(last4) > 4 {
+		last4 = last4[len(last4)-4:]
+	}
+	k.Last4 = last4
+	if err := s.store.Save(d); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "providers"})
+	writeJSON(w, http.StatusOK, k)
+}
+
+func (s *Server) handleUpdateKeyModels(w http.ResponseWriter, r *http.Request) {
+	keyID := r.PathValue("keyId")
+	var body struct {
+		Enable    []string                    `json:"enable"`
+		Disable   []string                    `json:"disable"`
+		Protocols map[string][]store.Protocol `json:"protocols"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	_, k := d.FindKeyByID(keyID)
+	if k == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("key %q not found", keyID))
+		return
+	}
+	if err := k.SetModelsEnabled(body.Enable, true); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := k.SetModelsEnabled(body.Disable, false); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	for mid, protos := range body.Protocols {
+		if err := k.SetModelProtocols(mid, protos); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	if err := s.store.Save(d); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "providers"})
+	writeJSON(w, http.StatusOK, k)
+}
+
+func (s *Server) handleListAgents(w http.ResponseWriter, _ *http.Request) {
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	type agentView struct {
+		store.AgentConfig
+		DefaultModelDisplay string           `json:"default_model_display,omitempty"`
+		AllowedProtocols    []store.Protocol `json:"allowed_protocols"`
+		GatewayKeyMasked    string           `json:"gateway_key_masked,omitempty"`
+		IssuesCount         int              `json:"issues_count"`
+	}
+	gwOnline := s.gw != nil
+	if !gwOnline {
+		port := d.GatewayPort
+		if port <= 0 {
+			port = store.DefaultGatewayPort
+		}
+		_, err := gateway.CheckHealth(port)
+		gwOnline = err == nil
+	}
+	views := make([]agentView, 0, len(d.Agents))
+	for i := range d.Agents {
+		a := d.Agents[i]
+		def := ""
+		if a.DefaultModel != nil {
+			def = d.FormatModelRef(*a.DefaultModel)
+		}
+		masked := ""
+		if a.GatewayKeyRef != "" {
+			if sec, err := s.store.GetSecret(a.GatewayKeyRef); err == nil {
+				masked = store.Mask(sec)
+			}
+		}
+		issues := 0
+		if a.Managed && !a.Hidden {
+			rep := doctor.CheckAgent(s.store, d, &a, doctor.Env{GatewayOnline: &gwOnline})
+			issues = len(rep.Issues)
+		}
+		views = append(views, agentView{
+			AgentConfig:         a,
+			DefaultModelDisplay: def,
+			AllowedProtocols:    a.Type.AllowedProtocols(),
+			GatewayKeyMasked:    masked,
+			IssuesCount:         issues,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"agents": views})
+}
+
+func (s *Server) handleScanAgents(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	discovered := agents.Scan(agents.DefaultScanEnv())
+	res, err := agents.MergeScanned(d, discovered, s.store.GetSecret)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if err := s.store.Save(d); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "agents"})
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleAddAgent(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Type       store.AgentType `json:"type"`
+		Name       string          `json:"name"`
+		Profile    string          `json:"profile"`
+		ConfigPath string          `json:"config_path"`
+		GatewayKey string          `json:"gateway_key"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if body.GatewayKey != "" && !s.requireKeyAccess(w) {
+		return
+	}
+	cfgPath, err := agents.ValidateConfigPath(body.ConfigPath)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	agt, err := d.AddAgent(body.Name, body.Type, cfgPath, body.Profile, store.AgentSourceManual)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if body.GatewayKey != "" {
+		if err := s.store.SetGatewayKey(agt.GatewayKeyRef, body.GatewayKey); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	} else {
+		if _, err := s.store.EnsureGatewayKey(agt.GatewayKeyRef); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
+	if err := s.store.Save(d); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "agents"})
+	writeJSON(w, http.StatusCreated, agt)
+}
+
+func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Name         *string                    `json:"name"`
+		ConfigPath   *string                    `json:"config_path"`
+		Managed      *bool                      `json:"managed"`
+		Hidden       *bool                      `json:"hidden"`
+		Models       *[]store.ModelRef          `json:"models"`
+		DefaultModel *store.ModelRef            `json:"default_model"`
+		ClearDefault bool                       `json:"clear_default"`
+		TierMap      map[string]store.ModelRef  `json:"tier_map"`
+		GatewayKey   *string                    `json:"gateway_key"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if body.GatewayKey != nil && !s.requireKeyAccess(w) {
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	a := d.FindAgent(id)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("agent %q not found", id))
+		return
+	}
+	wasManaged := a.Managed
+
+	if body.Name != nil && *body.Name != a.Name {
+		if err := d.RenameAgent(a.ID, *body.Name); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	if body.ConfigPath != nil {
+		validated, err := agents.ValidateConfigPath(*body.ConfigPath)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		_ = d.SetAgentConfigPath(a.ID, validated)
+	}
+	if body.Managed != nil {
+		_ = d.SetAgentManaged(a.ID, *body.Managed)
+		if *body.Managed {
+			_, _ = s.store.EnsureGatewayKey(a.GatewayKeyRef)
+		}
+	}
+	if body.Hidden != nil {
+		if err := d.SetAgentHidden(a.ID, *body.Hidden); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	if body.Models != nil {
+		a = d.FindAgentByID(a.ID)
+		a.Models = nil
+		for _, ref := range *body.Models {
+			if err := d.AddAgentModel(a.ID, ref); err != nil {
+				writeErr(w, http.StatusBadRequest, err)
+				return
+			}
+		}
+		if a.DefaultModel != nil {
+			stillIn := false
+			for _, ref := range a.Models {
+				if ref == *a.DefaultModel {
+					stillIn = true
+					break
+				}
+			}
+			if !stillIn {
+				a.DefaultModel = nil
+			}
+		}
+	}
+	if body.ClearDefault {
+		d.FindAgentByID(a.ID).DefaultModel = nil
+	} else if body.DefaultModel != nil {
+		if err := d.SetAgentDefaultModel(a.ID, *body.DefaultModel); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	if body.TierMap != nil {
+		d.FindAgentByID(a.ID).TierMap = body.TierMap
+	}
+	if body.GatewayKey != nil {
+		if err := s.store.SetGatewayKey(a.GatewayKeyRef, *body.GatewayKey); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+
+	if err := s.store.Save(d); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+
+	updated := d.FindAgentByID(a.ID)
+	var applyRes *apply.Result
+	var restoredID string
+	if body.Managed != nil && !*body.Managed && wasManaged && updated.ConfigPath != "" {
+		restoredID, err = apply.RestoreOriginal(s.store, updated)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+	} else if updated.Managed && updated.ConfigPath != "" {
+		applyRes, err = apply.Apply(s.store, d, updated, apply.Options{Summary: "update " + updated.Ref()})
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
+
+	s.broadcast("state_changed", map[string]string{"scope": "agents"})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"agent":           updated,
+		"apply_result":    applyRes,
+		"restored_backup": restoredID,
+	})
+}
+
+func (s *Server) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	a := d.FindAgent(id)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("agent %q not found", id))
+		return
+	}
+	if !a.IsManual() {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("auto-scanned agent cannot be deleted; hide it instead"))
+		return
+	}
+	ref, err := d.RemoveAgent(a.ID)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if ref != "" {
+		_ = s.store.DeleteSecret(ref)
+	}
+	if err := s.store.Save(d); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "agents"})
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": a.ID})
+}
+
+func (s *Server) handleApplyAgent(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	dryRun := r.URL.Query().Get("dry_run") == "1" || r.URL.Query().Get("dry_run") == "true"
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	a := d.FindAgent(id)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("agent %q not found", id))
+		return
+	}
+	res, err := apply.Apply(s.store, d, a, apply.Options{DryRun: dryRun})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleCopyModels(w http.ResponseWriter, r *http.Request) {
+	srcID := r.PathValue("id")
+	var body struct {
+		TargetIDs []string `json:"target_ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	src := d.FindAgent(srcID)
+	if src == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("source agent %q not found", srcID))
+		return
+	}
+	type copyResult struct {
+		TargetID string `json:"target_id"`
+		Copied   int    `json:"copied"`
+		Skipped  int    `json:"skipped"`
+		BackupID string `json:"backup_id,omitempty"`
+	}
+	var results []copyResult
+	for _, tid := range body.TargetIDs {
+		dst := d.FindAgent(tid)
+		if dst == nil || dst.ID == src.ID {
+			continue
+		}
+		dst.Models = nil
+		dst.DefaultModel = nil
+		copied, skipped := 0, 0
+		for _, ref := range src.Models {
+			if err := d.AddAgentModel(dst.ID, ref); err != nil {
+				skipped++
+			} else {
+				copied++
+			}
+		}
+		if src.DefaultModel != nil {
+			_ = d.SetAgentDefaultModel(dst.ID, *src.DefaultModel)
+		}
+		bakID := ""
+		if dst.Managed && dst.ConfigPath != "" {
+			if res, err := apply.Apply(s.store, d, dst, apply.Options{Action: "copy-models", Summary: "copied models from " + src.Ref()}); err == nil && res != nil {
+				bakID = res.BackupID
+			}
+		}
+		results = append(results, copyResult{TargetID: dst.ID, Copied: copied, Skipped: skipped, BackupID: bakID})
+	}
+	if err := s.store.Save(d); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "agents"})
+	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+}
+
+func (s *Server) handleGetAgentGatewayKey(w http.ResponseWriter, r *http.Request) {
+	if !s.requireKeyAccess(w) {
+		return
+	}
+	id := r.PathValue("id")
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	a := d.FindAgent(id)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("agent %q not found", id))
+		return
+	}
+	key, err := s.store.EnsureGatewayKey(a.GatewayKeyRef)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"gateway_key": key})
+}
+
+func (s *Server) handleRotateAgentGatewayKey(w http.ResponseWriter, r *http.Request) {
+	if !s.requireKeyAccess(w) {
+		return
+	}
+	id := r.PathValue("id")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	a := d.FindAgent(id)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("agent %q not found", id))
+		return
+	}
+	newKey, err := s.store.RotateGatewayKey(a.GatewayKeyRef)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if a.Managed && a.ConfigPath != "" && (a.Type == store.AgentOpenCode || a.Type == store.AgentDSH) {
+		_, _ = apply.Apply(s.store, d, a, apply.Options{Action: "rotate-key", Summary: "sync rotated gateway key"})
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "agents"})
+	writeJSON(w, http.StatusOK, map[string]string{
+		"gateway_key_masked": store.Mask(newKey),
+	})
+}
+
+func (s *Server) handleDoctorAgent(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	a := d.FindAgent(id)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("agent %q not found", id))
+		return
+	}
+	rep := doctor.CheckAgent(s.store, d, a, doctor.Env{})
+	writeJSON(w, http.StatusOK, rep)
+}
+
+func (s *Server) handleDoctorAll(w http.ResponseWriter, _ *http.Request) {
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	reports := doctor.CheckAll(s.store, d, doctor.Env{})
+	writeJSON(w, http.StatusOK, map[string]any{"reports": reports})
+}
+
+func (s *Server) handleListHistory(w http.ResponseWriter, r *http.Request) {
+	agentID := r.URL.Query().Get("agent")
+	mgr := backup.NewManager(s.store.Dir)
+	entries, err := mgr.List(agentID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"history": entries})
+}
+
+func (s *Server) handleRestoreHistory(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mgr := backup.NewManager(s.store.Dir)
+	entry, err := mgr.Restore(id)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "history"})
+	writeJSON(w, http.StatusOK, entry)
+}
+
+func (s *Server) handleListActivity(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit := 100
+	if l := q.Get("limit"); l != "" {
+		if n, err := strconv.Atoi(l); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	filter := gateway.ActivityFilter{
+		AgentID:    q.Get("agent"),
+		ErrorsOnly: q.Get("errors") == "1" || q.Get("errors") == "true",
+		Limit:      limit,
+	}
+	var act *gateway.ActivityLog
+	if s.gw != nil {
+		act = s.gw.Activity()
+	} else {
+		act = gateway.NewActivityLog(gateway.ActivityPath(s.store), 500)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"entries": act.List(filter),
+		"stats":   act.Stats(),
+	})
+}
+
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, http.StatusInternalServerError, fmt.Errorf("streaming unsupported"))
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	flusher.Flush()
+
+	ch := make(chan sseEvent, 32)
+	s.evMu.Lock()
+	s.nextID++
+	subID := s.nextID
+	s.evSubs[subID] = ch
+	s.evMu.Unlock()
+	defer func() {
+		s.evMu.Lock()
+		delete(s.evSubs, subID)
+		close(ch)
+		s.evMu.Unlock()
+	}()
+
+	var actCh <-chan gateway.ActivityEntry
+	var unsubAct func()
+	if s.gw != nil {
+		actCh, unsubAct = s.gw.Activity().Subscribe()
+		defer unsubAct()
+	}
+
+	ticker := time.NewTicker(25 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case ev := <-ch:
+			b, _ := json.Marshal(ev.Data)
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, b)
+			flusher.Flush()
+		case entry, ok := <-actCh:
+			if !ok {
+				actCh = nil
+				continue
+			}
+			b, _ := json.Marshal(entry)
+			fmt.Fprintf(w, "event: activity\ndata: %s\n\n", b)
+			flusher.Flush()
+		case <-ticker.C:
+			fmt.Fprint(w, ": ping\n\n")
+			flusher.Flush()
+		}
+	}
+}
+
+func findProviderAny(d *store.Data, idOrName string) *store.Provider {
+	if p := d.FindProviderByID(idOrName); p != nil {
+		return p
+	}
+	return d.FindProvider(idOrName)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, err error) {
+	writeJSON(w, status, map[string]any{"error": err.Error()})
+}

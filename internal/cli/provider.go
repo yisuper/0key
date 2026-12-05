@@ -2,12 +2,19 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
+	"runtime"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
+	"github.com/agent-0key/agent-0key/internal/api"
 	"github.com/agent-0key/agent-0key/internal/catalog"
 	"github.com/agent-0key/agent-0key/internal/provider"
 	"github.com/agent-0key/agent-0key/internal/store"
@@ -106,8 +113,86 @@ func providerCmd() *cobra.Command {
 	testCmd.Flags().BoolVar(&probe, "probe", false, "send a minimal request to each enabled model's protocol endpoint(s)")
 	testCmd.Flags().StringVar(&probeModel, "model", "", "probe only this specific model across its configured protocols")
 
-	cmd.AddCommand(add, list, syncCmd, testCmd, rm)
+	var fromClipboard, fromStdin bool
+	var importName, importKeyName, importGroup string
+	importCmd := &cobra.Command{
+		Use:   "import [--from-clipboard | --stdin]",
+		Short: "Import a provider key from clipboard or stdin JSON (e.g. New API connection JSON)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !fromClipboard && !fromStdin {
+				return errors.New("pass --from-clipboard or --stdin")
+			}
+			var raw []byte
+			var err error
+			if fromClipboard {
+				raw, err = readClipboard()
+				if err != nil {
+					return err
+				}
+			} else {
+				raw, err = io.ReadAll(os.Stdin)
+				if err != nil {
+					return err
+				}
+			}
+			var payload api.ImportPayload
+			if err := json.Unmarshal([]byte(strings.TrimSpace(string(raw))), &payload); err != nil {
+				return fmt.Errorf("invalid import JSON: %w", err)
+			}
+			if importName != "" {
+				payload.Name = importName
+			}
+			if importKeyName != "" {
+				payload.KeyName = importKeyName
+			}
+			if importGroup != "" {
+				payload.Group = importGroup
+			}
+			s, err := store.Open()
+			if err != nil {
+				return err
+			}
+			p, k, err := api.ImportKey(cmd.Context(), s, payload)
+			if err != nil {
+				return err
+			}
+			if jsonOutput {
+				return printJSON(map[string]any{"provider": p, "key": k})
+			}
+			fmt.Printf("imported %s/%s (%d models)\n", p.Name, k.Name, len(k.Models))
+			return nil
+		},
+	}
+	importCmd.Flags().BoolVar(&fromClipboard, "from-clipboard", false, "read import JSON from system clipboard")
+	importCmd.Flags().BoolVar(&fromStdin, "stdin", false, "read import JSON from stdin")
+	importCmd.Flags().StringVar(&importName, "name", "", "override provider name")
+	importCmd.Flags().StringVar(&importKeyName, "key-name", "", "override key name")
+	importCmd.Flags().StringVar(&importGroup, "group", "", "override key group")
+
+	cmd.AddCommand(add, list, importCmd, syncCmd, testCmd, rm)
 	return cmd
+}
+
+func readClipboard() ([]byte, error) {
+	var candidates [][]string
+	switch runtime.GOOS {
+	case "darwin":
+		candidates = [][]string{{"pbpaste"}}
+	case "windows":
+		candidates = [][]string{{"powershell.exe", "-NoProfile", "-Command", "Get-Clipboard"}}
+	default:
+		candidates = [][]string{{"wl-paste", "--no-newline"}, {"xclip", "-selection", "clipboard", "-o"}, {"xsel", "--clipboard", "--output"}}
+	}
+	for _, c := range candidates {
+		if path, err := exec.LookPath(c[0]); err == nil {
+			out, err := exec.Command(path, c[1:]...).Output()
+			if err == nil {
+				return out, nil
+			}
+		}
+	}
+	return nil, errors.New("no clipboard tool found (install wl-paste, xclip, or xsel, or use --stdin)")
 }
 
 type keySyncReport struct {

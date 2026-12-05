@@ -108,7 +108,11 @@ func StopProcess(s *store.Store) error {
 
 // Serve runs the gateway HTTP server on 127.0.0.1:<port> until ctx is canceled.
 func Serve(ctx context.Context, s *store.Store, opts Options) error {
-	gw := New(s, opts)
+	return ServeGateway(ctx, s, New(s, opts))
+}
+
+// ServeGateway runs a pre-configured Gateway on 127.0.0.1:<port> until ctx is canceled.
+func ServeGateway(ctx context.Context, s *store.Store, gw *Gateway) error {
 	addr := fmt.Sprintf("127.0.0.1:%d", gw.Port())
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {

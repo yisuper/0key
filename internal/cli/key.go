@@ -71,10 +71,10 @@ func keyCmd() *cobra.Command {
 		},
 	}
 
-	var enable, disable []string
+	var enable, disable, setProtocols []string
 	models := &cobra.Command{
-		Use:   "models <provider>/<key> [--enable m...] [--disable m...]",
-		Short: "Show or change which models of a key are enabled",
+		Use:   "models <provider>/<key> [--enable m...] [--disable m...] [--set-protocols m=p1,p2...]",
+		Short: "Show or change enabled models and allowed protocols of a key",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			pname, kname, err := store.SplitKeyPath(args[0])
@@ -96,18 +96,27 @@ func keyCmd() *cobra.Command {
 				if err := k.SetModelsEnabled(disable, false); err != nil {
 					return err
 				}
+				for _, spec := range setProtocols {
+					modelID, protos, err := parseModelProtocols(spec)
+					if err != nil {
+						return err
+					}
+					if err := k.SetModelProtocols(modelID, protos); err != nil {
+						return err
+					}
+				}
 				if jsonOutput {
 					return printJSON(k.Models)
 				}
 				if len(k.Models) == 0 {
-					fmt.Println("no models yet (fetching the model list comes with `provider sync`)")
+					fmt.Println("no models yet (run `provider sync` to fetch them)")
 				}
 				for _, m := range k.Models {
 					mark := "[ ]"
 					if m.Enabled {
 						mark = "[x]"
 					}
-					fmt.Println(mark, m.ID)
+					fmt.Printf("%s %s (%s)\n", mark, m.ID, formatProtocols(m.Protocols))
 				}
 				return nil
 			})
@@ -115,6 +124,7 @@ func keyCmd() *cobra.Command {
 	}
 	models.Flags().StringSliceVar(&enable, "enable", nil, "models to enable")
 	models.Flags().StringSliceVar(&disable, "disable", nil, "models to disable")
+	models.Flags().StringArrayVar(&setProtocols, "set-protocols", nil, "advanced: set model protocols as <model>=<p1,p2> (anthropic, responses, chat)")
 
 	rm := &cobra.Command{
 		Use:   "rm <provider>/<key>",
@@ -141,6 +151,30 @@ func keyCmd() *cobra.Command {
 
 	cmd.AddCommand(add, list, models, rm)
 	return cmd
+}
+
+func parseModelProtocols(spec string) (string, []store.Protocol, error) {
+	modelID, raw, ok := strings.Cut(spec, "=")
+	modelID = strings.TrimSpace(modelID)
+	if !ok || modelID == "" || strings.TrimSpace(raw) == "" {
+		return "", nil, fmt.Errorf("invalid --set-protocols %q: expected <model>=<p1,p2>", spec)
+	}
+	parts := strings.Split(raw, ",")
+	protos := make([]store.Protocol, 0, len(parts))
+	for _, part := range parts {
+		if p := strings.TrimSpace(part); p != "" {
+			protos = append(protos, store.Protocol(p))
+		}
+	}
+	return modelID, protos, nil
+}
+
+func formatProtocols(protos []store.Protocol) string {
+	parts := make([]string, len(protos))
+	for i, p := range protos {
+		parts[i] = string(p)
+	}
+	return strings.Join(parts, ",")
 }
 
 func readSecret() (string, error) {

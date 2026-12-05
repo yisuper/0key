@@ -74,12 +74,14 @@ agent-0key 的目标是**简单好用**地管理和使用 LLM api key：
 - dsh 的 Models 页写的也是当前 profile 的 `cordis.patch.yml` 里 `llm-pi-ai` 这一行；全局 `$DSH_HOME/cordis.patch.yml` 与 CLI `--patch` 优先级高于单 profile 文件。旧版的 `settings.yaml` 只导入一次，导入前即改名为 `settings.yaml.imported`，不再读取。所以每次写入前都要重新读这个文件，保留用户在 Models 页加的非 `0key-*` 路由，再整体写回。
 - dsh 的 `apiKeyEnv` 是凭据引用，不是明文。`.credentials.yaml`（严格校验 `0600` 权限）的 `refs` 优先于同名环境变量与 `.env`，所以网关密钥写进 `refs`。
 
-### 3.4 按 agent 过滤协议（严格原生协议，不做翻译）
+### 3.4 按 agent 过滤协议（默认原生协议，支持高级多选）
 
-**核心原则**：Chat Completions、Responses、Anthropic Messages 之间的协议翻译会造成思维链、缓存控制、工具调用与参数语义损耗，因此 **agent-0key 网关只做同协议透传，不做协议翻译**。同时，为避免 New API 等聚合站点在协议配置错配时自动做兼容翻译，**每个模型必须严格按其原生协议（而非聚合站靠翻译兼容出的端点）过滤和写入**：
+**核心原则**：Chat Completions、Responses、Anthropic Messages 之间的协议翻译会造成思维链、缓存控制、工具调用与参数语义损耗，因此 **agent-0key 网关只做同协议透传，不做协议翻译**。
 
-- 每个模型只绑定**唯一一个**原生协议（`Protocol`），单协议 agent 只保留协议完全匹配的模型，多协议 agent 按该模型的唯一协议写入对应配置。
-- 禁止把不支持某原生协议的模型放进单协议 agent（如把非原生 Anthropic 模型写入 Claude Code，或把非原生 Responses 模型写入 Codex），也禁止在多协议 agent 中把不同原生协议的模型统一压成 Chat Completions。
+- **多协议模型字段（`Protocols []Protocol`）**：每个模型支持配置一个或多个协议，列表首项为优先/主协议（`PrimaryProtocol`）。
+- **默认自动推断**：首次同步时，根据**模型名**与上游探测到的**端点信息**（如 `supported_endpoint_types`）自动推断最可能的**单个原生协议**作为默认配置，避免 New API 等聚合站靠兼容翻译端点误导默认选择。
+- **高级手动配置**：允许用户在高级设置中手动修改模型的协议或**多选其他兼容协议**（GUI/TUI 中协议配置统一收纳在对应配置页面的**高级隐藏区域**，默认折叠不打扰普通用户）。
+- **Agent 过滤规则**：单协议 agent（Claude Code 仅 `A`、Codex 仅 `R`）筛选出 `Protocols` 包含其所需协议的模型；多协议 agent（opencode / pi / dsh）默认按该模型的优先协议（`Protocols[0]`）写入对应配置。
 
 | Agent | 仅允许的原生协议 | 协议配置粒度与实际映射（源码依据） |
 |---|---|---|

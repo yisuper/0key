@@ -38,6 +38,10 @@ func IsValidAgentType(t AgentType) bool {
 	return slices.Contains(KnownAgentTypes, t)
 }
 
+func IsValidProtocol(p Protocol) bool {
+	return slices.Contains(KnownProtocols, p)
+}
+
 func (d *Data) FindProvider(name string) *Provider {
 	for i := range d.Providers {
 		if d.Providers[i].Name == name {
@@ -258,6 +262,30 @@ func (k *Key) SetModelsEnabled(ids []string, enabled bool) error {
 		}
 	}
 	return nil
+}
+
+// SetModelProtocols replaces the allowed protocols for one model on a key.
+// Protocols must be non-empty and valid; duplicates are removed while keeping order.
+func (k *Key) SetModelProtocols(modelID string, protocols []Protocol) error {
+	if len(protocols) == 0 {
+		return fmt.Errorf("protocols for model %q must not be empty", modelID)
+	}
+	clean := make([]Protocol, 0, len(protocols))
+	for _, p := range protocols {
+		if !IsValidProtocol(p) {
+			return fmt.Errorf("unknown protocol %q (known: %v)", p, KnownProtocols)
+		}
+		if !slices.Contains(clean, p) {
+			clean = append(clean, p)
+		}
+	}
+	for i := range k.Models {
+		if k.Models[i].ID == modelID {
+			k.Models[i].Protocols = clean
+			return nil
+		}
+	}
+	return fmt.Errorf("model %q not in key %s", modelID, k.Name)
 }
 
 // SplitKeyPath turns "provider/key" into its two parts.

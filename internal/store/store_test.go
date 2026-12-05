@@ -184,3 +184,34 @@ func TestMask(t *testing.T) {
 		t.Fatalf("Mask = %q", got)
 	}
 }
+
+func TestModelProtocols(t *testing.T) {
+	k := Key{
+		Name: "main",
+		Models: []Model{
+			{ID: "claude-sonnet-5-5", Protocols: []Protocol{ProtoAnthropic}, Enabled: true},
+		},
+	}
+	if err := k.SetModelProtocols("claude-sonnet-5-5", []Protocol{ProtoAnthropic, ProtoChat, ProtoAnthropic}); err != nil {
+		t.Fatalf("SetModelProtocols: %v", err)
+	}
+	m := k.Models[0]
+	if m.PrimaryProtocol() != ProtoAnthropic {
+		t.Fatalf("PrimaryProtocol = %q, want anthropic", m.PrimaryProtocol())
+	}
+	if !m.HasProtocol(ProtoAnthropic) || !m.HasProtocol(ProtoChat) || m.HasProtocol(ProtoResponses) {
+		t.Fatalf("unexpected protocols: %v", m.Protocols)
+	}
+	if len(m.Protocols) != 2 {
+		t.Fatalf("expected deduplicated len 2, got %v", m.Protocols)
+	}
+	if err := k.SetModelProtocols("claude-sonnet-5-5", nil); err == nil {
+		t.Fatal("empty protocols should fail")
+	}
+	if err := k.SetModelProtocols("claude-sonnet-5-5", []Protocol{"invalid"}); err == nil {
+		t.Fatal("invalid protocol should fail")
+	}
+	if err := k.SetModelProtocols("missing", []Protocol{ProtoChat}); err == nil {
+		t.Fatal("unknown model should fail")
+	}
+}

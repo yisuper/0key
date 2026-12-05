@@ -48,6 +48,9 @@ func Open() (*Store, error) {
 func (s *Store) dataPath() string    { return filepath.Join(s.Dir, "data.json") }
 func (s *Store) secretsPath() string { return filepath.Join(s.Dir, "secrets.json") }
 
+// CatalogPath returns the local cache path for the models.dev catalog.
+func (s *Store) CatalogPath() string { return filepath.Join(s.Dir, "models.dev.json") }
+
 // Load reads data.json. A missing file gives empty data.
 func (s *Store) Load() (*Data, error) {
 	d := &Data{Version: 1, GatewayPort: DefaultGatewayPort}

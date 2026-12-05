@@ -10,6 +10,13 @@ const (
 	ProtoChat      Protocol = "chat"
 )
 
+// KnownProtocols lists all supported LLM wire protocols.
+var KnownProtocols = []Protocol{
+	ProtoAnthropic,
+	ProtoResponses,
+	ProtoChat,
+}
+
 type AgentType string
 
 const (
@@ -49,13 +56,31 @@ type Key struct {
 }
 
 type Model struct {
-	ID            string   `json:"id"`
-	Protocol      Protocol `json:"protocol"`
-	ContextWindow int      `json:"context_window,omitempty"`
-	MaxTokens     int      `json:"max_tokens,omitempty"`
-	Reasoning     bool     `json:"reasoning,omitempty"`
-	Input         []string `json:"input,omitempty"`
-	Enabled       bool     `json:"enabled"`
+	ID            string     `json:"id"`
+	Protocols     []Protocol `json:"protocols"`
+	ContextWindow int        `json:"context_window,omitempty"`
+	MaxTokens     int        `json:"max_tokens,omitempty"`
+	Reasoning     bool       `json:"reasoning,omitempty"`
+	Input         []string   `json:"input,omitempty"`
+	Enabled       bool       `json:"enabled"`
+}
+
+// PrimaryProtocol returns the model's preferred (first) protocol, or empty if unset.
+func (m Model) PrimaryProtocol() Protocol {
+	if len(m.Protocols) == 0 {
+		return ""
+	}
+	return m.Protocols[0]
+}
+
+// HasProtocol reports whether the model is configured to allow protocol p.
+func (m Model) HasProtocol(p Protocol) bool {
+	for _, x := range m.Protocols {
+		if x == p {
+			return true
+		}
+	}
+	return false
 }
 
 // ModelRef identifies a model via its owning key's immutable ID and the

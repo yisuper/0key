@@ -1,0 +1,316 @@
+package apply
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/agent-0key/agent-0key/internal/backup"
+	"github.com/agent-0key/agent-0key/internal/store"
+)
+
+// FileChange describes the planned or executed change to a single config file.
+type FileChange struct {
+	Path    string      `json:"path"`
+	Before  string      `json:"before,omitempty"`
+	After   string      `json:"after"`
+	Mode    os.FileMode `json:"mode"`
+	Changed bool        `json:"changed"`
+}
+
+// Result summarizes applying configuration for one agent instance.
+type Result struct {
+	AgentID          string       `json:"agent_id"`
+	AgentName        string       `json:"agent_name"`
+	Skipped          bool         `json:"skipped,omitempty"`
+	SkipReason       string       `json:"skip_reason,omitempty"`
+	BackupID         string       `json:"backup_id,omitempty"`
+	Files            []FileChange `json:"files,omitempty"`
+	NeedsRestart     bool         `json:"needs_restart,omitempty"`
+	ExternalModified []string     `json:"external_modified,omitempty"`
+}
+
+// Options controls Apply behavior.
+type Options struct {
+	DryRun      bool
+	DirectMode  bool
+	GatewayPort int
+	BinaryPath  string // command name for apiKeyHelper / auth.command / !command (default: "agent-0key")
+	Action      string // backup action label (default: "apply")
+	Summary     string // backup summary
+}
+
+type resolvedModel struct {
+	Ref       store.ModelRef
+	ExposedID string
+	Provider  *store.Provider
+	Key       *store.Key
+	Model     *store.Model
+}
+
+// Apply computes and (unless opts.DryRun) writes configuration files for agent.
+func Apply(s *store.Store, d *store.Data, agent *store.AgentConfig, opts Options) (*Result, error) {
+	if agent == nil {
+		return nil, errors.New("agent is nil")
+	}
+	res := &Result{
+		AgentID:   agent.ID,
+		AgentName: agent.Ref(),
+	}
+	if agent.ConfigPath == "" {
+		res.Skipped = true
+		res.SkipReason = "config_path is empty (managed manually)"
+		return res, nil
+	}
+
+	port := opts.GatewayPort
+	if port <= 0 {
+		port = d.GatewayPort
+		if port <= 0 {
+			port = store.DefaultGatewayPort
+		}
+	}
+	direct := opts.DirectMode || d.GatewayDisabled
+	bin := opts.BinaryPath
+	if bin == "" {
+		bin = "agent-0key"
+	}
+
+	ctx := adapterContext{
+		store:      s,
+		data:       d,
+		agent:      agent,
+		port:       port,
+		direct:     direct,
+		binaryPath: bin,
+		models:     resolveAgentModels(d, agent),
+	}
+
+	var (
+		changes      []FileChange
+		needsRestart bool
+		err          error
+	)
+	switch agent.Type {
+	case store.AgentClaudeCode:
+		changes, needsRestart, err = planClaude(ctx)
+	case store.AgentCodex:
+		changes, needsRestart, err = planCodex(ctx)
+	case store.AgentOpenCode:
+		changes, needsRestart, err = planOpenCode(ctx)
+	case store.AgentPi:
+		changes, needsRestart, err = planPi(ctx)
+	case store.AgentDSH:
+		changes, needsRestart, err = planDSH(ctx)
+	default:
+		return nil, fmt.Errorf("unsupported agent type %q", agent.Type)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	mgr := backup.NewManager(s.Dir)
+	paths := make([]string, 0, len(changes))
+	anyChanged := false
+	for i := range changes {
+		paths = append(paths, changes[i].Path)
+		if mod, _ := mgr.HasExternalModification(agent.ID, changes[i].Path); mod {
+			res.ExternalModified = append(res.ExternalModified, changes[i].Path)
+		}
+		if changes[i].Before != changes[i].After {
+			changes[i].Changed = true
+			anyChanged = true
+		}
+	}
+	res.Files = changes
+	res.NeedsRestart = needsRestart
+
+	if opts.DryRun || !anyChanged {
+		return res, nil
+	}
+
+	action := opts.Action
+	if action == "" {
+		action = "apply"
+	}
+	summary := opts.Summary
+	if summary == "" {
+		summary = "apply " + agent.Ref()
+	}
+	snap, err := mgr.Snapshot(agent.ID, agent.Ref(), action, summary, paths)
+	if err != nil {
+		return nil, fmt.Errorf("backup before apply: %w", err)
+	}
+	if snap != nil {
+		res.BackupID = snap.ID
+	}
+
+	for _, ch := range changes {
+		if !ch.Changed {
+			continue
+		}
+		if err := atomicWriteFile(ch.Path, []byte(ch.After), ch.Mode); err != nil {
+			return nil, fmt.Errorf("write %s: %w", ch.Path, err)
+		}
+	}
+	_ = mgr.RecordApplied(agent.ID, paths)
+	return res, nil
+}
+
+// RestoreOriginal restores the earliest pre-managed backup for agent (used on disable).
+// Returns the restored backup ID (empty if no backup existed).
+func RestoreOriginal(s *store.Store, agent *store.AgentConfig) (string, error) {
+	if agent == nil || agent.ConfigPath == "" {
+		return "", nil
+	}
+	mgr := backup.NewManager(s.Dir)
+	entries, err := mgr.List(agent.ID)
+	if err != nil || len(entries) == 0 {
+		return "", err
+	}
+	// Entries are newest-first; pick the oldest non-pre-restore backup.
+	target := entries[len(entries)-1]
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Action != "pre-restore" {
+			target = entries[i]
+			break
+		}
+	}
+	if _, err := mgr.Restore(target.ID); err != nil {
+		return "", err
+	}
+	return target.ID, nil
+}
+
+type adapterContext struct {
+	store      *store.Store
+	data       *store.Data
+	agent      *store.AgentConfig
+	port       int
+	direct     bool
+	binaryPath string
+	models     []resolvedModel
+}
+
+func (c adapterContext) gatewayBaseNoV1() string {
+	return fmt.Sprintf("http://127.0.0.1:%d", c.port)
+}
+
+func (c adapterContext) gatewayBaseV1() string {
+	return fmt.Sprintf("http://127.0.0.1:%d/v1", c.port)
+}
+
+func (c adapterContext) defaultModel() *resolvedModel {
+	if c.agent.DefaultModel != nil {
+		for i := range c.models {
+			if c.models[i].Ref == *c.agent.DefaultModel {
+				return &c.models[i]
+			}
+		}
+	}
+	if len(c.models) > 0 {
+		return &c.models[0]
+	}
+	return nil
+}
+
+func (c adapterContext) gatewayKey() (string, error) {
+	return c.store.EnsureGatewayKey(c.agent.GatewayKeyRef)
+}
+
+func (c adapterContext) upstreamKey(m *resolvedModel) (string, error) {
+	return c.store.GetSecret(m.Key.SecretRef)
+}
+
+func resolveAgentModels(d *store.Data, agent *store.AgentConfig) []resolvedModel {
+	// Count occurrences of each ModelID to decide whether disambiguation is needed.
+	counts := map[string]int{}
+	for _, ref := range agent.Models {
+		counts[ref.ModelID]++
+	}
+	var out []resolvedModel
+	for _, ref := range agent.Models {
+		p, k := d.FindKeyByID(ref.KeyID)
+		if p == nil || k == nil {
+			continue
+		}
+		var m *store.Model
+		for i := range k.Models {
+			if k.Models[i].ID == ref.ModelID {
+				m = &k.Models[i]
+				break
+			}
+		}
+		if m == nil || !m.Enabled || !agent.Type.SupportsModel(*m) {
+			continue
+		}
+		exposed := m.ID
+		if counts[m.ID] > 1 {
+			exposed = d.FormatModelRef(ref)
+		}
+		out = append(out, resolvedModel{
+			Ref:       ref,
+			ExposedID: exposed,
+			Provider:  p,
+			Key:       k,
+			Model:     m,
+		})
+	}
+	return out
+}
+
+func readExistingFile(path string, defaultMode os.FileMode) (content string, mode os.FileMode, err error) {
+	mode = defaultMode
+	fi, statErr := os.Stat(path)
+	if statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
+			return "", mode, nil
+		}
+		return "", mode, statErr
+	}
+	if fi.IsDir() {
+		return "", mode, fmt.Errorf("%s is a directory", path)
+	}
+	mode = fi.Mode().Perm()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", mode, err
+	}
+	return string(b), mode, nil
+}
+
+func isDir(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
+}
+
+func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	if perm == 0 {
+		perm = 0o600
+	}
+	tmp := path + ".0key.tmp"
+	if err := os.WriteFile(tmp, data, perm); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp, perm); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func ensureTrailingNewline(b []byte) string {
+	if len(b) == 0 || !bytes.HasSuffix(b, []byte("\n")) {
+		b = append(b, '\n')
+	}
+	return string(b)
+}

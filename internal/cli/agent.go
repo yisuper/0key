@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/agent-0key/agent-0key/internal/agents"
+	"github.com/agent-0key/agent-0key/internal/apply"
 	"github.com/agent-0key/agent-0key/internal/store"
 )
 
@@ -28,6 +29,7 @@ func agentCmd() *cobra.Command {
 		agentRmCmd(),
 		agentModelsCmd(),
 		agentUseCmd(),
+		agentApplyCmd(),
 	)
 	return cmd
 }
@@ -367,6 +369,12 @@ func agentRotateKeyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// Sync rotated gateway key immediately for agents that store it in config.
+			if a.Managed && a.ConfigPath != "" && (a.Type == store.AgentOpenCode || a.Type == store.AgentDSH) {
+				if _, err := apply.Apply(s, d, a, apply.Options{Action: "rotate-key", Summary: "sync rotated gateway key"}); err != nil {
+					return err
+				}
+			}
 			masked := store.Mask(newKey)
 			if jsonOutput {
 				return printJSON(map[string]string{
@@ -399,6 +407,11 @@ func agentEnableCmd() *cobra.Command {
 					return err
 				}
 				updated := d.FindAgentByID(a.ID)
+				if updated.ConfigPath != "" {
+					if _, err := apply.Apply(s, d, updated, apply.Options{Action: "enable", Summary: "enable " + updated.Ref()}); err != nil {
+						return err
+					}
+				}
 				if jsonOutput {
 					return printJSON(updated)
 				}
@@ -415,7 +428,7 @@ func agentDisableCmd() *cobra.Command {
 		Short: "Mark an agent instance as unmanaged",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			return withData(func(_ *store.Store, d *store.Data) error {
+			return withData(func(s *store.Store, d *store.Data) error {
 				a := d.FindAgent(args[0])
 				if a == nil {
 					return fmt.Errorf("agent %q not found", args[0])
@@ -424,10 +437,22 @@ func agentDisableCmd() *cobra.Command {
 					return err
 				}
 				updated := d.FindAgentByID(a.ID)
-				if jsonOutput {
-					return printJSON(updated)
+				var restoredID string
+				if updated.ConfigPath != "" {
+					var rErr error
+					restoredID, rErr = apply.RestoreOriginal(s, updated)
+					if rErr != nil {
+						return rErr
+					}
 				}
-				fmt.Printf("disabled agent %s\n", updated.Ref())
+				if jsonOutput {
+					return printJSON(map[string]any{"agent": updated, "restored_backup": restoredID})
+				}
+				if restoredID != "" {
+					fmt.Printf("disabled agent %s (restored backup %s)\n", updated.Ref(), restoredID)
+				} else {
+					fmt.Printf("disabled agent %s\n", updated.Ref())
+				}
 				return nil
 			})
 		},
@@ -526,7 +551,7 @@ func agentModelsCmd() *cobra.Command {
 		Short: "List or update models assigned to an agent",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			return withData(func(_ *store.Store, d *store.Data) error {
+			return withData(func(s *store.Store, d *store.Data) error {
 				a := d.FindAgent(args[0])
 				if a == nil {
 					return fmt.Errorf("agent %q not found", args[0])
@@ -550,6 +575,11 @@ func agentModelsCmd() *cobra.Command {
 					}
 				}
 				updated := d.FindAgentByID(a.ID)
+				if (len(addSpecs) > 0 || len(rmSpecs) > 0) && updated.Managed && updated.ConfigPath != "" {
+					if _, err := apply.Apply(s, d, updated, apply.Options{Action: "models", Summary: "update models for " + updated.Ref()}); err != nil {
+						return err
+					}
+				}
 				if jsonOutput {
 					return printJSON(map[string]any{
 						"agent":         updated.Ref(),
@@ -583,7 +613,7 @@ func agentUseCmd() *cobra.Command {
 		Short: "Set the default model for an agent",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(_ *cobra.Command, args []string) error {
-			return withData(func(_ *store.Store, d *store.Data) error {
+			return withData(func(s *store.Store, d *store.Data) error {
 				a := d.FindAgent(args[0])
 				if a == nil {
 					return fmt.Errorf("agent %q not found", args[0])
@@ -596,6 +626,11 @@ func agentUseCmd() *cobra.Command {
 					return err
 				}
 				updated := d.FindAgentByID(a.ID)
+				if updated.Managed && updated.ConfigPath != "" {
+					if _, err := apply.Apply(s, d, updated, apply.Options{Action: "use", Summary: "set default model " + d.FormatModelRef(ref)}); err != nil {
+						return err
+					}
+				}
 				if jsonOutput {
 					return printJSON(updated)
 				}
@@ -604,4 +639,93 @@ func agentUseCmd() *cobra.Command {
 			})
 		},
 	}
+}
+
+func agentApplyCmd() *cobra.Command {
+	var applyAll, dryRun bool
+	cmd := &cobra.Command{
+		Use:   "apply [<agent>|--all] [--dry-run]",
+		Short: "Write configuration files for one or all managed agents",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			if !applyAll && len(args) == 0 {
+				return errors.New("specify an <agent> or pass --all")
+			}
+			if applyAll && len(args) > 0 {
+				return errors.New("cannot specify both <agent> and --all")
+			}
+			s, d, err := readData()
+			if err != nil {
+				return err
+			}
+			var targets []*store.AgentConfig
+			if applyAll {
+				for i := range d.Agents {
+					if d.Agents[i].Managed && !d.Agents[i].Hidden {
+						targets = append(targets, &d.Agents[i])
+					}
+				}
+			} else {
+				a := d.FindAgent(args[0])
+				if a == nil {
+					return fmt.Errorf("agent %q not found", args[0])
+				}
+				targets = append(targets, a)
+			}
+
+			var results []*apply.Result
+			for _, a := range targets {
+				res, err := apply.Apply(s, d, a, apply.Options{DryRun: dryRun})
+				if err != nil {
+					return fmt.Errorf("apply %s: %w", a.Ref(), err)
+				}
+				results = append(results, res)
+			}
+
+			if jsonOutput {
+				return printJSON(results)
+			}
+			if len(results) == 0 {
+				fmt.Println("no managed agents to apply")
+				return nil
+			}
+			for _, r := range results {
+				if r.Skipped {
+					fmt.Printf("%s: skipped (%s)\n", r.AgentName, r.SkipReason)
+					continue
+				}
+				changedCount := 0
+				for _, f := range r.Files {
+					if f.Changed {
+						changedCount++
+					}
+				}
+				if dryRun {
+					fmt.Printf("%s: would update %d file(s)\n", r.AgentName, changedCount)
+					for _, f := range r.Files {
+						if f.Changed {
+							fmt.Printf("  --- %s ---\n%s", f.Path, f.After)
+						}
+					}
+					continue
+				}
+				if changedCount == 0 {
+					fmt.Printf("%s: up to date\n", r.AgentName)
+					continue
+				}
+				extra := ""
+				if r.BackupID != "" {
+					extra = fmt.Sprintf(" (backup %s)", r.BackupID)
+				}
+				if r.NeedsRestart {
+					extra += " [restart required]"
+				}
+				fmt.Printf("%s: updated %d file(s)%s\n", r.AgentName, changedCount, extra)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&applyAll, "all", false, "apply to all managed agents")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show planned changes without writing files")
+	return cmd
 }

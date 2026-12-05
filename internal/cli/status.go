@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/agent-0key/agent-0key/internal/doctor"
 	"github.com/agent-0key/agent-0key/internal/gateway"
 	"github.com/agent-0key/agent-0key/internal/store"
 )
@@ -33,6 +34,7 @@ func statusCmd() *cobra.Command {
 			}
 			port := activeGatewayPort(s, d)
 			health, healthErr := gateway.CheckHealth(port)
+			gwOnline := healthErr == nil
 
 			type agentSummary struct {
 				ID           string `json:"id"`
@@ -45,7 +47,8 @@ func statusCmd() *cobra.Command {
 			}
 			var summaries []agentSummary
 			showProfile := false
-			for _, a := range d.Agents {
+			for i := range d.Agents {
+				a := d.Agents[i]
 				if a.Hidden {
 					continue
 				}
@@ -53,8 +56,11 @@ func statusCmd() *cobra.Command {
 					showProfile = true
 				}
 				st := "unmanaged"
+				issues := 0
 				if a.Managed {
 					st = "managed"
+					rep := doctor.CheckAgent(s, d, &a, doctor.Env{GatewayOnline: &gwOnline})
+					issues = len(rep.Issues)
 				}
 				def := ""
 				if a.DefaultModel != nil {
@@ -67,6 +73,7 @@ func statusCmd() *cobra.Command {
 					Type:         string(a.Type),
 					Status:       st,
 					DefaultModel: def,
+					Issues:       issues,
 				})
 			}
 

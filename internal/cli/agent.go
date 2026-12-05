@@ -10,6 +10,7 @@ import (
 
 	"github.com/agent-0key/agent-0key/internal/agents"
 	"github.com/agent-0key/agent-0key/internal/apply"
+	"github.com/agent-0key/agent-0key/internal/doctor"
 	"github.com/agent-0key/agent-0key/internal/store"
 )
 
@@ -30,6 +31,7 @@ func agentCmd() *cobra.Command {
 		agentModelsCmd(),
 		agentUseCmd(),
 		agentApplyCmd(),
+		agentDoctorCmd(),
 	)
 	return cmd
 }
@@ -728,4 +730,53 @@ func agentApplyCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&applyAll, "all", false, "apply to all managed agents")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show planned changes without writing files")
 	return cmd
+}
+
+func agentDoctorCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "doctor [agent]",
+		Short: "Check agents for configuration conflicts and runtime issues",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			s, d, err := readData()
+			if err != nil {
+				return err
+			}
+			var reports []doctor.Report
+			if len(args) == 1 {
+				a := d.FindAgent(args[0])
+				if a == nil {
+					return fmt.Errorf("agent %q not found", args[0])
+				}
+				reports = []doctor.Report{doctor.CheckAgent(s, d, a, doctor.Env{})}
+			} else {
+				reports = doctor.CheckAll(s, d, doctor.Env{})
+			}
+			if jsonOutput {
+				return printJSON(reports)
+			}
+			if len(reports) == 0 {
+				fmt.Println("no managed agents to check")
+				return nil
+			}
+			for _, rep := range reports {
+				fmt.Println(rep.AgentName)
+				if len(rep.Issues) == 0 {
+					fmt.Println("  ✓ ok")
+					continue
+				}
+				for _, iss := range rep.Issues {
+					icon := "⚠"
+					if iss.Severity == doctor.SeverityError {
+						icon = "✗"
+					}
+					fmt.Printf("  %s %s\n", icon, iss.Message)
+					if iss.Fix != "" {
+						fmt.Printf("    fix: %s\n", iss.Fix)
+					}
+				}
+			}
+			return nil
+		},
+	}
 }

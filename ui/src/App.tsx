@@ -2185,7 +2185,7 @@ function ActivityPage({
 
   const filtered = entries.filter((e) => {
     if (agentFilter && e.agent_id !== agentFilter) return false
-    if (errorsOnly && e.status_code < 400 && !e.error) return false
+    if (errorsOnly && e.status_code > 0 && e.status_code < 400) return false
     return true
   })
 
@@ -2228,7 +2228,12 @@ function ActivityPage({
               <td>{e.agent_name}</td>
               <td className="mono">{e.model}</td>
               <td>{e.provider_name ? `${e.provider_name}/${e.key_name}` : '-'}</td>
-              <td style={{ color: e.status_code >= 400 ? 'var(--danger)' : 'var(--ok)' }}>{e.status_code}</td>
+              <td
+                style={{ color: e.status_code === 0 || e.status_code >= 400 ? 'var(--danger)' : 'var(--ok)' }}
+                title={e.error || undefined}
+              >
+                {e.status_code || 'ERR'}
+              </td>
               <td>{e.latency_ms}ms</td>
               <td className="mono">{e.input_tokens || e.output_tokens ? `${e.input_tokens || 0}/${e.output_tokens || 0}` : '-'}</td>
             </tr>

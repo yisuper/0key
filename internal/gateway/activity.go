@@ -160,7 +160,7 @@ func (a *ActivityLog) List(f ActivityFilter) []ActivityEntry {
 		if f.AgentID != "" && e.AgentID != f.AgentID && e.AgentName != f.AgentID {
 			continue
 		}
-		if f.ErrorsOnly && e.StatusCode < 400 && e.Error == "" {
+		if f.ErrorsOnly && !isErrorEntry(e) {
 			continue
 		}
 		out = append(out, e)
@@ -182,7 +182,7 @@ func (a *ActivityLog) Stats() Stats {
 	for _, e := range a.entries {
 		if !e.Timestamp.Before(todayStart) {
 			st.TodayRequests++
-			if e.StatusCode >= 400 || e.Error != "" {
+			if isErrorEntry(e) {
 				st.TodayErrors++
 			}
 			latencies = append(latencies, e.LatencyMs)
@@ -215,6 +215,10 @@ func (a *ActivityLog) Subscribe() (<-chan ActivityEntry, func()) {
 		}
 		a.mu.Unlock()
 	}
+}
+
+func isErrorEntry(e ActivityEntry) bool {
+	return e.StatusCode == 0 || e.StatusCode >= 400
 }
 
 func appendJSONL(path string, v any) error {

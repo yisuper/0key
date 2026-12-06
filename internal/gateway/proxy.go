@@ -480,10 +480,10 @@ func (g *Gateway) proxyHandler(proto store.Protocol) http.HandlerFunc {
 		}
 
 		errMsg := ""
-		if copyErr != nil {
-			errMsg = copyErr.Error()
-		} else if resp.StatusCode >= 400 {
+		if resp.StatusCode >= 400 {
 			errMsg = fmt.Sprintf("upstream returned %d", resp.StatusCode)
+		} else if copyErr != nil && r.Context().Err() == nil {
+			errMsg = copyErr.Error()
 		}
 		g.activity.Record(ActivityEntry{
 			Timestamp:     start,

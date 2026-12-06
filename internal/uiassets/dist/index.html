@@ -5,8 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>0key</title>
     <link rel="icon" type="image/png" href="./favicon.png" />
-    <script type="module" crossorigin src="./assets/index-BeHFCeDz.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-DST5CgSu.css">
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem('0key_appearance') || 'auto';
+          var dark = pref === 'dark' || (pref !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        } catch (e) {}
+      })();
+    </script>
+    <script type="module" crossorigin src="./assets/index-HzxXtQiC.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-Bi3H2uxa.css">
   </head>
   <body autocapitalize="none" autocorrect="off" spellcheck="false">
     <div id="root"></div>

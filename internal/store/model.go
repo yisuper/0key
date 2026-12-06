@@ -240,6 +240,7 @@ type Data struct {
 	GatewayDisabled   bool            `json:"gateway_disabled,omitempty"`
 	ShowGatewayPage   bool            `json:"show_gateway_page,omitempty"`
 	LiteModeIdleMins  int             `json:"lite_mode_idle_mins,omitempty"`
+	Appearance        string          `json:"appearance,omitempty"` // "auto" (default), "light", "dark"
 	PendingRetakeover []string        `json:"pending_retakeover,omitempty"`
 	Backup            *BackupSettings `json:"backup,omitempty"`
 	Providers         []Provider      `json:"providers"`

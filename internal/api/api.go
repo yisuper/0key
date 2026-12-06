@@ -246,6 +246,11 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		catalogSyncedAt = fi.ModTime().UTC().Format(time.RFC3339)
 	}
 
+	appearance := d.Appearance
+	if appearance != "light" && appearance != "dark" {
+		appearance = "auto"
+	}
+
 	homeDir, _ := os.UserHomeDir()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"home_dir": homeDir,
@@ -259,6 +264,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 			"gateway_disabled":    d.GatewayDisabled,
 			"show_gateway_page":   d.ShowGatewayPage,
 			"lite_mode_idle_mins": d.LiteModeIdleMins,
+			"appearance":          appearance,
 			"catalog_synced_at":   catalogSyncedAt,
 		},
 		"capabilities": map[string]any{
@@ -271,10 +277,11 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		GatewayPort      *int  `json:"gateway_port"`
-		GatewayDisabled  *bool `json:"gateway_disabled"`
-		ShowGatewayPage  *bool `json:"show_gateway_page"`
-		LiteModeIdleMins *int  `json:"lite_mode_idle_mins"`
+		GatewayPort      *int    `json:"gateway_port"`
+		GatewayDisabled  *bool   `json:"gateway_disabled"`
+		ShowGatewayPage  *bool   `json:"show_gateway_page"`
+		LiteModeIdleMins *int    `json:"lite_mode_idle_mins"`
+		Appearance       *string `json:"appearance"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -307,6 +314,14 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if body.LiteModeIdleMins != nil && *body.LiteModeIdleMins >= 0 && *body.LiteModeIdleMins <= 1440 {
 		d.LiteModeIdleMins = *body.LiteModeIdleMins
 	}
+	if body.Appearance != nil {
+		switch strings.ToLower(strings.TrimSpace(*body.Appearance)) {
+		case "light", "dark":
+			d.Appearance = strings.ToLower(strings.TrimSpace(*body.Appearance))
+		default:
+			d.Appearance = "auto"
+		}
+	}
 	if err := s.store.Save(d); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -327,11 +342,16 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.broadcast("state_changed", map[string]string{"scope": "settings"})
+	appearance := d.Appearance
+	if appearance != "light" && appearance != "dark" {
+		appearance = "auto"
+	}
 	resp := map[string]any{
 		"gateway_port":        d.GatewayPort,
 		"gateway_disabled":    d.GatewayDisabled,
 		"show_gateway_page":   d.ShowGatewayPage,
 		"lite_mode_idle_mins": d.LiteModeIdleMins,
+		"appearance":          appearance,
 	}
 	if restartErr != "" {
 		resp["restart_error"] = restartErr

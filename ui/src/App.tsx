@@ -416,6 +416,36 @@ export default function App() {
 
   const [tab, setTab] = useState<NavTab>('agents')
   const [status, setStatus] = useState<StatusResponse | null>(null)
+  const [appearance, setAppearance] = useState<'auto' | 'light' | 'dark'>(() => {
+    try {
+      const saved = localStorage.getItem('0key_appearance')
+      if (saved === 'light' || saved === 'dark' || saved === 'auto') return saved
+    } catch {}
+    return 'auto'
+  })
+
+  useEffect(() => {
+    const serverPref = status?.settings.appearance
+    if (serverPref === 'auto' || serverPref === 'light' || serverPref === 'dark') {
+      setAppearance(serverPref)
+      try { localStorage.setItem('0key_appearance', serverPref) } catch {}
+    }
+  }, [status?.settings.appearance])
+
+  useEffect(() => {
+    const mq = typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-color-scheme: dark)')
+      : null
+    const applyTheme = () => {
+      const dark = appearance === 'dark' || (appearance === 'auto' && Boolean(mq?.matches))
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    }
+    applyTheme()
+    if (appearance === 'auto' && mq) {
+      mq.addEventListener('change', applyTheme)
+      return () => mq.removeEventListener('change', applyTheme)
+    }
+  }, [appearance])
   const [agents, setAgents] = useState<AgentItem[]>([])
   const [providers, setProviders] = useState<ProviderItem[]>([])
   const [activity, setActivity] = useState<ActivityEntry[]>([])
@@ -814,6 +844,11 @@ export default function App() {
         {tab === 'settings' && status && (
           <SettingsPage
             status={status}
+            appearance={appearance}
+            onChangeAppearance={(next) => {
+              setAppearance(next)
+              try { localStorage.setItem('0key_appearance', next) } catch {}
+            }}
             onRefresh={loadAll}
             onNotify={notify}
             onError={handleErr}
@@ -3409,11 +3444,15 @@ function GatewayPage({ status }: { status: StatusResponse }) {
 
 function SettingsPage({
   status,
+  appearance,
+  onChangeAppearance,
   onRefresh,
   onNotify,
   onError,
 }: {
   status: StatusResponse
+  appearance: 'auto' | 'light' | 'dark'
+  onChangeAppearance: (next: 'auto' | 'light' | 'dark') => void
   onRefresh: () => void
   onNotify: (msg: string) => void
   onError: (e: unknown) => void
@@ -3446,6 +3485,27 @@ function SettingsPage({
       <div className="header"><h1>Settings</h1></div>
 
       <div className="row-list">
+        <div className="row">
+          <div className="row-main">
+            <div className="row-title">Appearance</div>
+            <div className="row-sub">Choose light, dark, or match your system appearance</div>
+          </div>
+          <select
+            className="input"
+            aria-label="Appearance"
+            value={appearance}
+            onChange={(e) => {
+              const next = e.target.value as 'auto' | 'light' | 'dark'
+              onChangeAppearance(next)
+              update({ appearance: next })
+            }}
+          >
+            <option value="auto">Auto</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </div>
+
         <div className="row">
           <div className="row-main">
             <div className="row-title">Model Metadata Catalog</div>

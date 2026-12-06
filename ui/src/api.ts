@@ -155,6 +155,7 @@ export interface StatusResponse {
     gateway_disabled: boolean
     show_gateway_page: boolean
     lite_mode_idle_mins?: number
+    appearance?: 'auto' | 'light' | 'dark'
     catalog_synced_at?: string
   }
   capabilities: {

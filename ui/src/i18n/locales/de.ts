@@ -280,4 +280,18 @@ export const de: Messages = {
   'doctor.msg.dsh_creds_key_missing': '{path} fehlt refs.ZEROKEY_GATEWAY_KEY',
   'doctor.msg.dsh_legacy_settings': 'Nicht importierte Legacy-Datei {path} existiert noch',
   'doctor.fix.dsh_legacy_settings': 'Starte dsh einmal zur Migration oder lösche die Datei',
+
+  'activity.colRoute': 'Anbieter/Schlüssel',
+  'common.clickToEditGroup': 'Klicken zum Bearbeiten der Gruppe',
+  'common.custom': 'Benutzerdefiniert',
+  'modelMeta.contextWindow': 'Kontextfenster',
+  'modelMeta.maxTokens': 'Max. Ausgabe-Tokens',
+  'modelMeta.inputModalities': 'Eingabemodalitäten (kommagetrennt)',
+  'modelMeta.protocols': 'Protokolle',
+  'modelMeta.supportsReasoning': 'Unterstützt Reasoning',
+  'modelMeta.resetToCatalog': 'Auf models.dev zurücksetzen',
+  'iconModal.title': 'Symbol bearbeiten · {name}',
+  'iconModal.letterColor': 'Buchstabe & Farbe',
+  'iconModal.uploadImage': 'Bild hochladen',
+  'iconModal.fetchFavicon': 'Favicon abrufen',
 }

@@ -280,4 +280,18 @@ export const ru: Messages = {
   'doctor.msg.dsh_creds_key_missing': 'В {path} отсутствует refs.ZEROKEY_GATEWAY_KEY',
   'doctor.msg.dsh_legacy_settings': 'Остался немигрированный устаревший файл {path}',
   'doctor.fix.dsh_legacy_settings': 'Запустите dsh один раз для миграции или удалите файл',
+
+  'activity.colRoute': 'Провайдер/Ключ',
+  'common.clickToEditGroup': 'Нажмите для изменения группы',
+  'common.custom': 'Вручную',
+  'modelMeta.contextWindow': 'Окно контекста',
+  'modelMeta.maxTokens': 'Макс. токенов вывода',
+  'modelMeta.inputModalities': 'Входные модальности (через запятую)',
+  'modelMeta.protocols': 'Протоколы',
+  'modelMeta.supportsReasoning': 'Поддержка рассуждений',
+  'modelMeta.resetToCatalog': 'Сбросить к models.dev',
+  'iconModal.title': 'Иконка · {name}',
+  'iconModal.letterColor': 'Буква и цвет',
+  'iconModal.uploadImage': 'Загрузить изображение',
+  'iconModal.fetchFavicon': 'Загрузить favicon',
 }

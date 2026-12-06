@@ -280,4 +280,18 @@ export const ja: Messages = {
   'doctor.msg.dsh_creds_key_missing': '{path} に refs.ZEROKEY_GATEWAY_KEY がありません',
   'doctor.msg.dsh_legacy_settings': '未移行の旧設定 {path} が残っています',
   'doctor.fix.dsh_legacy_settings': 'dsh を一度起動して移行するか、ファイルを削除してください',
+
+  'activity.colRoute': 'プロバイダー/キー',
+  'common.clickToEditGroup': 'クリックしてグループを編集',
+  'common.custom': 'カスタム',
+  'modelMeta.contextWindow': 'コンテキスト長',
+  'modelMeta.maxTokens': '最大出力トークン',
+  'modelMeta.inputModalities': '入力モダリティ（カンマ区切り）',
+  'modelMeta.protocols': 'プロトコル',
+  'modelMeta.supportsReasoning': '推論に対応',
+  'modelMeta.resetToCatalog': 'models.dev にリセット',
+  'iconModal.title': 'アイコン編集 · {name}',
+  'iconModal.letterColor': '文字と色',
+  'iconModal.uploadImage': '画像をアップロード',
+  'iconModal.fetchFavicon': 'ファビコンを取得',
 }

@@ -3,7 +3,7 @@ import type { Messages } from './en'
 export const zhTW: Messages = {
   'nav.agents': 'Agents',
   'nav.providers': '供應商',
-  'nav.activity': '請求紀錄',
+  'nav.activity': '紀錄',
   'nav.gateway': '閘道',
   'nav.backup': '備份',
   'nav.settings': '設定',
@@ -145,7 +145,7 @@ export const zhTW: Messages = {
   'key.available': '✓ 可用',
   'key.deleteKey': '刪除 Key',
 
-  'activity.title': '請求紀錄',
+  'activity.title': '紀錄',
   'activity.errorsOnly': '僅顯示錯誤',
   'activity.empty': '尚無閘道請求紀錄。',
   'activity.colTime': '時間',
@@ -280,4 +280,18 @@ export const zhTW: Messages = {
   'doctor.msg.dsh_creds_key_missing': '{path} 缺少 refs.ZEROKEY_GATEWAY_KEY',
   'doctor.msg.dsh_legacy_settings': '仍存在未移轉的舊版設定 {path}',
   'doctor.fix.dsh_legacy_settings': '請啟動一次 dsh 完成移轉或手動刪除',
+
+  'activity.colRoute': '供應商/Key',
+  'common.clickToEditGroup': '點擊編輯分組',
+  'common.custom': '自訂',
+  'modelMeta.contextWindow': '上下文視窗',
+  'modelMeta.maxTokens': '最大輸出 Token',
+  'modelMeta.inputModalities': '輸入模態（逗號分隔）',
+  'modelMeta.protocols': '協定',
+  'modelMeta.supportsReasoning': '支援推理',
+  'modelMeta.resetToCatalog': '重設為 models.dev',
+  'iconModal.title': '編輯圖示 · {name}',
+  'iconModal.letterColor': '文字與顏色',
+  'iconModal.uploadImage': '上傳圖片',
+  'iconModal.fetchFavicon': '擷取網站圖示',
 }

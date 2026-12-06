@@ -3,7 +3,7 @@ import type { Messages } from './en'
 export const zhCN: Messages = {
   'nav.agents': 'Agents',
   'nav.providers': '供应商',
-  'nav.activity': '请求记录',
+  'nav.activity': '记录',
   'nav.gateway': '网关',
   'nav.backup': '备份',
   'nav.settings': '设置',
@@ -145,7 +145,7 @@ export const zhCN: Messages = {
   'key.available': '✓ 可用',
   'key.deleteKey': '删除 Key',
 
-  'activity.title': '请求记录',
+  'activity.title': '记录',
   'activity.errorsOnly': '仅显示错误',
   'activity.empty': '暂无网关请求记录。',
   'activity.colTime': '时间',
@@ -280,4 +280,18 @@ export const zhCN: Messages = {
   'doctor.msg.dsh_creds_key_missing': '{path} 缺少 refs.ZEROKEY_GATEWAY_KEY',
   'doctor.msg.dsh_legacy_settings': '仍存在未迁移的旧版配置 {path}',
   'doctor.fix.dsh_legacy_settings': '请启动一次 dsh 完成迁移，或手动删除该文件',
+
+  'activity.colRoute': '供应商/Key',
+  'common.clickToEditGroup': '点击编辑分组',
+  'common.custom': '自定义',
+  'modelMeta.contextWindow': '上下文窗口',
+  'modelMeta.maxTokens': '最大输出 Token',
+  'modelMeta.inputModalities': '输入模态（逗号分隔）',
+  'modelMeta.protocols': '协议',
+  'modelMeta.supportsReasoning': '支持推理',
+  'modelMeta.resetToCatalog': '重置为 models.dev',
+  'iconModal.title': '编辑图标 · {name}',
+  'iconModal.letterColor': '文字与颜色',
+  'iconModal.uploadImage': '上传图片',
+  'iconModal.fetchFavicon': '获取网站图标',
 }

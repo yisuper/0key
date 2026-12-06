@@ -280,4 +280,18 @@ export const tr: Messages = {
   'doctor.msg.dsh_creds_key_missing': '{path} dosyasında refs.ZEROKEY_GATEWAY_KEY eksik',
   'doctor.msg.dsh_legacy_settings': 'Aktarılmamış eski {path} dosyası hâlâ duruyor',
   'doctor.fix.dsh_legacy_settings': 'Aktarmak için dsh’yi bir kez başlatın veya dosyayı silin',
+
+  'activity.colRoute': 'Sağlayıcı/Anahtar',
+  'common.clickToEditGroup': 'Grubu düzenlemek için tıklayın',
+  'common.custom': 'Özel',
+  'modelMeta.contextWindow': 'Bağlam Penceresi',
+  'modelMeta.maxTokens': 'Maks. Çıkış Tokenı',
+  'modelMeta.inputModalities': 'Giriş Modaliteleri (virgülle ayrılmış)',
+  'modelMeta.protocols': 'Protokoller',
+  'modelMeta.supportsReasoning': 'Akıl yürütmeyi destekler',
+  'modelMeta.resetToCatalog': 'models.dev değerine sıfırla',
+  'iconModal.title': 'Simgeyi Düzenle · {name}',
+  'iconModal.letterColor': 'Harf ve Renk',
+  'iconModal.uploadImage': 'Görsel Yükle',
+  'iconModal.fetchFavicon': 'Favicon Getir',
 }

@@ -320,6 +320,7 @@ function InlineEditable({
   variant?: 'title' | 'badge'
   onSave: (next: string) => Promise<void> | void
 }) {
+  const { t } = useI18n()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(value)
 
@@ -365,7 +366,7 @@ function InlineEditable({
     return (
       <span
         className={value ? 'badge inline-editable' : 'inline-editable empty'}
-        data-tip="Click to edit group"
+        data-tip={t('common.clickToEditGroup')}
         onClick={() => setEditing(true)}
       >
         {value || placeholder || '+ group'}
@@ -373,7 +374,6 @@ function InlineEditable({
     )
   }
 
-  const { t } = useI18n()
   return (
     <h1
       className="inline-editable"
@@ -3198,6 +3198,7 @@ function ModelMetaModal({
   onSaved: () => void
   onError: (e: unknown) => void
 }) {
+  const { t } = useI18n()
   const { model, keyId, providerName, keyName } = state
   const [contextWindow, setContextWindow] = useState(String(model.context_window || ''))
   const [maxTokens, setMaxTokens] = useState(String(model.max_tokens || ''))
@@ -3262,32 +3263,32 @@ function ModelMetaModal({
 
         <div className="field-group">
           <div className="field-label">
-            <span>Context Window</span>
-            <span className="badge">{overrides.context_window ? 'Custom' : 'models.dev'}</span>
+            <span>{t('modelMeta.contextWindow')}</span>
+            <span className="badge">{overrides.context_window ? t('common.custom') : 'models.dev'}</span>
           </div>
           <input className="input mono" type="number" min={1} value={contextWindow} onChange={(e) => setContextWindow(e.target.value)} />
         </div>
 
         <div className="field-group">
           <div className="field-label">
-            <span>Max Output Tokens</span>
-            <span className="badge">{overrides.max_tokens ? 'Custom' : 'models.dev'}</span>
+            <span>{t('modelMeta.maxTokens')}</span>
+            <span className="badge">{overrides.max_tokens ? t('common.custom') : 'models.dev'}</span>
           </div>
           <input className="input mono" type="number" min={1} value={maxTokens} onChange={(e) => setMaxTokens(e.target.value)} />
         </div>
 
         <div className="field-group">
           <div className="field-label">
-            <span>Input Modalities (comma-separated)</span>
-            <span className="badge">{overrides.input ? 'Custom' : 'models.dev'}</span>
+            <span>{t('modelMeta.inputModalities')}</span>
+            <span className="badge">{overrides.input ? t('common.custom') : 'models.dev'}</span>
           </div>
           <input {...NO_AUTO_CAP} className="input mono" value={inputText} onChange={(e) => setInputText(e.target.value)} />
         </div>
 
         <div className="field-group">
           <div className="field-label">
-            <span>Protocols</span>
-            <span className="badge">{overrides.protocols ? 'Custom' : 'models.dev'}</span>
+            <span>{t('modelMeta.protocols')}</span>
+            <span className="badge">{overrides.protocols ? t('common.custom') : 'models.dev'}</span>
           </div>
           <div className="form-row">
             {ALL_PROTOCOLS.map((p) => (
@@ -3302,21 +3303,21 @@ function ModelMetaModal({
         <div className="field-label">
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--text)' }}>
             <input type="checkbox" checked={reasoning} onChange={(e) => setReasoning(e.target.checked)} />
-            Supports reasoning
+            {t('modelMeta.supportsReasoning')}
           </label>
-          <span className="badge">{overrides.reasoning ? 'Custom' : 'models.dev'}</span>
+          <span className="badge">{overrides.reasoning ? t('common.custom') : 'models.dev'}</span>
         </div>
 
         <div className="modal-footer">
           {hasAnyOverride && (
             <button type="button" className="btn" onClick={handleReset} disabled={saving}>
-              Reset to models.dev
+              {t('modelMeta.resetToCatalog')}
             </button>
           )}
           <div style={{ flex: 1 }} />
-          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn" onClick={onClose}>{t('common.cancel')}</button>
           <button type="submit" className="btn primary" disabled={saving || protocols.length === 0}>
-            {saving ? 'Saving...' : 'Save'}
+            {saving ? t('common.saving') : t('common.save')}
           </button>
         </div>
       </form>
@@ -3333,6 +3334,7 @@ function RenameModal({
   onClose: () => void
   onError: (e: unknown) => void
 }) {
+  const { t } = useI18n()
   const [name, setName] = useState(state.name)
   const [group, setGroup] = useState(state.group || '')
   const [saving, setSaving] = useState(false)
@@ -3356,19 +3358,19 @@ function RenameModal({
       <form className="modal" onSubmit={submit} onClick={(e) => e.stopPropagation()}>
         <h2>{state.title}</h2>
         <div className="field-group">
-          <div className="field-label"><span>Name</span></div>
+          <div className="field-label"><span>{t('agents.name')}</span></div>
           <input {...NO_AUTO_CAP} className="input" value={name} onChange={(e) => setName(e.target.value)} required autoFocus />
         </div>
         {state.withGroup && (
           <div className="field-group">
-            <div className="field-label"><span>Group (optional)</span></div>
+            <div className="field-label"><span>{t('provider.groupOptional')}</span></div>
             <input {...NO_AUTO_CAP} className="input" value={group} placeholder="e.g. claude" onChange={(e) => setGroup(e.target.value)} />
           </div>
         )}
         <div className="modal-footer">
-          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn" onClick={onClose}>{t('common.cancel')}</button>
           <button type="submit" className="btn primary" disabled={saving || !name.trim()}>
-            {saving ? 'Saving...' : 'Save'}
+            {saving ? t('common.saving') : t('common.save')}
           </button>
         </div>
       </form>
@@ -3387,6 +3389,7 @@ function ProviderIconModal({
   onSaved: (msg: string) => void
   onError: (e: unknown) => void
 }) {
+  const { t } = useI18n()
   const [text, setText] = useState(provider.icon?.text || provider.name[0]?.toUpperCase() || 'P')
   const [color, setColor] = useState(provider.icon?.color || ICON_COLORS[1])
   const [dataURL, setDataURL] = useState(provider.icon?.data_url || '')
@@ -3441,12 +3444,12 @@ function ProviderIconModal({
     <div className="modal-backdrop" onClick={onClose}>
       <form className="modal" onSubmit={handleSave} onClick={(e) => e.stopPropagation()}>
         <div className="form-row" style={{ justifyContent: 'space-between' }}>
-          <h2>Edit Icon · {provider.name}</h2>
+          <h2>{t('iconModal.title', { name: provider.name })}</h2>
           <ProviderIconBadge provider={{ name: provider.name, icon: previewIcon }} size={36} />
         </div>
 
         <div className="field-group">
-          <div className="field-label"><span>Letter &amp; Color</span></div>
+          <div className="field-label"><span>{t('iconModal.letterColor')}</span></div>
           <div className="form-row">
             <input
               {...NO_AUTO_CAP}
@@ -3486,18 +3489,18 @@ function ProviderIconModal({
         </div>
 
         <div className="field-group">
-          <div className="field-label"><span>Upload Image</span></div>
+          <div className="field-label"><span>{t('iconModal.uploadImage')}</span></div>
           <input type="file" accept="image/*" onChange={onFileChange} />
         </div>
 
         <div className="modal-footer">
           <button type="button" className="btn" disabled={saving} onClick={handleFetchFavicon}>
-            Fetch Favicon
+            {t('iconModal.fetchFavicon')}
           </button>
           <div style={{ flex: 1 }} />
-          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn" onClick={onClose}>{t('common.cancel')}</button>
           <button type="submit" className="btn primary" disabled={saving}>
-            {saving ? 'Saving...' : 'Save'}
+            {saving ? t('common.saving') : t('common.save')}
           </button>
         </div>
       </form>
@@ -3552,7 +3555,7 @@ function ActivityPage({
             <th>{t('activity.colTime')}</th>
             <th>{t('activity.colAgent')}</th>
             <th>{t('activity.colModel')}</th>
-            <th>Route</th>
+            <th>{t('activity.colRoute')}</th>
             <th>{t('activity.colStatus')}</th>
             <th>{t('activity.colLatency')}</th>
             <th>{t('activity.colInput')}</th>

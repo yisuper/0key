@@ -293,6 +293,20 @@ export const en = {
   'doctor.msg.dsh_creds_key_missing': '{path} is missing refs.ZEROKEY_GATEWAY_KEY',
   'doctor.msg.dsh_legacy_settings': 'Unimported legacy {path} still exists',
   'doctor.fix.dsh_legacy_settings': 'Start dsh once to migrate it or remove it',
+
+  'activity.colRoute': 'Provider/Key',
+  'common.clickToEditGroup': 'Click to edit group',
+  'common.custom': 'Custom',
+  'modelMeta.contextWindow': 'Context Window',
+  'modelMeta.maxTokens': 'Max Output Tokens',
+  'modelMeta.inputModalities': 'Input Modalities (comma-separated)',
+  'modelMeta.protocols': 'Protocols',
+  'modelMeta.supportsReasoning': 'Supports reasoning',
+  'modelMeta.resetToCatalog': 'Reset to models.dev',
+  'iconModal.title': 'Edit Icon · {name}',
+  'iconModal.letterColor': 'Letter & Color',
+  'iconModal.uploadImage': 'Upload Image',
+  'iconModal.fetchFavicon': 'Fetch Favicon',
 } as const
 
 export type MessageKey = keyof typeof en

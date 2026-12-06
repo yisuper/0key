@@ -280,4 +280,18 @@ export const ko: Messages = {
   'doctor.msg.dsh_creds_key_missing': '{path}에 refs.ZEROKEY_GATEWAY_KEY가 없습니다',
   'doctor.msg.dsh_legacy_settings': '마이그레이션되지 않은 이전 설정 {path}가 남아 있습니다',
   'doctor.fix.dsh_legacy_settings': 'dsh를 한 번 실행해 마이그레이션하거나 삭제하세요',
+
+  'activity.colRoute': '공급자/키',
+  'common.clickToEditGroup': '클릭하여 그룹 편집',
+  'common.custom': '사용자 지정',
+  'modelMeta.contextWindow': '컨텍스트 창',
+  'modelMeta.maxTokens': '최대 출력 토큰',
+  'modelMeta.inputModalities': '입력 모달리티 (쉼표로 구분)',
+  'modelMeta.protocols': '프로토콜',
+  'modelMeta.supportsReasoning': '추론 지원',
+  'modelMeta.resetToCatalog': 'models.dev로 재설정',
+  'iconModal.title': '아이콘 편집 · {name}',
+  'iconModal.letterColor': '문자 및 색상',
+  'iconModal.uploadImage': '이미지 업로드',
+  'iconModal.fetchFavicon': '파비콘 가져오기',
 }

@@ -356,3 +356,92 @@ func TestGatewayOtherAgentAllowsAllByDefaultExceptBlocked(t *testing.T) {
 		t.Fatalf("expected 403 for disabled model on other agent, got %d", code)
 	}
 }
+
+func TestGatewayForbidsHiddenDisabledAndDisallowedProtocols(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer upstream.Close()
+
+	s, gw, ccToken := setupTestGateway(t, upstream.URL)
+	d, _ := s.Load()
+	k := d.FindProvider("acme").FindKey("main")
+	k.Models = []store.Model{
+		{ID: "claude-a", Protocols: []store.Protocol{store.ProtoAnthropic}, Enabled: true},
+		{ID: "gpt-chat", Protocols: []store.Protocol{store.ProtoChat}, Enabled: true},
+		{ID: "disabled-model", Protocols: []store.Protocol{store.ProtoAnthropic}, Enabled: false},
+	}
+
+	// Standard agent with a model in both Models and HiddenModels.
+	cc := &d.Agents[0]
+	cc.Models = []store.ModelRef{
+		{KeyID: k.ID, ModelID: "claude-a"},
+		{KeyID: k.ID, ModelID: "disabled-model"},
+	}
+	cc.HiddenModels = []store.ModelRef{{KeyID: k.ID, ModelID: "claude-a"}}
+
+	// Other agent restricted to anthropic protocol only.
+	other, err := d.AddAgent("custom-anth", store.AgentOther, "", "", store.AgentSourceManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherPtr := d.FindAgentByID(other.ID)
+	otherPtr.Managed = true
+	otherPtr.Protocols = []store.Protocol{store.ProtoAnthropic}
+	otherToken, err := s.EnsureGatewayKey(otherPtr.GatewayKeyRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Save(d)
+
+	ts := httptest.NewServer(gw.Handler())
+	defer ts.Close()
+
+	post := func(path, tok, model string) int {
+		gw.snapMu.Lock()
+		gw.data = nil
+		gw.snapMu.Unlock()
+		req, _ := http.NewRequest("POST", ts.URL+path, strings.NewReader(`{"model":"`+model+`"}`))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	// Hidden model on standard agent must return 403 even if listed in agent.Models.
+	if code := post("/v1/messages", ccToken, "claude-a"); code != http.StatusForbidden {
+		t.Fatalf("expected 403 for hidden model, got %d", code)
+	}
+	// Disabled model must return 403.
+	if code := post("/v1/messages", ccToken, "disabled-model"); code != http.StatusForbidden {
+		t.Fatalf("expected 403 for disabled model, got %d", code)
+	}
+	// Other agent restricted to anthropic: allows anthropic, forbids chat.
+	if code := post("/v1/messages", otherToken, "claude-a"); code != http.StatusOK {
+		t.Fatalf("expected 200 for allowed anthropic model on other agent, got %d", code)
+	}
+	if code := post("/v1/chat/completions", otherToken, "gpt-chat"); code != http.StatusForbidden {
+		t.Fatalf("expected 403 for disallowed chat protocol on other agent, got %d", code)
+	}
+
+	// Disabled key must return 403.
+	d, _ = s.Load()
+	d.FindProvider("acme").FindKey("main").Disabled = true
+	_ = s.Save(d)
+	if code := post("/v1/messages", otherToken, "claude-a"); code != http.StatusForbidden {
+		t.Fatalf("expected 403 for disabled key, got %d", code)
+	}
+
+	// Disabled provider must return 403.
+	d, _ = s.Load()
+	d.FindProvider("acme").FindKey("main").Disabled = false
+	d.FindProvider("acme").Disabled = true
+	_ = s.Save(d)
+	if code := post("/v1/messages", otherToken, "claude-a"); code != http.StatusForbidden {
+		t.Fatalf("expected 403 for disabled provider, got %d", code)
+	}
+}

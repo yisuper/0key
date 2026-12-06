@@ -492,7 +492,7 @@ func (d *Data) EffectiveAgentModelRefs(agent *AgentConfig) []ModelRef {
 			}
 			for mIdx := range k.Models {
 				m := &k.Models[mIdx]
-				if !m.Enabled || !agent.Type.SupportsModel(*m) {
+				if !m.Enabled || !agent.SupportsModel(*m) {
 					continue
 				}
 				ref := ModelRef{KeyID: k.ID, ModelID: m.ID}

@@ -307,7 +307,7 @@ func (g *Gateway) handleModels(w http.ResponseWriter, r *http.Request) {
 	seen := map[string]bool{}
 	for _, ref := range refs {
 		p, k, m := lookupModel(d, ref)
-		if p == nil || k == nil || m == nil || p.Disabled || k.Disabled || !m.Enabled || !agent.Type.SupportsModel(*m) {
+		if p == nil || k == nil || m == nil || p.Disabled || k.Disabled || !m.Enabled || !agent.SupportsModel(*m) {
 			continue
 		}
 		id := exposeModelID(d, agent, ref)
@@ -379,7 +379,7 @@ func (g *Gateway) handleCatalog(w http.ResponseWriter, r *http.Request) {
 	models := make([]catalogModel, 0, len(refs))
 	for i, ref := range refs {
 		p, k, m := lookupModel(d, ref)
-		if p == nil || k == nil || m == nil || p.Disabled || k.Disabled || !m.Enabled || !agent.Type.SupportsModel(*m) {
+		if p == nil || k == nil || m == nil || p.Disabled || k.Disabled || !m.Enabled || !agent.SupportsModel(*m) {
 			continue
 		}
 		id := exposeModelID(d, agent, ref)
@@ -578,12 +578,21 @@ type resolvedRoute struct {
 }
 
 func resolveRoute(d *store.Data, agent *store.AgentConfig, reqModel string, proto store.Protocol) (*resolvedRoute, int, error) {
+	if !agent.AllowsProtocol(proto) {
+		return nil, http.StatusForbidden, fmt.Errorf("protocol %q is not enabled for agent %q", proto, agent.Ref())
+	}
+
+	hidden := make(map[store.ModelRef]bool, len(agent.HiddenModels))
+	for _, h := range agent.HiddenModels {
+		hidden[h] = true
+	}
+
 	refs := d.EffectiveAgentModelRefs(agent)
 	if len(refs) == 0 && len(agent.Models) == 0 {
 		return nil, http.StatusForbidden, fmt.Errorf("agent %q has no models configured", agent.Ref())
 	}
 
-	// Combine effective visible refs with agent.Models (for disabled-model 403 diagnostics).
+	// Combine effective visible refs with agent.Models (for disabled/hidden 403 diagnostics).
 	seenRef := make(map[store.ModelRef]bool, len(refs))
 	allRefs := make([]store.ModelRef, 0, len(refs)+len(agent.Models))
 	for _, r := range refs {
@@ -597,8 +606,8 @@ func resolveRoute(d *store.Data, agent *store.AgentConfig, reqModel string, prot
 		}
 	}
 
-	// Build candidate list, tracking disabled matches so we
-	// return a clear 403 Forbidden if the requested model/key/provider is disabled.
+	// Build candidate list, tracking disabled/hidden matches so we
+	// return a clear 403 Forbidden if the requested model/key/provider is disabled or hidden.
 	var exactMatches []resolvedRoute
 	var qualifiedMatches []resolvedRoute
 	var disabledReason string
@@ -616,6 +625,10 @@ func resolveRoute(d *store.Data, agent *store.AgentConfig, reqModel string, prot
 		if !isQualified && !isExact {
 			continue
 		}
+		if hidden[ref] {
+			disabledReason = fmt.Sprintf("model %q is hidden for agent %q", m.ID, agent.Ref())
+			continue
+		}
 		if p.Disabled {
 			disabledReason = fmt.Sprintf("provider %q is disabled", p.Name)
 			continue
@@ -626,6 +639,10 @@ func resolveRoute(d *store.Data, agent *store.AgentConfig, reqModel string, prot
 		}
 		if !m.Enabled {
 			disabledReason = fmt.Sprintf("model %q is disabled", m.ID)
+			continue
+		}
+		if !agent.SupportsModel(*m) {
+			disabledReason = fmt.Sprintf("model %q is not compatible with agent %q protocols", m.ID, agent.Ref())
 			continue
 		}
 		if isQualified {

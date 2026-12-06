@@ -183,8 +183,38 @@ type AgentConfig struct {
 	Models        []ModelRef          `json:"models,omitempty"`
 	ModelOrder        []ModelRef          `json:"model_order,omitempty"`
 	HiddenModels      []ModelRef          `json:"hidden_models,omitempty"`
+	Protocols         []Protocol          `json:"protocols,omitempty"`
 	DismissedWarnings []string            `json:"dismissed_warnings,omitempty"`
 	TierMap           map[string]ModelRef `json:"tier_map,omitempty"`
+}
+
+// EffectiveProtocols returns the allowed wire protocols for this agent.
+// For AgentOther, custom Protocols take precedence; if unset, all KnownProtocols are allowed.
+func (a AgentConfig) EffectiveProtocols() []Protocol {
+	if a.Type == AgentOther && len(a.Protocols) > 0 {
+		return a.Protocols
+	}
+	return a.Type.AllowedProtocols()
+}
+
+// AllowsProtocol reports whether this agent is allowed to use proto.
+func (a AgentConfig) AllowsProtocol(proto Protocol) bool {
+	for _, p := range a.EffectiveProtocols() {
+		if p == proto {
+			return true
+		}
+	}
+	return false
+}
+
+// SupportsModel reports whether this agent can use model m based on its effective protocols.
+func (a AgentConfig) SupportsModel(m Model) bool {
+	for _, p := range a.EffectiveProtocols() {
+		if m.HasProtocol(p) {
+			return true
+		}
+	}
+	return false
 }
 
 // IsManual reports whether the agent instance was added manually by the user.

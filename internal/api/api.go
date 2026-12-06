@@ -1601,7 +1601,7 @@ func (s *Server) handleListAgents(w http.ResponseWriter, _ *http.Request) {
 			ConfigDir:           agents.ShortenHome(cfgDir, homeDir),
 			DefaultModelDisplay: def,
 			DefaultModelGroup:   defGroup,
-			AllowedProtocols:    a.Type.AllowedProtocols(),
+			AllowedProtocols:    a.EffectiveProtocols(),
 			GatewayKeyMasked:    masked,
 			IssuesCount:         issues,
 		})
@@ -1635,13 +1635,34 @@ func (s *Server) handleScanAgents(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+func sanitizeAgentProtocols(raw []store.Protocol) ([]store.Protocol, error) {
+	seen := map[store.Protocol]bool{}
+	var out []store.Protocol
+	for _, p := range raw {
+		switch p {
+		case store.ProtoAnthropic, store.ProtoResponses, store.ProtoChat:
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		default:
+			return nil, fmt.Errorf("unsupported protocol %q", p)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("at least one protocol is required")
+	}
+	return out, nil
+}
+
 func (s *Server) handleAddAgent(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Type       store.AgentType `json:"type"`
-		Name       string          `json:"name"`
-		Profile    string          `json:"profile"`
-		ConfigPath string          `json:"config_path"`
-		GatewayKey string          `json:"gateway_key"`
+		Type       store.AgentType  `json:"type"`
+		Name       string           `json:"name"`
+		Profile    string           `json:"profile"`
+		ConfigPath string           `json:"config_path"`
+		GatewayKey string           `json:"gateway_key"`
+		Protocols  []store.Protocol `json:"protocols"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -1668,7 +1689,17 @@ func (s *Server) handleAddAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if agt.Type == store.AgentOther {
-		agt.Managed = true
+		cur := d.FindAgentByID(agt.ID)
+		cur.Managed = true
+		if len(body.Protocols) > 0 {
+			clean, err := sanitizeAgentProtocols(body.Protocols)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, err)
+				return
+			}
+			cur.Protocols = clean
+		}
+		agt = *cur
 	}
 	if body.GatewayKey != "" {
 		if err := s.store.SetGatewayKey(agt.GatewayKeyRef, body.GatewayKey); err != nil {
@@ -1699,6 +1730,7 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 		Models            *[]store.ModelRef          `json:"models"`
 		ModelOrder        *[]store.ModelRef          `json:"model_order"`
 		HiddenModels      *[]store.ModelRef          `json:"hidden_models"`
+		Protocols         *[]store.Protocol          `json:"protocols"`
 		DismissedWarnings *[]string                  `json:"dismissed_warnings"`
 		DefaultModel      *store.ModelRef            `json:"default_model"`
 		ClearDefault bool                       `json:"clear_default"`
@@ -1789,6 +1821,15 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 		if body.Models == nil {
 			changeNotes = append(changeNotes, "Reordered models")
 		}
+	}
+	if body.Protocols != nil && a.Type == store.AgentOther {
+		clean, err := sanitizeAgentProtocols(*body.Protocols)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		d.FindAgentByID(a.ID).Protocols = clean
+		changeNotes = append(changeNotes, "Updated protocols")
 	}
 	if body.HiddenModels != nil {
 		cur := d.FindAgentByID(a.ID)

@@ -1422,7 +1422,9 @@ func (m Model) View() string {
 	if m.statusMsg != "" {
 		b.WriteString(warnStyle.Render(m.statusMsg) + "\n")
 	}
-	b.WriteString(dimStyle.Render(m.footerHints()) + "\n")
+	for _, line := range m.footerHints() {
+		b.WriteString(dimStyle.Render(line) + "\n")
+	}
 	return b.String()
 }
 
@@ -1793,28 +1795,55 @@ func (m Model) viewSettings() string {
 	return b.String()
 }
 
-func (m Model) footerHints() string {
+func (m Model) footerHints() []string {
 	switch m.mode {
 	case modeAgentDetail:
-		return "↑↓ move  Enter/d switch  t test  h hide  H show hidden  r rename  p config path  b history  / search  R rotate key  u undo  Esc back"
+		return []string{
+			"↑↓ move  Enter/d switch  t test  h hide  r rename  p config path",
+			"/ search  H show hidden  b history  R rotate key  u undo  Esc back",
+		}
 	case modeAgentHistory:
-		return "↑↓ move  Enter restore  d delete  D delete all  n backup now  Esc back"
+		return []string{
+			"↑↓ move  Enter restore  n backup now",
+			"d delete  D delete all  Esc back",
+		}
 	case modeProviderKeys:
-		return "↑↓ move  Enter models  r rename key  g group  R rename provider  d disable/enable  s sync  x delete  Esc back"
+		return []string{
+			"↑↓ move  Enter models  r rename key  g group  d disable/enable",
+			"R rename provider  s sync  x delete  Esc back",
+		}
 	case modeKeyModels:
-		return "↑↓ move  Space toggle  t test  T test all  f disable failed  r rename  g group  a all  n none  / search  Esc back"
+		return []string{
+			"↑↓ move  Space toggle  t test  T test all  f disable failed",
+			"a all  n none  r rename  g group  / search  Esc back",
+		}
 	default:
 		switch m.tab {
 		case tabAgents:
-			return "↑↓ move  Enter detail  Space manage  r rename  p config path  b history  s scan  a add  h hide  H show hidden  x delete  u undo  Tab/1-6 tabs  q quit"
+			return []string{
+				"↑↓ move  Enter detail  Space manage  r rename  p config path  b history",
+				"s scan  a add  h hide  H hidden  x delete  u undo  Tab/1-6 tabs  q quit",
+			}
 		case tabProviders:
-			return "↑↓ move  Enter keys  r rename  d disable/enable  s sync  x delete  Tab/1-6 tabs  q quit"
+			return []string{
+				"↑↓ move  Enter keys  r rename  d disable/enable  s sync  x delete",
+				"u undo  Tab/1-6 tabs  q quit",
+			}
 		case tabActivity:
-			return "e toggle errors  r refresh  Tab/1-6 tabs  q quit"
+			return []string{
+				"e toggle errors  r refresh",
+				"Tab/1-6 tabs  q quit",
+			}
 		case tabBackup:
-			return "↑↓ move  n backup now  Enter restore  d delete  a auto-backup  g agent-backup  Tab/1-6 tabs  q quit"
+			return []string{
+				"↑↓ move  n backup now  Enter restore  d delete",
+				"g agent-backup  Tab/1-6 tabs  q quit",
+			}
 		default:
-			return "↑↓ move  Space/Enter toggle/run  Tab/1-6 tabs  q quit"
+			return []string{
+				"↑↓ move  Space/Enter toggle/run",
+				"Tab/1-6 tabs  q quit",
+			}
 		}
 	}
 }

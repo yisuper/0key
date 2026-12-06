@@ -1564,7 +1564,6 @@ function AgentDetailPage({
                   {revealedKey || agent.gateway_key_masked || 'Not generated yet'}
                 </span>
                 <button className="btn" onClick={rotateKey}>Rotate</button>
-                {!allowKeys && <span className="row-sub">Key read/write disabled in default WebUI</span>}
               </div>
             </div>
           </div>
@@ -1686,12 +1685,6 @@ function ProvidersPage({
         <h1>Providers</h1>
         <button className="btn primary" onClick={() => setAdding(!adding)}>+ Add</button>
       </div>
-      {!allowKeys && (
-        <div className="banner">
-          WebUI blocks reading or writing API keys by default. To manage keys in WebUI, restart with{' '}
-          <span className="mono">agent-0key web --allow-key-access</span> (trusted networks only).
-        </div>
-      )}
       {adding && (
         <div className="modal-backdrop" onClick={() => setAdding(false)}>
           <form className="modal" onSubmit={handleAdd} onClick={(e) => e.stopPropagation()}>
@@ -2052,9 +2045,6 @@ function ProviderDetailPage({
               <div className="field-label"><span>API Key</span></div>
               <input {...NO_AUTO_CAP} className="input mono" type="password" placeholder="sk-..." value={secret} onChange={(e) => setSecret(e.target.value)} required />
             </div>
-            {!allowKeys && (
-              <div className="row-sub">Requires desktop GUI or `agent-0key web --allow-key-access`.</div>
-            )}
             <div className="modal-footer">
               <button type="button" className="btn" onClick={() => setAdding(false)}>Cancel</button>
               <button type="submit" className="btn primary" disabled={saving}>{saving ? 'Saving...' : 'Save'}</button>
@@ -2428,7 +2418,6 @@ function KeyDetailPage({
         >
           {secret || `sk-************${key.last4}`}
         </span>
-        {!allowKeys && <span className="row-sub">Click-to-reveal disabled in default WebUI</span>}
       </div>
 
       <div className="header" style={{ marginBottom: 10 }}>
@@ -3169,6 +3158,10 @@ function BackupPage({
   }
 
   const doRestoreAppBackup = (id: string) => {
+    if (!allowKeys) {
+      onNotify('WebUI blocks key access by default. Restart with `agent-0key web --allow-key-access` (trusted networks only).')
+      return
+    }
     setConfirmAction({
       title: 'Restore 0key Config',
       message: 'Restore 0key configuration from this backup? A safety backup of your current config will be saved first.',
@@ -3388,8 +3381,7 @@ function BackupPage({
                     <button
                       type="button"
                       className="btn"
-                      disabled={busy || !allowKeys}
-                      data-tip={!allowKeys ? 'Requires desktop app or --allow-key-access' : undefined}
+                      disabled={busy}
                       onClick={() => doRestoreAppBackup(b.id)}
                     >
                       Restore

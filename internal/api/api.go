@@ -17,6 +17,7 @@ import (
 
 	"github.com/agent-0key/agent-0key/internal/agents"
 	"github.com/agent-0key/agent-0key/internal/apply"
+	"github.com/agent-0key/agent-0key/internal/autostart"
 	"github.com/agent-0key/agent-0key/internal/backup"
 	"github.com/agent-0key/agent-0key/internal/catalog"
 	"github.com/agent-0key/agent-0key/internal/doctor"
@@ -269,6 +270,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 			"appearance":          appearance,
 			"language":            language,
 			"proxy_url":           d.ProxyURL,
+			"launch_at_login":     d.LaunchAtLogin || autostart.IsEnabled(),
 			"catalog_synced_at":   catalogSyncedAt,
 		},
 		"capabilities": map[string]any{
@@ -297,6 +299,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		Appearance       *string `json:"appearance"`
 		Language         *string `json:"language"`
 		ProxyURL         *string `json:"proxy_url"`
+		LaunchAtLogin    *bool   `json:"launch_at_login"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -348,6 +351,13 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		d.ProxyURL = cleanProxy
 	}
+	if body.LaunchAtLogin != nil {
+		if err := autostart.SetEnabled(*body.LaunchAtLogin); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		d.LaunchAtLogin = *body.LaunchAtLogin
+	}
 	if err := s.store.Save(d); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -380,6 +390,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		"appearance":          appearance,
 		"language":            normalizeLanguage(d.Language),
 		"proxy_url":           d.ProxyURL,
+		"launch_at_login":     d.LaunchAtLogin,
 	}
 	if restartErr != "" {
 		resp["restart_error"] = restartErr

@@ -35,6 +35,15 @@ html, body, #root {
   height: 100%;
 }
 
+.layout.is-mac-desktop .sidebar {
+  padding-top: 44px;
+}
+
+.layout.is-mac-desktop .sidebar-brand {
+  --wails-draggable: drag;
+  user-select: none;
+}
+
 .sidebar {
   width: 200px;
   flex-shrink: 0;

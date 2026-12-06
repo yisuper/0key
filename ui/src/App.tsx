@@ -668,8 +668,14 @@ export default function App() {
     },
   ]
 
+  const isMacDesktop = Boolean(
+    status?.capabilities.is_desktop &&
+    typeof navigator !== 'undefined' &&
+    /mac/i.test(navigator.platform || navigator.userAgent),
+  )
+
   return (
-    <div className="layout">
+    <div className={`layout${isMacDesktop ? ' is-mac-desktop' : ''}`}>
       <aside className="sidebar">
         <div className="sidebar-brand"><BrandLogo iconSize={22} fontSize={16} /></div>
         <button className={`nav-item ${tab === 'agents' ? 'active' : ''}`} onClick={() => switchTab('agents')}>

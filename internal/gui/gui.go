@@ -119,6 +119,10 @@ func (h *desktopHost) createWindow() *application.WebviewWindow {
 		MinWidth:  720,
 		MinHeight: 500,
 		URL:       "/",
+		Mac: application.MacWindow{
+			TitleBar:                application.MacTitleBarHiddenInset,
+			InvisibleTitleBarHeight: 28,
+		},
 		Linux: application.LinuxWindow{
 			Icon: appIcon,
 		},

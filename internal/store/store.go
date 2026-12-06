@@ -5,17 +5,33 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 )
 
 const DefaultGatewayPort = 4100
 
-// Store reads and writes the app's data under one directory.
-type Store struct {
-	Dir string
+var (
+	saveHookMu sync.RWMutex
+	saveHook   func(s *Store, prev, next *Data)
+)
+
+// RegisterSaveHook registers a callback invoked after Store.Save persists a
+// new data.json, receiving both the previous and newly written Data snapshots.
+func RegisterSaveHook(fn func(s *Store, prev, next *Data)) {
+	saveHookMu.Lock()
+	saveHook = fn
+	saveHookMu.Unlock()
 }
 
-// ResolveDir returns the app data directory in priority order:
+// Store reads and writes the app's data under one directory.
+type Store struct {
+	Dir       string
+	BackupDir string
+}
+
+// ResolveDir returns the app config directory in priority order:
 //  1. $AGENT_0KEY_HOME
 //  2. $XDG_CONFIG_HOME/agent-0key
 //  3. platform default config directory (os.UserConfigDir()/agent-0key)
@@ -33,7 +49,31 @@ func ResolveDir() (string, error) {
 	return filepath.Join(base, "agent-0key"), nil
 }
 
-// Open returns the store in ResolveDir(), creating the directory if needed.
+// ResolveDataDir returns the XDG data directory used for backups in priority order:
+//  1. $AGENT_0KEY_HOME (keeps custom homes self-contained)
+//  2. $XDG_DATA_HOME/agent-0key
+//  3. ~/.local/share/agent-0key on Unix/macOS (or os.UserConfigDir()/agent-0key on Windows)
+func ResolveDataDir() (string, error) {
+	if dir := strings.TrimSpace(os.Getenv("AGENT_0KEY_HOME")); dir != "" {
+		return dir, nil
+	}
+	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+		return filepath.Join(xdg, "agent-0key"), nil
+	}
+	if runtime.GOOS != "windows" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return filepath.Join(home, ".local", "share", "agent-0key"), nil
+		}
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "agent-0key"), nil
+}
+
+// Open returns the store in ResolveDir(), creating the config and XDG backup
+// directories if needed.
 func Open() (*Store, error) {
 	dir, err := ResolveDir()
 	if err != nil {
@@ -42,7 +82,22 @@ func Open() (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return &Store{Dir: dir}, nil
+	bakDir, err := ResolveDataDir()
+	if err != nil {
+		bakDir = dir
+	} else {
+		_ = os.MkdirAll(bakDir, 0o700)
+	}
+	return &Store{Dir: dir, BackupDir: bakDir}, nil
+}
+
+// BackupBaseDir returns the base directory for backups (XDG data dir when
+// opened via Open(), falling back to s.Dir for isolated test stores).
+func (s *Store) BackupBaseDir() string {
+	if s.BackupDir != "" {
+		return s.BackupDir
+	}
+	return s.Dir
 }
 
 func (s *Store) dataPath() string    { return filepath.Join(s.Dir, "data.json") }
@@ -61,6 +116,24 @@ func (s *Store) Load() (*Data, error) {
 }
 
 func (s *Store) Save(d *Data) error {
+	var prev *Data
+	saveHookMu.RLock()
+	hook := saveHook
+	saveHookMu.RUnlock()
+	if hook != nil {
+		prev, _ = s.Load()
+	}
+	if err := writeJSON(s.dataPath(), d, 0o600); err != nil {
+		return err
+	}
+	if hook != nil {
+		hook(s, prev, d)
+	}
+	return nil
+}
+
+// SaveWithoutHook writes data.json without invoking the backup-on-change hook.
+func (s *Store) SaveWithoutHook(d *Data) error {
 	return writeJSON(s.dataPath(), d, 0o600)
 }
 

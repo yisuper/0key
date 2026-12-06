@@ -86,24 +86,9 @@ func New(opts Options) *Server {
 		evSubs:         make(map[uint64]chan sseEvent),
 	}
 	if opts.Store != nil {
-		go srv.maybeAutoBackup()
+		backup.EnableSaveHook()
 	}
 	return srv
-}
-
-func (s *Server) maybeAutoBackup() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	d, err := s.store.Load()
-	if err != nil {
-		return
-	}
-	cfg := d.EffectiveBackupSettings()
-	if !cfg.AutoBackupEnabled {
-		return
-	}
-	mgr := backup.NewAppManager(s.store.Dir)
-	_, _ = mgr.MaybeAutoBackup(s.store, cfg)
 }
 
 // Handler returns an http.Handler mounted at /0key/api/...
@@ -1991,7 +1976,7 @@ func (s *Server) handleDoctorAll(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleListHistory(w http.ResponseWriter, r *http.Request) {
 	agentID := r.URL.Query().Get("agent")
-	mgr := backup.NewManager(s.store.Dir)
+	mgr := backup.NewManager(s.store.BackupBaseDir())
 	entries, err := mgr.List(agentID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -2004,7 +1989,7 @@ func (s *Server) handleRestoreHistory(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	mgr := backup.NewManager(s.store.Dir)
+	mgr := backup.NewManager(s.store.BackupBaseDir())
 	entry, err := mgr.Restore(id)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -2018,7 +2003,7 @@ func (s *Server) handleDeleteHistory(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	mgr := backup.NewManager(s.store.Dir)
+	mgr := backup.NewManager(s.store.BackupBaseDir())
 	if err := mgr.Delete(id); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -2031,7 +2016,7 @@ func (s *Server) handleDeleteAllHistory(w http.ResponseWriter, r *http.Request) 
 	agentID := strings.TrimSpace(r.URL.Query().Get("agent"))
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	mgr := backup.NewManager(s.store.Dir)
+	mgr := backup.NewManager(s.store.BackupBaseDir())
 	removed, err := mgr.DeleteAll(agentID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -2047,14 +2032,14 @@ func (s *Server) handleGetBackups(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	appMgr := backup.NewAppManager(s.store.Dir)
+	appMgr := backup.NewAppManager(s.store.BackupBaseDir())
 	appEntries, err := appMgr.List()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	agentFilter := r.URL.Query().Get("agent")
-	agentMgr := backup.NewManager(s.store.Dir)
+	agentMgr := backup.NewManager(s.store.BackupBaseDir())
 	agentEntries, err := agentMgr.List(agentFilter)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -2073,9 +2058,7 @@ func (s *Server) handleGetBackups(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateBackupSettings(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		AutoBackupEnabled      *bool `json:"auto_backup_enabled"`
-		AutoBackupIntervalHrs  *int  `json:"auto_backup_interval_hrs"`
-		AutoBackupRetainCount  *int  `json:"auto_backup_retain_count"`
+		AppBackupRetainCount   *int  `json:"app_backup_retain_count"`
 		AgentBackupEnabled     *bool `json:"agent_backup_enabled"`
 		AgentBackupRetainCount *int  `json:"agent_backup_retain_count"`
 	}
@@ -2091,22 +2074,12 @@ func (s *Server) handleUpdateBackupSettings(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	cfg := d.EffectiveBackupSettings()
-	if body.AutoBackupEnabled != nil {
-		cfg.AutoBackupEnabled = *body.AutoBackupEnabled
-	}
-	if body.AutoBackupIntervalHrs != nil {
-		if *body.AutoBackupIntervalHrs < 1 || *body.AutoBackupIntervalHrs > 720 {
-			writeErr(w, http.StatusBadRequest, fmt.Errorf("auto_backup_interval_hrs must be between 1 and 720"))
+	if body.AppBackupRetainCount != nil {
+		if *body.AppBackupRetainCount < 0 || *body.AppBackupRetainCount > 200 {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("app_backup_retain_count must be between 0 and 200"))
 			return
 		}
-		cfg.AutoBackupIntervalHrs = *body.AutoBackupIntervalHrs
-	}
-	if body.AutoBackupRetainCount != nil {
-		if *body.AutoBackupRetainCount < 0 || *body.AutoBackupRetainCount > 200 {
-			writeErr(w, http.StatusBadRequest, fmt.Errorf("auto_backup_retain_count must be between 0 and 200"))
-			return
-		}
-		cfg.AutoBackupRetainCount = *body.AutoBackupRetainCount
+		cfg.AppBackupRetainCount = *body.AppBackupRetainCount
 	}
 	if body.AgentBackupEnabled != nil {
 		cfg.AgentBackupEnabled = *body.AgentBackupEnabled
@@ -2123,15 +2096,12 @@ func (s *Server) handleUpdateBackupSettings(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	appMgr := backup.NewAppManager(s.store.Dir)
-	if cfg.AutoBackupEnabled {
-		_, _ = appMgr.MaybeAutoBackup(s.store, cfg)
-	}
-	if cfg.AutoBackupRetainCount > 0 {
-		_, _ = appMgr.Prune(cfg.AutoBackupRetainCount)
+	appMgr := backup.NewAppManager(s.store.BackupBaseDir())
+	if cfg.AppBackupRetainCount > 0 {
+		_, _ = appMgr.Prune(cfg.AppBackupRetainCount)
 	}
 	if cfg.AgentBackupRetainCount > 0 {
-		_, _ = backup.NewManager(s.store.Dir).Prune(cfg.AgentBackupRetainCount)
+		_, _ = backup.NewManager(s.store.BackupBaseDir()).Prune(cfg.AgentBackupRetainCount)
 	}
 	s.broadcast("state_changed", map[string]string{"scope": "backups"})
 	writeJSON(w, http.StatusOK, map[string]any{"settings": cfg})
@@ -2139,12 +2109,17 @@ func (s *Server) handleUpdateBackupSettings(w http.ResponseWriter, r *http.Reque
 
 func (s *Server) handleCreateAppBackup(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		IncludeKeys *bool `json:"include_keys"`
+		IncludeKeys *bool  `json:"include_keys"`
+		Summary     string `json:"summary"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	includeKeys := true
 	if body.IncludeKeys != nil {
 		includeKeys = *body.IncludeKeys
+	}
+	summary := strings.TrimSpace(body.Summary)
+	if summary == "" {
+		summary = "Manual backup"
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -2154,8 +2129,8 @@ func (s *Server) handleCreateAppBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := d.EffectiveBackupSettings()
-	mgr := backup.NewAppManager(s.store.Dir)
-	entry, err := mgr.Create(s.store, "manual", includeKeys, cfg.AutoBackupRetainCount)
+	mgr := backup.NewAppManager(s.store.BackupBaseDir())
+	entry, err := mgr.CreateWithSummary(s.store, "manual", summary, includeKeys, cfg.AppBackupRetainCount)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -2172,7 +2147,7 @@ func (s *Server) handleRestoreAppBackup(w http.ResponseWriter, r *http.Request) 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	mgr := backup.NewAppManager(s.store.Dir)
+	mgr := backup.NewAppManager(s.store.BackupBaseDir())
 	entry, err := mgr.Restore(s.store, id)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -2186,7 +2161,7 @@ func (s *Server) handleDeleteAppBackup(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	mgr := backup.NewAppManager(s.store.Dir)
+	mgr := backup.NewAppManager(s.store.BackupBaseDir())
 	if err := mgr.Delete(id); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -2203,7 +2178,7 @@ func (s *Server) handleExportAppBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	mgr := backup.NewAppManager(s.store.Dir)
+	mgr := backup.NewAppManager(s.store.BackupBaseDir())
 	raw, err := mgr.Export(s.store, includeKeys)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -2233,7 +2208,7 @@ func (s *Server) handleImportAppBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	mgr := backup.NewAppManager(s.store.Dir)
+	mgr := backup.NewAppManager(s.store.BackupBaseDir())
 	bundle, err := mgr.Import(s.store, raw)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -2287,7 +2262,7 @@ func (s *Server) handleSnapshotAgentConfigs(w http.ResponseWriter, r *http.Reque
 	}
 	cfg := d.EffectiveBackupSettings()
 	if cfg.AgentBackupRetainCount > 0 {
-		_, _ = backup.NewManager(s.store.Dir).Prune(cfg.AgentBackupRetainCount)
+		_, _ = backup.NewManager(s.store.BackupBaseDir()).Prune(cfg.AgentBackupRetainCount)
 	}
 	s.broadcast("state_changed", map[string]string{"scope": "history"})
 	writeJSON(w, http.StatusCreated, map[string]any{"created": created})

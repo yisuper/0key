@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/agent-0key/agent-0key/internal/store"
@@ -22,19 +23,21 @@ const AppBundleFormatVersion = 1
 type AppBundle struct {
 	FormatVersion int               `json:"format_version"`
 	ExportedAt    time.Time         `json:"exported_at"`
+	Summary       string            `json:"summary,omitempty"`
 	Reason        string            `json:"reason,omitempty"`
 	IncludeKeys   bool              `json:"include_keys"`
 	Data          store.Data        `json:"data"`
 	Secrets       map[string]string `json:"secrets,omitempty"`
 }
 
-// AppBackupEntry summarizes one local app config backup stored in <dataDir>/app-backups/.
+// AppBackupEntry summarizes one local app config backup stored in <backupBaseDir>/app-backups/.
 type AppBackupEntry struct {
 	ID          string    `json:"id"`
 	Timestamp   time.Time `json:"timestamp"`
-	Reason      string    `json:"reason"`
-	SizeBytes   int64     `json:"size_bytes"`
+	Summary     string    `json:"summary"`
 	Providers   int       `json:"providers"`
+	Keys        int       `json:"keys"`
+	Models      int       `json:"models"`
 	Agents      int       `json:"agents"`
 	IncludeKeys bool      `json:"include_keys"`
 }
@@ -44,13 +47,48 @@ type AppManager struct {
 	Dir string
 }
 
-// NewAppManager returns an AppManager storing snapshots under filepath.Join(dataDir, "app-backups").
-func NewAppManager(dataDir string) *AppManager {
-	return &AppManager{Dir: filepath.Join(dataDir, "app-backups")}
+// NewAppManager returns an AppManager storing snapshots under filepath.Join(baseDir, "app-backups").
+func NewAppManager(baseDir string) *AppManager {
+	return &AppManager{Dir: filepath.Join(baseDir, "app-backups")}
+}
+
+var saveHookOnce sync.Once
+
+// EnableSaveHook installs the backup-on-change hook on store.Save once per process.
+func EnableSaveHook() {
+	saveHookOnce.Do(func() {
+		store.RegisterSaveHook(func(s *store.Store, prev, next *store.Data) {
+			if s == nil || next == nil {
+				return
+			}
+			summary := SummarizeDataDiff(prev, next)
+			if summary == "" {
+				return
+			}
+			cfg := next.EffectiveBackupSettings()
+			mgr := NewAppManager(s.BackupBaseDir())
+			_, _ = mgr.CreateWithSummary(s, "change", summary, true, cfg.AppBackupRetainCount)
+		})
+	})
+}
+
+func countDataEntities(d *store.Data) (providers, keys, models, agents int) {
+	if d == nil {
+		return 0, 0, 0, 0
+	}
+	providers = len(d.Providers)
+	for _, p := range d.Providers {
+		keys += len(p.Keys)
+		for _, k := range p.Keys {
+			models += len(k.Models)
+		}
+	}
+	agents = len(d.Agents)
+	return providers, keys, models, agents
 }
 
 // BuildBundle constructs an AppBundle from the current store state.
-func BuildBundle(s *store.Store, reason string, includeKeys bool) (*AppBundle, error) {
+func BuildBundle(s *store.Store, reason, summary string, includeKeys bool) (*AppBundle, error) {
 	d, err := s.Load()
 	if err != nil {
 		return nil, err
@@ -59,6 +97,7 @@ func BuildBundle(s *store.Store, reason string, includeKeys bool) (*AppBundle, e
 		FormatVersion: AppBundleFormatVersion,
 		ExportedAt:    time.Now().UTC(),
 		Reason:        reason,
+		Summary:       summary,
 		IncludeKeys:   includeKeys,
 		Data:          *d,
 	}
@@ -74,7 +113,7 @@ func BuildBundle(s *store.Store, reason string, includeKeys bool) (*AppBundle, e
 
 // Export serializes the current store state as pretty JSON for download.
 func (m *AppManager) Export(s *store.Store, includeKeys bool) ([]byte, error) {
-	bundle, err := BuildBundle(s, "export", includeKeys)
+	bundle, err := BuildBundle(s, "export", "Exported configuration", includeKeys)
 	if err != nil {
 		return nil, err
 	}
@@ -85,16 +124,30 @@ func (m *AppManager) Export(s *store.Store, includeKeys bool) ([]byte, error) {
 	return append(b, '\n'), nil
 }
 
-// Create writes a new local app backup snapshot under m.Dir and prunes old auto
-// backups if retainCount > 0 (for reason == "auto").
+// Create writes a new local app backup snapshot under m.Dir.
 func (m *AppManager) Create(s *store.Store, reason string, includeKeys bool, retainCount int) (*AppBackupEntry, error) {
+	summary := "Manual backup"
+	if reason == "pre-restore" {
+		summary = "Before restore"
+	} else if reason != "" && reason != "manual" {
+		summary = reason
+	}
+	return m.CreateWithSummary(s, reason, summary, includeKeys, retainCount)
+}
+
+// CreateWithSummary writes a new local app backup snapshot with an explicit summary
+// and prunes old snapshots beyond retainCount when retainCount > 0.
+func (m *AppManager) CreateWithSummary(s *store.Store, reason, summary string, includeKeys bool, retainCount int) (*AppBackupEntry, error) {
 	if reason == "" {
 		reason = "manual"
+	}
+	if strings.TrimSpace(summary) == "" {
+		summary = "Manual backup"
 	}
 	if err := os.MkdirAll(m.Dir, 0o700); err != nil {
 		return nil, err
 	}
-	bundle, err := BuildBundle(s, reason, includeKeys)
+	bundle, err := BuildBundle(s, reason, summary, includeKeys)
 	if err != nil {
 		return nil, err
 	}
@@ -106,21 +159,18 @@ func (m *AppManager) Create(s *store.Store, reason string, includeKeys bool, ret
 	if err := writeJSON(p, bundle); err != nil {
 		return nil, err
 	}
-	fi, _ := os.Stat(p)
-	var size int64
-	if fi != nil {
-		size = fi.Size()
-	}
 	if retainCount > 0 {
 		_, _ = m.Prune(retainCount)
 	}
+	provs, keys, models, agts := countDataEntities(&bundle.Data)
 	return &AppBackupEntry{
 		ID:          id,
 		Timestamp:   bundle.ExportedAt,
-		Reason:      bundle.Reason,
-		SizeBytes:   size,
-		Providers:   len(bundle.Data.Providers),
-		Agents:      len(bundle.Data.Agents),
+		Summary:     bundle.Summary,
+		Providers:   provs,
+		Keys:        keys,
+		Models:      models,
+		Agents:      agts,
 		IncludeKeys: bundle.IncludeKeys,
 	}, nil
 }
@@ -155,13 +205,26 @@ func (m *AppManager) List() ([]AppBackupEntry, error) {
 				ts = fi.ModTime()
 			}
 		}
+		summary := strings.TrimSpace(bundle.Summary)
+		if summary == "" {
+			switch bundle.Reason {
+			case "pre-restore":
+				summary = "Before restore"
+			case "auto":
+				summary = "Automatic backup"
+			default:
+				summary = "Manual backup"
+			}
+		}
+		provs, keys, models, agts := countDataEntities(&bundle.Data)
 		out = append(out, AppBackupEntry{
 			ID:          id,
 			Timestamp:   ts,
-			Reason:      bundle.Reason,
-			SizeBytes:   int64(len(b)),
-			Providers:   len(bundle.Data.Providers),
-			Agents:      len(bundle.Data.Agents),
+			Summary:     summary,
+			Providers:   provs,
+			Keys:        keys,
+			Models:      models,
+			Agents:      agts,
 			IncludeKeys: bundle.IncludeKeys,
 		})
 	}
@@ -194,13 +257,19 @@ func (m *AppManager) Restore(s *store.Store, id string) (*AppBackupEntry, error)
 	if err != nil {
 		return nil, err
 	}
+	provs, keys, models, agts := countDataEntities(&bundle.Data)
+	summary := bundle.Summary
+	if summary == "" {
+		summary = "Restored backup"
+	}
 	return &AppBackupEntry{
 		ID:          id,
 		Timestamp:   bundle.ExportedAt,
-		Reason:      bundle.Reason,
-		SizeBytes:   int64(len(b)),
-		Providers:   len(bundle.Data.Providers),
-		Agents:      len(bundle.Data.Agents),
+		Summary:     summary,
+		Providers:   provs,
+		Keys:        keys,
+		Models:      models,
+		Agents:      agts,
 		IncludeKeys: bundle.IncludeKeys,
 	}, nil
 }
@@ -222,9 +291,9 @@ func (m *AppManager) Import(s *store.Store, raw []byte) (*AppBundle, error) {
 		bundle.Data.GatewayPort = store.DefaultGatewayPort
 	}
 	// Take a safety snapshot before overwriting current state.
-	_, _ = m.Create(s, "pre-restore", true, 0)
+	_, _ = m.CreateWithSummary(s, "pre-restore", "Before restore", true, 0)
 
-	if err := s.Save(&bundle.Data); err != nil {
+	if err := s.SaveWithoutHook(&bundle.Data); err != nil {
 		return nil, fmt.Errorf("restore data.json: %w", err)
 	}
 	if bundle.IncludeKeys && bundle.Secrets != nil {
@@ -268,26 +337,209 @@ func (m *AppManager) Prune(maxCount int) (int, error) {
 	return removed, nil
 }
 
-// MaybeAutoBackup creates an automatic app backup if auto-backup is enabled and
-// no backup exists within cfg.AutoBackupIntervalHrs hours.
-func (m *AppManager) MaybeAutoBackup(s *store.Store, cfg store.BackupSettings) (*AppBackupEntry, error) {
-	if !cfg.AutoBackupEnabled {
-		return nil, nil
+// SummarizeDataDiff computes a concise human-readable summary of changes
+// between prev and next. Returns "" when there are no meaningful changes.
+func SummarizeDataDiff(prev, next *store.Data) string {
+	if next == nil {
+		return ""
 	}
-	interval := time.Duration(cfg.AutoBackupIntervalHrs) * time.Hour
-	if interval <= 0 {
-		interval = 24 * time.Hour
+	if prev == nil {
+		prev = &store.Data{Version: 1, GatewayPort: store.DefaultGatewayPort}
 	}
-	entries, err := m.List()
-	if err != nil {
-		return nil, err
+
+	var notes []string
+
+	// Compare providers & keys & models.
+	prevProvs := make(map[string]store.Provider, len(prev.Providers))
+	for _, p := range prev.Providers {
+		prevProvs[p.ID] = p
 	}
-	for _, e := range entries {
-		if e.Reason == "auto" && time.Since(e.Timestamp) < interval {
-			return nil, nil
+	nextProvs := make(map[string]store.Provider, len(next.Providers))
+	for _, p := range next.Providers {
+		nextProvs[p.ID] = p
+	}
+	for _, p := range next.Providers {
+		old, existed := prevProvs[p.ID]
+		if !existed {
+			notes = append(notes, "Added provider "+p.Name)
+			continue
+		}
+		if old.Name != p.Name {
+			notes = append(notes, fmt.Sprintf("Renamed provider %s to %s", old.Name, p.Name))
+		}
+		if old.Disabled != p.Disabled {
+			if p.Disabled {
+				notes = append(notes, "Disabled provider "+p.Name)
+			} else {
+				notes = append(notes, "Enabled provider "+p.Name)
+			}
+		}
+		notes = append(notes, summarizeKeysDiff(p.Name, old.Keys, p.Keys)...)
+	}
+	for _, p := range prev.Providers {
+		if _, ok := nextProvs[p.ID]; !ok {
+			notes = append(notes, "Deleted provider "+p.Name)
 		}
 	}
-	return m.Create(s, "auto", true, cfg.AutoBackupRetainCount)
+
+	// Compare agents.
+	prevAgents := make(map[string]store.AgentConfig, len(prev.Agents))
+	for _, a := range prev.Agents {
+		prevAgents[a.ID] = a
+	}
+	nextAgents := make(map[string]store.AgentConfig, len(next.Agents))
+	for _, a := range next.Agents {
+		nextAgents[a.ID] = a
+	}
+	for _, a := range next.Agents {
+		old, existed := prevAgents[a.ID]
+		if !existed {
+			notes = append(notes, "Added agent "+a.Ref())
+			continue
+		}
+		if old.Name != a.Name {
+			notes = append(notes, fmt.Sprintf("Renamed agent %s to %s", old.Name, a.Name))
+		}
+		if old.Managed != a.Managed {
+			if a.Managed {
+				notes = append(notes, "Enabled agent "+a.Ref())
+			} else {
+				notes = append(notes, "Disabled agent "+a.Ref())
+			}
+		}
+		if old.Hidden != a.Hidden {
+			if a.Hidden {
+				notes = append(notes, "Hid agent "+a.Ref())
+			} else {
+				notes = append(notes, "Unhid agent "+a.Ref())
+			}
+		}
+		if !sameModelRef(old.DefaultModel, a.DefaultModel) {
+			if a.DefaultModel != nil {
+				notes = append(notes, fmt.Sprintf("Switched %s to %s", a.Ref(), a.DefaultModel.ModelID))
+			} else {
+				notes = append(notes, "Cleared default model for "+a.Ref())
+			}
+		}
+		if len(a.HiddenModels) != len(old.HiddenModels) {
+			diff := len(a.HiddenModels) - len(old.HiddenModels)
+			if diff > 0 {
+				notes = append(notes, fmt.Sprintf("Hid %d model%s in %s", diff, pluralS(diff), a.Ref()))
+			} else {
+				notes = append(notes, fmt.Sprintf("Restored %d model%s in %s", -diff, pluralS(-diff), a.Ref()))
+			}
+		}
+		if old.ConfigPath != a.ConfigPath {
+			notes = append(notes, "Updated config path for "+a.Ref())
+		}
+	}
+	for _, a := range prev.Agents {
+		if _, ok := nextAgents[a.ID]; !ok {
+			notes = append(notes, "Deleted agent "+a.Ref())
+		}
+	}
+
+	// Compare top-level settings.
+	if prev.GatewayPort != next.GatewayPort ||
+		prev.GatewayDisabled != next.GatewayDisabled ||
+		prev.ShowGatewayPage != next.ShowGatewayPage {
+		notes = append(notes, "Updated settings")
+	}
+	if prev.EffectiveBackupSettings() != next.EffectiveBackupSettings() {
+		notes = append(notes, "Updated backup settings")
+	}
+
+	if len(notes) > 0 {
+		if len(notes) > 3 {
+			return strings.Join(notes[:3], "; ") + fmt.Sprintf(" (+%d more)", len(notes)-3)
+		}
+		return strings.Join(notes, "; ")
+	}
+
+	// Check if anything else changed (e.g. reorder, icon, model metadata), ignoring PendingRetakeover.
+	pCopy, nCopy := *prev, *next
+	pCopy.PendingRetakeover = nil
+	nCopy.PendingRetakeover = nil
+	pb, _ := json.Marshal(pCopy)
+	nb, _ := json.Marshal(nCopy)
+	if string(pb) == string(nb) {
+		return ""
+	}
+	return "Updated configuration"
+}
+
+func summarizeKeysDiff(provName string, oldKeys, newKeys []store.Key) []string {
+	var notes []string
+	oldMap := make(map[string]store.Key, len(oldKeys))
+	for _, k := range oldKeys {
+		oldMap[k.ID] = k
+	}
+	newMap := make(map[string]store.Key, len(newKeys))
+	for _, k := range newKeys {
+		newMap[k.ID] = k
+	}
+	for _, k := range newKeys {
+		old, existed := oldMap[k.ID]
+		if !existed {
+			notes = append(notes, fmt.Sprintf("Added key %s/%s", provName, k.Name))
+			continue
+		}
+		if old.Name != k.Name {
+			notes = append(notes, fmt.Sprintf("Renamed key %s/%s to %s", provName, old.Name, k.Name))
+		}
+		if old.Group != k.Group {
+			notes = append(notes, fmt.Sprintf("Updated group for %s/%s", provName, k.Name))
+		}
+		if old.Disabled != k.Disabled {
+			if k.Disabled {
+				notes = append(notes, fmt.Sprintf("Disabled key %s/%s", provName, k.Name))
+			} else {
+				notes = append(notes, fmt.Sprintf("Enabled key %s/%s", provName, k.Name))
+			}
+		}
+		if len(old.Models) != len(k.Models) {
+			notes = append(notes, fmt.Sprintf("Synced %d models for %s/%s", len(k.Models), provName, k.Name))
+		} else {
+			enabledDelta := 0
+			for i := range k.Models {
+				if old.Models[i].ID == k.Models[i].ID && old.Models[i].Enabled != k.Models[i].Enabled {
+					if k.Models[i].Enabled {
+						enabledDelta++
+					} else {
+						enabledDelta--
+					}
+				}
+			}
+			if enabledDelta > 0 {
+				notes = append(notes, fmt.Sprintf("Enabled %d model%s in %s/%s", enabledDelta, pluralS(enabledDelta), provName, k.Name))
+			} else if enabledDelta < 0 {
+				notes = append(notes, fmt.Sprintf("Disabled %d model%s in %s/%s", -enabledDelta, pluralS(-enabledDelta), provName, k.Name))
+			}
+		}
+	}
+	for _, k := range oldKeys {
+		if _, ok := newMap[k.ID]; !ok {
+			notes = append(notes, fmt.Sprintf("Deleted key %s/%s", provName, k.Name))
+		}
+	}
+	return notes
+}
+
+func sameModelRef(a, b *store.ModelRef) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
+
+func pluralS(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }
 
 func newAppBackupID() (string, error) {

@@ -112,7 +112,7 @@ func Apply(s *store.Store, d *store.Data, agent *store.AgentConfig, opts Options
 		return nil, err
 	}
 
-	mgr := backup.NewManager(s.Dir)
+	mgr := backup.NewManager(s.BackupBaseDir())
 	paths := make([]string, 0, len(changes))
 	anyChanged := false
 	for i := range changes {
@@ -173,7 +173,7 @@ func RestoreOriginal(s *store.Store, agent *store.AgentConfig) (string, error) {
 	if agent == nil || agent.ConfigPath == "" {
 		return "", nil
 	}
-	mgr := backup.NewManager(s.Dir)
+	mgr := backup.NewManager(s.BackupBaseDir())
 	entries, err := mgr.List(agent.ID)
 	if err != nil || len(entries) == 0 {
 		return "", err
@@ -418,7 +418,7 @@ func SnapshotAgent(s *store.Store, agent *store.AgentConfig, summary string) (*b
 	if summary == "" {
 		summary = "manual backup of " + agent.Ref()
 	}
-	mgr := backup.NewManager(s.Dir)
+	mgr := backup.NewManager(s.BackupBaseDir())
 	return mgr.Snapshot(agent.ID, agent.Ref(), "manual", summary, paths)
 }
 

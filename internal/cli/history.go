@@ -30,7 +30,7 @@ func historyCmd() *cobra.Command {
 					filterID = a.ID
 				}
 			}
-			mgr := backup.NewManager(s.Dir)
+			mgr := backup.NewManager(s.BackupBaseDir())
 			entries, err := mgr.List(filterID)
 			if err != nil {
 				return err
@@ -68,7 +68,7 @@ func historyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			mgr := backup.NewManager(s.Dir)
+			mgr := backup.NewManager(s.BackupBaseDir())
 			entry, err := mgr.Restore(args[0])
 			if err != nil {
 				return err

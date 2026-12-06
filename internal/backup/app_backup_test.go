@@ -69,15 +69,18 @@ func TestAppBackupRoundTripAndAutoBackup(t *testing.T) {
 		t.Fatalf("import: %v", err)
 	}
 
-	// MaybeAutoBackup creates one on first call, skips on second call within interval
-	cfg := store.DefaultBackupSettings()
-	auto1, err := mgr.MaybeAutoBackup(s, cfg)
-	if err != nil || auto1 == nil {
-		t.Fatalf("expected first auto backup, got %+v err=%v", auto1, err)
+	// Backup-on-change summary diff test
+	dBefore := &store.Data{Version: 1, GatewayPort: 4100}
+	dAfter := &store.Data{
+		Version:     1,
+		GatewayPort: 4100,
+		Providers:   []store.Provider{{ID: "prv_1", Name: "Acme", URL: "https://acme.example"}},
 	}
-	auto2, err := mgr.MaybeAutoBackup(s, cfg)
-	if err != nil || auto2 != nil {
-		t.Fatalf("expected second auto backup skipped, got %+v err=%v", auto2, err)
+	if sum := SummarizeDataDiff(dBefore, dAfter); sum != "Added provider Acme" {
+		t.Fatalf("unexpected diff summary: %q", sum)
+	}
+	if sum := SummarizeDataDiff(dAfter, dAfter); sum != "" {
+		t.Fatalf("expected empty diff summary for identical data, got %q", sum)
 	}
 
 	// Delete works

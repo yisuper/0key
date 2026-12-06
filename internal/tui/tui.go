@@ -133,6 +133,7 @@ func New(s *store.Store) (Model, error) {
 	if err != nil {
 		return Model{}, err
 	}
+	backup.EnableSaveHook()
 	m := Model{
 		store:       s,
 		data:        d,
@@ -374,7 +375,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) undoLast() {
-	mgr := backup.NewManager(m.store.Dir)
+	mgr := backup.NewManager(m.store.BackupBaseDir())
 	id := m.lastBakID
 	if id == "" {
 		entries, err := mgr.List("")
@@ -761,7 +762,7 @@ func (m Model) handleAgentDetailKey(k string) (tea.Model, tea.Cmd) {
 
 func (m Model) handleAgentHistoryKey(k string) Model {
 	a := m.data.FindAgentByID(m.selAgentID)
-	mgr := backup.NewManager(m.store.Dir)
+	mgr := backup.NewManager(m.store.BackupBaseDir())
 	entries, _ := mgr.List(m.selAgentID)
 	switch k {
 	case "esc":
@@ -1228,7 +1229,7 @@ func (m Model) handleActivityKey(k string) Model {
 }
 
 func (m Model) handleBackupKey(k string) Model {
-	appMgr := backup.NewAppManager(m.store.Dir)
+	appMgr := backup.NewAppManager(m.store.BackupBaseDir())
 	baks, _ := appMgr.List()
 	cfg := m.data.EffectiveBackupSettings()
 	switch k {
@@ -1241,16 +1242,11 @@ func (m Model) handleBackupKey(k string) Model {
 			m.cursor++
 		}
 	case "n":
-		if _, err := appMgr.Create(m.store, "manual", true, cfg.AutoBackupRetainCount); err != nil {
+		if _, err := appMgr.CreateWithSummary(m.store, "manual", "Manual backup", true, cfg.AppBackupRetainCount); err != nil {
 			m.statusMsg = "Backup failed: " + err.Error()
 		} else {
 			m.statusMsg = "Created 0key config backup"
 		}
-	case "a":
-		cfg.AutoBackupEnabled = !cfg.AutoBackupEnabled
-		m.data.Backup = &cfg
-		_ = m.store.Save(m.data)
-		m.statusMsg = ""
 	case "g":
 		cfg.AgentBackupEnabled = !cfg.AgentBackupEnabled
 		m.data.Backup = &cfg
@@ -1552,7 +1548,7 @@ func (m Model) viewAgentHistory() string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n\n", titleStyle.Render("‹ History · "+name))
-	mgr := backup.NewManager(m.store.Dir)
+	mgr := backup.NewManager(m.store.BackupBaseDir())
 	entries, _ := mgr.List(m.selAgentID)
 	if len(entries) == 0 {
 		b.WriteString(dimStyle.Render("  No config history yet. Press 'n' to create a snapshot.\n"))
@@ -1747,13 +1743,12 @@ func (m Model) viewBackup() string {
 	cfg := m.data.EffectiveBackupSettings()
 	var b strings.Builder
 	b.WriteString(titleStyle.Render("0key Configuration Backups") + "\n")
-	fmt.Fprintf(&b, "  [%s] Automatic config backups (every %dh, keep %d)   (press a)\n",
-		boolMark(cfg.AutoBackupEnabled), cfg.AutoBackupIntervalHrs, cfg.AutoBackupRetainCount)
+	fmt.Fprintf(&b, "  Backups are saved automatically on every config change (keep %d)\n", cfg.AppBackupRetainCount)
 	fmt.Fprintf(&b, "  [%s] Auto-backup agent configs before apply (keep %d) (press g)\n",
 		boolMark(cfg.AgentBackupEnabled), cfg.AgentBackupRetainCount)
 	b.WriteString(dimStyle.Render("  Agent config snapshots: open Agents → press b for History\n\n"))
 
-	appMgr := backup.NewAppManager(m.store.Dir)
+	appMgr := backup.NewAppManager(m.store.BackupBaseDir())
 	baks, _ := appMgr.List()
 	if len(baks) == 0 {
 		b.WriteString(dimStyle.Render("  No 0key config backups yet. Press 'n' to create one.\n"))
@@ -1764,8 +1759,8 @@ func (m Model) viewBackup() string {
 		if i == m.cursor {
 			prefix = "> "
 		}
-		line := fmt.Sprintf("%s%s  %-11s  %d providers · %d agents",
-			prefix, bak.Timestamp.Local().Format("2006-01-02 15:04"), bak.Reason, bak.Providers, bak.Agents)
+		line := fmt.Sprintf("%s%s  %s  (%d providers · %d keys · %d models · %d agents)",
+			prefix, bak.Timestamp.Local().Format("2006-01-02 15:04"), bak.Summary, bak.Providers, bak.Keys, bak.Models, bak.Agents)
 		if i == m.cursor {
 			line = selRow.Render(line)
 		}

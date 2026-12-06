@@ -197,12 +197,10 @@ func (a AgentConfig) Ref() string {
 	return a.Name
 }
 
-// BackupSettings configures automatic backups for 0key's own config and
-// retention for managed agent config backups.
+// BackupSettings configures retention for 0key's backup-on-change snapshots and
+// managed agent config backups.
 type BackupSettings struct {
-	AutoBackupEnabled      bool `json:"auto_backup_enabled"`
-	AutoBackupIntervalHrs  int  `json:"auto_backup_interval_hrs"`
-	AutoBackupRetainCount  int  `json:"auto_backup_retain_count"`
+	AppBackupRetainCount   int  `json:"app_backup_retain_count"`
 	AgentBackupEnabled     bool `json:"agent_backup_enabled"`
 	AgentBackupRetainCount int  `json:"agent_backup_retain_count"`
 }
@@ -210,9 +208,7 @@ type BackupSettings struct {
 // DefaultBackupSettings returns the default backup configuration.
 func DefaultBackupSettings() BackupSettings {
 	return BackupSettings{
-		AutoBackupEnabled:      true,
-		AutoBackupIntervalHrs:  24,
-		AutoBackupRetainCount:  10,
+		AppBackupRetainCount:   20,
 		AgentBackupEnabled:     true,
 		AgentBackupRetainCount: 20,
 	}
@@ -226,11 +222,8 @@ func (d *Data) EffectiveBackupSettings() BackupSettings {
 		return def
 	}
 	cfg := *d.Backup
-	if cfg.AutoBackupIntervalHrs <= 0 {
-		cfg.AutoBackupIntervalHrs = def.AutoBackupIntervalHrs
-	}
-	if cfg.AutoBackupRetainCount < 0 {
-		cfg.AutoBackupRetainCount = def.AutoBackupRetainCount
+	if cfg.AppBackupRetainCount < 0 {
+		cfg.AppBackupRetainCount = def.AppBackupRetainCount
 	}
 	if cfg.AgentBackupRetainCount < 0 {
 		cfg.AgentBackupRetainCount = def.AgentBackupRetainCount

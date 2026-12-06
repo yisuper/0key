@@ -173,7 +173,17 @@ html, body, #root {
 .row-list {
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  overflow: hidden;
+  overflow: visible;
+}
+
+.row:first-child {
+  border-top-left-radius: var(--radius);
+  border-top-right-radius: var(--radius);
+}
+
+.row:last-child {
+  border-bottom-left-radius: var(--radius);
+  border-bottom-right-radius: var(--radius);
 }
 
 .row {
@@ -635,7 +645,11 @@ html, body, #root {
   background: var(--warn-bg);
 }
 
-.switch-issue-btn::after {
+[data-tip] {
+  position: relative;
+}
+
+[data-tip]::after {
   content: attr(data-tip);
   position: absolute;
   bottom: calc(100% + 6px);
@@ -643,18 +657,20 @@ html, body, #root {
   transform: translateX(-50%);
   background: #1d1d1f;
   color: #fff;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   font-size: 11px;
   font-weight: 500;
+  line-height: 1.3;
   white-space: nowrap;
   padding: 4px 8px;
   border-radius: 6px;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.12s ease 0.1s;
-  z-index: 60;
+  transition: opacity 0.1s ease 0.08s;
+  z-index: 80;
 }
 
-.switch-issue-btn:hover::after {
+[data-tip]:hover::after {
   opacity: 1;
 }
 

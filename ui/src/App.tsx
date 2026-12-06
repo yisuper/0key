@@ -249,7 +249,7 @@ function InlineEditable({
     return (
       <span
         className={value ? 'badge inline-editable' : 'inline-editable empty'}
-        title="Click to edit group"
+        data-tip="Click to edit group"
         onClick={() => setEditing(true)}
       >
         {value || placeholder || '+ group'}
@@ -260,7 +260,7 @@ function InlineEditable({
   return (
     <h1
       className="inline-editable"
-      title="Click to rename"
+      data-tip="Click to rename"
       onClick={() => setEditing(true)}
     >
       {value}
@@ -986,7 +986,7 @@ function AgentsPage({
             onClick={() => onSelect(a.id)}
           >
             <div className="row-left">
-              <span className="drag-handle" title="Drag to reorder" onClick={(e) => e.stopPropagation()}>⋮⋮</span>
+              <span className="drag-handle" data-tip="Drag to reorder" onClick={(e) => e.stopPropagation()}>⋮⋮</span>
               <AgentIcon type={a.type} />
               <div className="row-main">
                 <div className="row-title">
@@ -1325,7 +1325,7 @@ function AgentDetailPage({
                 }}
               >
                 <div className="row-left">
-                  <span className="drag-handle" title="Drag to reorder">⋮⋮</span>
+                  <span className="drag-handle" data-tip="Drag to reorder">⋮⋮</span>
                   <ProviderIconBadge provider={{ name: m.providerName, icon: m.providerIcon }} size={30} />
                   <div className="row-main">
                     <div className="row-title">
@@ -1355,7 +1355,7 @@ function AgentDetailPage({
                       type="button"
                       className="play-btn"
                       aria-label={`Switch to ${m.model.id}`}
-                      title="Switch"
+                      data-tip="Switch"
                       onClick={() => switchModel(m.ref)}
                     >
                       <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -1427,7 +1427,7 @@ function AgentDetailPage({
               <div className="form-row">
                 <span
                   className="mono inline-editable"
-                  title={revealedKey ? 'Click to hide' : 'Click to reveal'}
+                  data-tip={revealedKey ? 'Click to hide' : 'Click to reveal'}
                   onClick={toggleGatewayKeyReveal}
                 >
                   {revealedKey || agent.gateway_key_masked || 'Not generated yet'}
@@ -1605,7 +1605,7 @@ function ProvidersPage({
               onClick={() => onSelect(p.id)}
             >
               <div className="row-left">
-                <span className="drag-handle" title="Drag to reorder" onClick={(e) => e.stopPropagation()}>⋮⋮</span>
+                <span className="drag-handle" data-tip="Drag to reorder" onClick={(e) => e.stopPropagation()}>⋮⋮</span>
                 <ProviderIconBadge provider={p} size={28} />
                 <div className="row-main">
                   <div className="row-title">
@@ -1869,7 +1869,7 @@ function ProviderDetailPage({
           <button
             type="button"
             className="provider-icon-btn"
-            title="Click to edit icon"
+            data-tip="Edit icon"
             onClick={() => onEditIcon(provider)}
           >
             <ProviderIconBadge provider={provider} size={28} />
@@ -1963,7 +1963,7 @@ function ProviderDetailPage({
               onClick={() => onSelectKey(k.id)}
             >
               <div className="row-left">
-                <span className="drag-handle" title="Drag to reorder" onClick={(e) => e.stopPropagation()}>⋮⋮</span>
+                <span className="drag-handle" data-tip="Drag to reorder" onClick={(e) => e.stopPropagation()}>⋮⋮</span>
                 <div className="row-main">
                   <div className="row-title">
                     <span>{k.name}</span>
@@ -2306,7 +2306,7 @@ function KeyDetailPage({
       <div className="form-row" style={{ marginBottom: 20 }}>
         <span
           className="mono inline-editable"
-          title={secret ? 'Click to hide' : 'Click to reveal'}
+          data-tip={secret ? 'Click to hide' : 'Click to reveal'}
           onClick={toggleReveal}
         >
           {secret || `sk-************${key.last4}`}

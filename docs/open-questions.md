@@ -16,7 +16,7 @@
 
 ### 1.3 Linux 下 Wails v3 构建标签
 - 当前环境安装了 `gtk+-3.0` + `webkit2gtk-4.1`，而 `github.com/wailsapp/wails/v3 v3.0.0-beta.24` 在 Linux 上默认链接 `gtk4` + `webkitgtk-6.0`。
-- 使用 `go build -tags gtk3 ./cmd/agent-0key` 可在当前 Linux 环境正常编译出带桌面 GUI 和 SystemTray 的完整 binary；使用 `go build -tags nogui ./cmd/agent-0key` 可编译纯 Go（无 CGO/WebKit 依赖）版本。
+- 使用 `go build -tags gtk3 ./cmd/0key` 可在当前 Linux 环境正常编译出带桌面 GUI 和 SystemTray 的完整 binary；使用 `go build -tags nogui ./cmd/0key` 可编译纯 Go（无 CGO/WebKit 依赖）版本。
 - **待确认**：是否需要增加一个 `Makefile` 或 `Taskfile` 来固化 `build-gui`（Linux 自动判断 `gtk4` / `gtk3`）、`build-nogui`、`build-ui` 等常用构建目标？
 
 ---
@@ -24,7 +24,7 @@
 ## 2. WebUI 与 GUI 交互细节
 
 ### 2.1 WebUI 密钥读写开关粒度
-- 当前 `agent-0key web` 默认禁止所有密钥读写（查看供应商 Key 明文、新增/删除/更换 Key、查看/轮换 Agent 网关密钥），并在 UI 与 API 错误响应中明确提示使用 `agent-0key web --allow-key-access` 开启。
+- 当前 `0key web` 默认禁止所有密钥读写（查看供应商 Key 明文、新增/删除/更换 Key、查看/轮换 Agent 网关密钥），并在 UI 与 API 错误响应中明确提示使用 `0key web --allow-key-access` 开启。
 - **待确认**：
   - 是否需要把“只读查看明文”和“写入/添加新 Key”拆成两个开关，还是保持当前单一的 `--allow-key-access` 即可？
   - 托盘菜单（`SystemTray`）目前在启动时构建模型切换子菜单，后续是否需要监听 `state_changed` 事件实时刷新托盘菜单？
@@ -37,7 +37,7 @@
 
 ## 3. 阶段四（浏览器插件 + Native Messaging）待确认
 
-- 已按决策记录优先规划 **Native Messaging** 路线（`agent-0key native-host`），并在 `internal/api` 实现了通用的 `ImportKey`（同时兼容 New API 的 `{"_type":"newapi_channel_conn","key":"...","url":"..."}` 格式）。
+- 已按决策记录优先规划 **Native Messaging** 路线（`0key native-host`），并在 `internal/api` 实现了通用的 `ImportKey`（同时兼容 New API 的 `{"_type":"newapi_channel_conn","key":"...","url":"..."}` 格式）。
 - **待确认**：
   1. 浏览器插件优先支持哪些站点？（默认：New API / One API / Veloera 的 `/token` 令牌列表页）
-  2. 插件安装后是否提供 `agent-0key extension install-host --browser chrome|edge|chromium|firefox` 自动注册 Native Messaging Host manifest？
+  2. 插件安装后是否提供 `0key extension install-host --browser chrome|edge|chromium|firefox` 自动注册 Native Messaging Host manifest？

@@ -1,6 +1,6 @@
 # 各 Agent 配置路径、环境变量、CLI 参数与优先级核实报告
 
-本文档基于各参考仓库源码（精确到文件路径与行号）核实五个目标 Agent（`opencode`、`Claude Code`、`Codex`、`pi`、`dsh`）的配置解析逻辑、环境变量、命令行参数、合并/覆盖优先级及重载行为，供 `agent-0key` 适配器与 `doctor` 冲突检测开发时直接参考。
+本文档基于各参考仓库源码（精确到文件路径与行号）核实五个目标 Agent（`opencode`、`Claude Code`、`Codex`、`pi`、`dsh`）的配置解析逻辑、环境变量、命令行参数、合并/覆盖优先级及重载行为，供 `0key` 适配器与 `doctor` 冲突检测开发时直接参考。
 
 > 参考仓库根目录均为 `/home/node/ws/<repo>`（只读）。其中 Claude Code 无本地官方源码，依据 `magpie` 与 `cc-switch` 中针对 Claude Code 2.1.x 的实测实现，并区分标注了需对照官方文档确认的边界项。
 
@@ -18,7 +18,7 @@
 
 ---
 
-## 对 `docs/spec/agent-0key-spec.md` 的核实与勘误清单
+## 对 `docs/spec/0key-spec.md` 的核实与勘误清单
 
 本次逐仓核实发现原规格中有以下模糊点或细节偏差，开发时需以此为准：
 
@@ -137,7 +137,7 @@
 - 默认**自动热重载**：`Config.layer` 监听所有发现的配置目录、直接 `opencode.json(c)` 文件、`OPENCODE_CONFIG` 及 `{file:...}` 引用文件，防抖 100ms 后触发 `config.updated`，`ConfigProviderPlugin` 自动执行 `integration.reload()` + `provider.reload()`（`config.ts:L430-L487`；`packages/core/src/config/watch.ts:L15-L73`；`packages/core/src/config/plugin/provider.ts:L21-L25`）。
 - 例外：若设置了 `OPENCODE_FILEWATCHER_DISABLE` / `OPENCODE_DISABLE_FILEWATCHER`，需运行 `opencode reload`；更改 `OPENCODE_CONFIG_DIR` / `OPENCODE_CONFIG` / `OPENCODE_CONFIG_CONTENT` 环境变量需重启进程。
 
-### 1.6 对 `agent-0key` 的开发与 `doctor` 要求
+### 1.6 对 `0key` 的开发与 `doctor` 要求
 
 - **写入目标**：
   1. 解析全局目录：`OPENCODE_CONFIG_DIR` > `$XDG_CONFIG_HOME/opencode` > `~/.config/opencode`。
@@ -204,7 +204,7 @@
   - 新增或修改 `env` 键在下一次请求生效；但直接**删除**某个 `env` 键不会清除已运行进程的 `process.env`（`cc-switch` 通过短暂写入 `""` 墓碑值再清理来规避）。
 - **非 `env` 字段（如 `apiKeyHelper`、顶层 `model`）在启动时读取**（`magpie/internal/agent/claude.go:L1893-L1895`），首次写入或变更 `apiKeyHelper` / `model` 建议提示用户重启或重新执行 `/model`。
 
-### 2.6 对 `agent-0key` 的开发与 `doctor` 要求
+### 2.6 对 `0key` 的开发与 `doctor` 要求
 
 - **写入目标**：`$CLAUDE_CONFIG_DIR/settings.json`（需检查非空且绝对路径）或 `~/.claude/settings.json`，写 `env.ANTHROPIC_BASE_URL`（不带 `/v1`）、顶层 `apiKeyHelper`、顶层 `model`（不写 `env.ANTHROPIC_MODEL`，并清理旧 `env.ANTHROPIC_MODEL` 以免阻塞 `/model`）、可选 `env.ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL`。
 - **`doctor` 检测项**：
@@ -303,9 +303,9 @@
 - **需重启或新开会话**：无 `config.toml` 自动文件监听；运行时刷新 `Config::resolve_runtime_refresh` 仅更新 MCP/插件，刻意保留当前会话的 `model`、`model_provider`、`model_providers`、`openai_base_url`（`codex-rs/core/src/config/runtime_refresh.rs:L40-L229`）。
 - `auth.command` 按 `refresh_interval_ms`（默认 5 分钟）缓存 token，遇 401 自动重新执行。
 
-### 3.6 对 `agent-0key` 的开发与 `doctor` 要求
+### 3.6 对 `0key` 的开发与 `doctor` 要求
 
-- **写入目标**：`${CODEX_HOME}/config.toml`（默认 `~/.codex/config.toml`），写入 `model_provider = "0key"`、`[model_providers.0key]`（`name`、`base_url`、`wire_api = "responses"`、`model_catalog_url`）以及 `[model_providers.0key.auth]`（`command = "agent-0key"`、`args = ["token", "codex"]`）。
+- **写入目标**：`${CODEX_HOME}/config.toml`（默认 `~/.codex/config.toml`），写入 `model_provider = "0key"`、`[model_providers.0key]`（`name`、`base_url`、`wire_api = "responses"`、`model_catalog_url`）以及 `[model_providers.0key.auth]`（`command = "0key"`、`args = ["token", "codex"]`）。
 - **`doctor` 检测项**：
   - `CODEX_HOME` 是否指向非默认目录，或目录不存在（会导致 Codex 启动报错）；
   - `/etc/codex/requirements.toml`、`/etc/codex/managed_config.toml` 或 MDM 是否锁定了 `model_provider`；
@@ -381,7 +381,7 @@
 - **`auth.json`**：每次读取自动校验文件 revision 并热重载（`auth-storage.ts:L409-L410`）。
 - **`settings.json`**：`/reload` 会重载 `settings.json`（不重载 `models.json`），但 `defaultProvider`/`defaultModel`/`enabledModels` 仅影响新会话或重启后的初始模型选择（`src/core/agent-session.ts:L3883-L3925`）。
 
-### 4.6 对 `agent-0key` 的开发与 `doctor` 要求
+### 4.6 对 `0key` 的开发与 `doctor` 要求
 
 - **写入目标**：`$PI_CODING_AGENT_DIR`（默认 `~/.pi/agent`）下的 `models.json`（仅增删 `providers.0key`，保留 `//` 注释）与 `settings.json`（严格 JSON，写 `defaultProvider: "0key"`、`defaultModel`）。
 - **`doctor` 检测项**：
@@ -464,7 +464,7 @@
 - **下一次请求生效**：`dsh-hmr` 监听单 profile `cordis.patch.yml`、全局 `$DSH_HOME/cordis.patch.yml`、`--patch` 文件及 `package.json`（`packages/boot/hmr/src/index.ts:L386-L415`；`headless` profile 默认不启用 HMR）；`llm-pi-ai` 的 `config.providers` 为 `.volatile()`（`packages/llm/llm-pi-ai/src/config.ts:L403-L405`），通过 `loader/volatile-update` 原地更新路由表不重启插件（`packages/llm/llm-pi-ai/src/index.ts:L399-L405`）。
 - `.credentials.yaml` 默认启用文件监听（100ms 防抖），外部修改即时生效（`credentials-local/src/index.ts:L91-L92,L603-L613`）。
 
-### 5.6 对 `agent-0key` 的开发与 `doctor` 要求
+### 5.6 对 `0key` 的开发与 `doctor` 要求
 
 - **写入目标**：
   - 路由配置：`$DSH_HOME/profiles/<profile>/cordis.patch.yml` 中 `id: llm-pi-ai` 行的 `config.providers`（每次写前重读、仅增删 `0key-*` 路由、保留其他非 `0key-*` 路由并整行写回）。

@@ -1,6 +1,6 @@
 # 决策记录
 
-这里记录开发过程中讨论后定下来的决策。规格见 `docs/spec/agent-0key-spec.md`。
+这里记录开发过程中讨论后定下来的决策。规格见 `docs/spec/0key-spec.md`。
 
 ## 1. 技术栈：Go + Wails
 
@@ -37,7 +37,7 @@
 ## 4. Web UI：零成本提供
 
 - 同一份前端 embed 进 binary，由网关在 `http://127.0.0.1:4100/ui` 提供。
-- `agent-0key web` 只是用浏览器打开这个地址。
+- `0key web` 只是用浏览器打开这个地址。
 - SSH 用户可以用 `ssh -L 4100:127.0.0.1:4100` 在本地浏览器里管理远程机器。
 - 前端可以脱离 Wails 单独开发（`vite dev` 加代理）。
 - 系统通知、托盘、原生文件对话框只在 Wails 里有。在浏览器里改用 App 内提示。
@@ -45,27 +45,27 @@
 
 ## 5. 鉴权
 
-- Web UI：`agent-0key web` 打开的 URL 带一次性 token，用它换 cookie。再加上 `CrossOriginProtection` 和 `Sec-Fetch-Site` 检查。
+- Web UI：`0key web` 打开的 URL 带一次性 token，用它换 cookie。再加上 `CrossOriginProtection` 和 `Sec-Fetch-Site` 检查。
 - Wails 窗口内的请求不走端口，不用校验。
 - 浏览器插件：用单独的配对 token，并校验 `Origin` 是 `chrome-extension://<id>`。
 
 ## 6. 和浏览器插件通讯
 
-- 默认用 Native Messaging 导入：最安全，App 没开也能写入数据。binary 要支持 `agent-0key native-host` 模式。
+- 默认用 Native Messaging 导入：最安全，App 没开也能写入数据。binary 要支持 `0key native-host` 模式。
 - App 正在运行时，通过本机网关的接口推送 App 内提示。
 
 ## 7. 进程模型：一个 binary，默认一个进程
 
 - GUI、TUI、CLI、`web` 都是同一个 binary 的子命令。
 - GUI 启动后在本进程里起网关。
-- 参考 magpie 的思路：如果端口上已经有一个 agent-0key 在提供网关，新实例就只当界面用。
+- 参考 magpie 的思路：如果端口上已经有一个 0key 在提供网关，新实例就只当界面用。
 - magpie 的 daemon、codexrelay、升级时交接 socket 这些暂时不做。
 - 加一个 `nogui` 构建标签，让 CLI、TUI、网关和 Web UI 能用纯 Go 交叉编译。
 
 ## 8. 托盘
 
 - 用 Wails v3 的 `SystemTray`，和 GUI、Web UI 同时做。
-- 托盘和 GUI 在同一个进程里，不另起 `agent-0key tray` 进程。
+- 托盘和 GUI 在同一个进程里，不另起 `0key tray` 进程。
 - 托盘菜单可以切换各 agent 的供应商和模型。它只是一个调 HTTP API 的薄壳（例如 `/0key/api/agents/<agent>/use`）。
 - 不选 v2 的原因：v2 没有能用的托盘（查过 v2.17.1 源码：有 `menu.TrayMenu` 类型，但 `options.App` 和各平台前端都没接上）。
 
@@ -76,9 +76,18 @@
 
 ## 10. 数据存储
 
-- 数据目录按 `$AGENT_0KEY_HOME` > `$XDG_CONFIG_HOME/agent-0key` > 系统默认配置目录（Linux `~/.config/agent-0key`、macOS `~/Library/Application Support/agent-0key`、Windows `%AppData%\agent-0key`）解析。
+- 数据目录按 `$ZEROKEY_HOME`（兼容旧环境变量 `$AGENT_0KEY_HOME`） > `$XDG_CONFIG_HOME/0key` > 系统默认配置目录（Linux `~/.config/0key`、macOS `~/Library/Application Support/0key`、Windows `%AppData%\0key`）解析。
 - 元数据存在 `data.json`。Key 明文单独存在 `secrets.json`，`data.json` 里只存引用（如 `key:newapi/claude`）和后 4 位。两个文件权限都是 0600。以后再换成系统钥匙串。
 - 写文件时先写临时文件再改名，不会留下写了一半的文件。
 - `key add` 只从 stdin 读 Key（`--key-stdin`），避免进 shell 历史。输出里只显示掩码（`sk-****abcd`）。
-- 网关 Key（`0key-` 开头）第一次用时生成，以后保持不变。`agent-0key token <agent>` 只输出它，不依赖网关是否在运行。
+- 网关 Key（`0key-` 开头）第一次用时生成，以后保持不变。`0key token <agent>` 只输出它，不依赖网关是否在运行。
+
+## 11. 命名规范：产品名与二进制用 `0key`，受限标识符用 `zerokey`
+
+- 产品名由 `agent-0key` 改为 `0key`（后续仓库名也会同步修改）。
+- 可执行二进制名、CLI 命令名、UI 标题与展示名、默认配置/数据目录名（`~/.config/0key`、`~/.local/share/0key` 等）、macOS 应用包名（`0key.app`）统一使用 `0key`。
+- 系统级标识符、环境变量、包管理器等不允许以数字开头的场景，统一使用 `zerokey`：
+  - macOS `CFBundleIdentifier` / Linux GTK `ApplicationID`：`dev.zerokey.app`
+  - 环境变量：`$ZEROKEY_HOME`（兼容旧的 `$AGENT_0KEY_HOME`）
+  - 包名（如不支持数字开头）：`zerokey`（如前端包名 `zerokey-ui`）
 

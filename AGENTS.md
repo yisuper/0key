@@ -1,4 +1,4 @@
-# agent-0key
+# 0key
 
 这是一个 LLM API key 管理工具，让用户方便地管理供应商的 Key，并配置给各个 agent（Claude Code、Codex、opencode、pi、dsh）使用。
 
@@ -7,7 +7,7 @@
 - 数据分三层：供应商 → Key（每个 Key 对应一个分组）→ 模型。
 - 改动直接生效，可以撤销。写入前会自动备份。
 
-完整规格见 `docs/spec/agent-0key-spec.md`。
+完整规格见 `docs/spec/0key-spec.md`。
 
 ## 开发环境
 

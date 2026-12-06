@@ -1,4 +1,4 @@
-# agent-0key 规格说明
+# 0key 规格说明
 
 ## 1. 背景与目标
 
@@ -8,7 +8,7 @@
 - **magpie**：功能强，但复杂，学习曲线陡。
 - **手动编辑配置文件**：容易出错，出错后 agent 无法工作；每次换供应商都要去网站查信息再改文件。
 
-agent-0key 的目标是**简单好用**地管理和使用 LLM api key：
+0key 的目标是**简单好用**地管理和使用 LLM api key：
 
 1. 浏览器插件：在主流供应商网站（如 New API）的 Key 列表上加一个“导入 0key”按钮。
 2. 一个 standalone binary，同时提供 GUI、TUI、CLI，内置本机网关。
@@ -18,7 +18,7 @@ agent-0key 的目标是**简单好用**地管理和使用 LLM api key：
 - 三种界面共用同一份数据、同一套检测逻辑、同一个本机网关。
   - GUI：日常操作、新用户。
   - TUI：SSH 或无桌面环境。
-  - CLI：脚本和 agent 调用（如 `agent-0key token codex`）。
+  - CLI：脚本和 agent 调用（如 `0key token codex`）。
 - 本机网关默认监听 `127.0.0.1:4100`。
 - 两种配置 Agent 的模式：
   - 网关模式（默认）：只连本机网关，由网关转发到真实供应商。真实供应商的 Key 不写进 agent 的配置文件。
@@ -28,19 +28,19 @@ agent-0key 的目标是**简单好用**地管理和使用 LLM api key：
   - **不可变 ID**：`Provider`、`Key`、`AgentConfig` 各自拥有不可变的唯一 ID（如 `prv_xxx`、`key_xxx`、`agt_xxx`），用于日志、备份、密钥引用与跨对象关联；`Name` 保持唯一用于人机交互，改名不会破坏历史记录或引用关系。
   - **结构化模型引用**：Agent 对模型的引用（`DefaultModel`、`Models`、`TierMap`）使用 `{ key_id, model_id }` 结构化引用，而非 `"provider/key/model"` 拼接字符串（避免改名失效和模型 ID 含 `/` 时拆分出错）。
 - 协议：Anthropic（A）、Responses（R）、Chat Completions（C）。
-- **数据目录**：按 `$AGENT_0KEY_HOME` > `$XDG_CONFIG_HOME/agent-0key` > 系统默认配置目录（Linux `~/.config/agent-0key`、macOS `~/Library/Application Support/agent-0key`、Windows `%AppData%\agent-0key`）解析，存放 `data.json`、`secrets.json` 与 `backups/`。
+- **数据目录**：按 `$ZEROKEY_HOME` > `$XDG_CONFIG_HOME/0key` > 系统默认配置目录（Linux `~/.config/0key`、macOS `~/Library/Application Support/0key`、Windows `%AppData%\0key`）解析，存放 `data.json`、`secrets.json` 与 `backups/`。
 
 ## 3. Agent 适配
 
 ### 3.1 Agent 发现、添加与实例配置
 
 - **自动扫描**：软件自动扫描本机已安装的 agent，包括不同的配置路径（默认目录、环境变量指定目录等）和多个 Profile（如 Codex 的 `-p` profile、dsh 的 `profiles/<profile>`）。
-  - **配置目录移动**：当已写入 0key 配置的 agent 目录被移动到另一合规位置（原路径已不存在）时，扫描通过新配置文件中的 **0key 指纹**（不可变 Agent ID 如 `agent-0key token <agt_xxx>`，或该实例独立的网关密钥）自动识别为原实例移动，仅更新 `ConfigPath` 并保留原有 ID、名称、管理/隐藏状态、网关密钥与模型配置；未写入过 0key 配置的目录不做猜测配对，按新发现处理。
+  - **配置目录移动**：当已写入 0key 配置的 agent 目录被移动到另一合规位置（原路径已不存在）时，扫描通过新配置文件中的 **0key 指纹**（不可变 Agent ID 如 `0key token <agt_xxx>`，或该实例独立的网关密钥）自动识别为原实例移动，仅更新 `ConfigPath` 并保留原有 ID、名称、管理/隐藏状态、网关密钥与模型配置；未写入过 0key 配置的目录不做猜测配对，按新发现处理。
   - **配置目录复制**：当配置目录被复制到另一合规位置且原目录仍存在时，扫描优先按路径匹配保留原实例，将新目录作为独立的新实例加入（分配新的不可变 ID 与独立网关密钥），两份配置同时保留。
 - **纳入管理与隐藏**：对于自动扫描发现的每个 agent 实例，用户可以选择**纳入管理**，也可以选择**隐藏**（隐藏后不再在常规列表显示，随时可取消隐藏）。
 - **手动添加**：用户也可以手动添加 agent 实例；添加时**先选择 agent 类型**（Claude Code / Codex / opencode / pi / dsh），再填写实例配置。
 - **可自定义项**：
-  - **Agent 名称**：用户可自定义（保持唯一；改名不影响不可变 ID、历史记录或 `agent-0key token <agent-id>` 引用）。
+  - **Agent 名称**：用户可自定义（保持唯一；改名不影响不可变 ID、历史记录或 `0key token <agent-id>` 引用）。
   - **配置文件路径**：用户可自定义，也可以**留空**：
     - 非空时**不可以指向不存在的路径**（保存前校验该路径必须已存在）。
     - 留空意味着**由用户自行负责修改该 agent 的配置**（0key 不读写其配置文件，也不产生配置备份，仅管理其网关路由、可用模型与网关密钥）。
@@ -49,7 +49,7 @@ agent-0key 的目标是**简单好用**地管理和使用 LLM api key：
 ### 3.2 鉴权
 
 - **每个 Agent 实例（每个配置目录 / Profile / 手动添加的实例）拥有独立的网关密钥**（`AgentConfig.GatewayKeyRef`），支持自定义与一键轮换，既实现安全隔离（某 Agent 配置泄漏或停用时可单独吊销/轮换），也让网关能够精确归因每次请求的来源实例。
-- Codex 用 `auth.command`，Claude Code 用 `apiKeyHelper`，pi 用 `models.json` 的 `apiKey`（`"!agent-0key token <agent-id>"`），三者都调用 `agent-0key token <agent-id-or-name>`（写入配置时优先使用不可变 ID，改名不失效）。配置文件里没有明文密钥，自定义或轮换密钥也不用重写配置。
+- Codex 用 `auth.command`，Claude Code 用 `apiKeyHelper`，pi 用 `models.json` 的 `apiKey`（`"!0key token <agent-id>"`），三者都调用 `0key token <agent-id-or-name>`（写入配置时优先使用不可变 ID，改名不失效）。配置文件里没有明文密钥，自定义或轮换密钥也不用重写配置。
 - opencode 没有这种机制，直接写各自独立的网关密钥。dsh 的配置里只写凭据引用（`apiKeyEnv`），网关密钥存在 `$DSH_HOME/.credentials.yaml` 的 `refs` 里。网关密钥只能访问本机网关，风险可控；当这两种 agent 配置了非空配置文件路径时，轮换或修改网关密钥会自动同步写入，路径留空时由用户自行更新。
 
 ### 3.3 各 agent 写入位置
@@ -61,7 +61,7 @@ agent-0key 的目标是**简单好用**地管理和使用 LLM api key：
 | Claude Code | `$CLAUDE_CONFIG_DIR`（需非空且绝对路径）> `~/.claude`，写 `settings.json` | `env.ANTHROPIC_BASE_URL`（**不带 `/v1`**，Anthropic SDK 自动拼 `/v1/messages`）、顶层 `apiKeyHelper`、顶层 `model`；可选 `env.ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL`。仅写入原生 Anthropic 协议的模型 | `env` 新增/修改立即生效（删除需清理）；`apiKeyHelper` 与 `model` 需重启 |
 | Codex | `$CODEX_HOME`（非空时必须已存在）> `~/.codex`，写 `config.toml` | `model_provider = "0key"`、`[model_providers.0key]`（`base_url` **带 `/v1`**，Codex 固定拼 `/responses`；`wire_api = "responses"`；`model_catalog_url` 指向网关）及 `[model_providers.0key.auth]`（`command`、`args`）。仅写入原生 Responses 协议的模型 | 需重启或新开会话 |
 | opencode | 全局目录：`$OPENCODE_CONFIG_DIR` > `$XDG_CONFIG_HOME/opencode` > `~/.config/opencode`；目录内 `opencode.jsonc` > `opencode.json`（均存在或均不存在时写 `.jsonc`，仅 `.json` 时写 `.json`）。`OPENCODE_CONFIG` 为独立叠加文件（高于全局目录，不替代全局目录），`OPENCODE_CONFIG_CONTENT` 与系统托管目录优先级更高 | `providers.0key`：写 `settings.baseURL`（**带 `/v1`**，三种原生协议分别拼 `/messages`、`/responses`、`/chat/completions`）与 `settings.apiKey`，**不在 provider 级锁死单一 `package`**；`models.<id>` 各自写模型级 `package`（Anthropic 用 `@opencode/ai/providers/anthropic-compatible`，Responses 用 `@opencode/ai/providers/openai` 或 `@opencode/ai/providers/openai-compatible-responses`，Chat 用 `@opencode/ai/providers/openai-compatible`）、`modelID`、`capabilities`、`limit`；根级 `model: "0key/<id>"` | 自动热重载（100ms 防抖；除非禁用 filewatcher） |
-| pi | CLI `--agent-dir` > `$PI_CODING_AGENT_DIR` > `~/.pi/agent`，写 `models.json`；默认模型写同目录 `settings.json` | `models.json`：`providers.0key` 写默认 `baseUrl`（**带 `/v1`**，供 `openai-responses` / `openai-completions` 共用）、`apiKey`（`"!agent-0key token pi"`），**不依赖 provider 级默认 `api`**；`models[]` 每项显式写原生 `api`（`anthropic-messages` / `openai-responses` / `openai-completions`）、`id`、`contextWindow`、`maxTokens`、`reasoning`、`input`，其中 `anthropic-messages` 模型**必须写模型级 `baseUrl`（不带 `/v1`**，Anthropic SDK 自动拼 `/v1/messages`）。`settings.json`：`defaultProvider: "0key"`、`defaultModel` | 模型列表在打开 `/model` 时重载；默认模型需新会话/重启 |
+| pi | CLI `--agent-dir` > `$PI_CODING_AGENT_DIR` > `~/.pi/agent`，写 `models.json`；默认模型写同目录 `settings.json` | `models.json`：`providers.0key` 写默认 `baseUrl`（**带 `/v1`**，供 `openai-responses` / `openai-completions` 共用）、`apiKey`（`"!0key token pi"`），**不依赖 provider 级默认 `api`**；`models[]` 每项显式写原生 `api`（`anthropic-messages` / `openai-responses` / `openai-completions`）、`id`、`contextWindow`、`maxTokens`、`reasoning`、`input`，其中 `anthropic-messages` 模型**必须写模型级 `baseUrl`（不带 `/v1`**，Anthropic SDK 自动拼 `/v1/messages`）。`settings.json`：`defaultProvider: "0key"`、`defaultModel` | 模型列表在打开 `/model` 时重载；默认模型需新会话/重启 |
 | dsh | `$DSH_HOME` > `~/.dsh`，写 `profiles/<profile>/cordis.patch.yml`（标准 CLI profile 为 `acp`/`web`/`headless`/`sdk`/`sdk-minimal`，桌面端为 `desktop`）；密钥写 `$DSH_HOME/.credentials.yaml`（必须 `0600`） | patch 中 `id: llm-pi-ai` 一行的 `config.providers`，因 dsh 不支持模型级 `api`，按原生协议拆成 `0key-anthropic`（`api: anthropic-messages`，`baseURL` **不带 `/v1`**）、`0key-responses`（`api: openai-responses`，`baseURL` **带 `/v1`**）、`0key-chat`（`api: openai-completions`，`baseURL` **带 `/v1`**），仅写入存在已启用模型的路由；每条写 `displayName`、`api`、`baseURL`、`apiKeyEnv: ZEROKEY_GATEWAY_KEY`、`models`（`id`、`name`、`contextWindow`、`maxTokens`、`input`、`reasoningEfforts`）。`.credentials.yaml`：`version: 1` + `refs.ZEROKEY_GATEWAY_KEY` | 下一次请求生效（`providers` 是 volatile 配置，HMR 热更新） |
 
 注意事项：
@@ -71,14 +71,14 @@ agent-0key 的目标是**简单好用**地管理和使用 LLM api key：
 - opencode 和 magpie 等其他工具共存时，只增删 `providers.0key`，不动其他条目。opencode v2 支持在 `models.<id>` 上写模型级 `package`（运行时按 `model.package ?? provider.package` 解析），且 `anthropic-compatible` / `openai-compatible-responses` / `openai-compatible` 不会回退读取环境变量中的 `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`（若直接配置模式下需同时接多个不同供应商的真实 Key，因 `apiKey` 为 provider 级字段，需按供应商拆分 provider ID）。
 - opencode 的模型必须写 `capabilities` 和 `limit`，不写会默认成 200k 上下文和 32k 输出。
 - pi 的模型要写 `contextWindow` 和 `maxTokens`，不写会默认成 128k 上下文和 16k 输出。`models.json` 允许 `//` 单行注释（不支持 `/* */` 块注释），写回时要保留；`settings.json` 必须是严格 JSON。只增删 `providers.0key`，不动其他条目。
-- pi 的凭据优先级：`--api-key` > `auth.json` 里的已存凭据（存在即独占） > 扩展 `registerProvider` `apiKey` > `models.json` 的 `apiKey` > 环境变量。`apiKey` 支持 `$NAME` 和 `!command`，写 `"!agent-0key token pi"`。
+- pi 的凭据优先级：`--api-key` > `auth.json` 里的已存凭据（存在即独占） > 扩展 `registerProvider` `apiKey` > `models.json` 的 `apiKey` > 环境变量。`apiKey` 支持 `$NAME` 和 `!command`，写 `"!0key token pi"`。
 - dsh 的 patch 会替换整行的 `config`，所以 `llm-pi-ai` 那一行要整体读出、合并后写回，只增删 `0key-*` 路由。路由名不能和其他 adapter（如内置 `deepseek-official`、`deepseek-account`）冲突，否则插件加载失败。
 - dsh 的 Models 页写的也是当前 profile 的 `cordis.patch.yml` 里 `llm-pi-ai` 这一行；全局 `$DSH_HOME/cordis.patch.yml` 与 CLI `--patch` 优先级高于单 profile 文件。旧版的 `settings.yaml` 只导入一次，导入前即改名为 `settings.yaml.imported`，不再读取。所以每次写入前都要重新读这个文件，保留用户在 Models 页加的非 `0key-*` 路由，再整体写回。
 - dsh 的 `apiKeyEnv` 是凭据引用，不是明文。`.credentials.yaml`（严格校验 `0600` 权限）的 `refs` 优先于同名环境变量与 `.env`，所以网关密钥写进 `refs`。
 
 ### 3.4 按 agent 过滤协议（默认原生协议，支持高级多选）
 
-**核心原则**：Chat Completions、Responses、Anthropic Messages 之间的协议翻译会造成思维链、缓存控制、工具调用与参数语义损耗，因此 **agent-0key 网关只做同协议透传，不做协议翻译**。
+**核心原则**：Chat Completions、Responses、Anthropic Messages 之间的协议翻译会造成思维链、缓存控制、工具调用与参数语义损耗，因此 **0key 网关只做同协议透传，不做协议翻译**。
 
 - **多协议模型字段（`Protocols []Protocol`）**：每个模型支持配置一个或多个协议，列表首项为优先/主协议（`PrimaryProtocol`）。
 - **默认自动推断**：首次同步时，根据**模型名**与上游探测到的**端点信息**（如 `supported_endpoint_types`）自动推断最可能的**单个原生协议**作为默认配置，避免 New API 等聚合站靠兼容翻译端点误导默认选择。
@@ -290,7 +290,7 @@ agent-0key 的目标是**简单好用**地管理和使用 LLM api key：
  │ 名称      令牌             额度     状态   操作                  │
  │ dev       sk-****1c        $50     启用   复制 编辑 [⇪ 导入 0key] │
  │ prod      sk-****8e        $200    启用   复制 编辑 [⇪ 导入 0key] │
-   插件弹出窗：  ● 已连接 agent-0key    [ 全部导入 ]
+   插件弹出窗：  ● 已连接 0key    [ 全部导入 ]
 ```
 
 导入时自动带上来源 URL、名称、Key、分组，并探测支持的协议和模型列表。导入后在 App 中显示系统通知或 App 内提示，用户可以选择加入哪些 agent。
@@ -303,7 +303,7 @@ agent-0key 的目标是**简单好用**地管理和使用 LLM api key：
 - 改动立即写入，状态栏提示，按 `u` 撤销。
 
 ```
-┌ agent-0key ───────────────────────────── ● :4100 ┐
+┌ 0key ───────────────────────────── ● :4100 ┐
 │ [1 Agents] 2 供应商  3 活动                       │
 │ > [x] Claude Code   ⚠   anyrouter/claude-sonnet-5-5 │
 │   [x] Codex         ✓   openai-a/gpt-6.1-sol        │
@@ -330,7 +330,7 @@ agent-0key 的目标是**简单好用**地管理和使用 LLM api key：
 ### 8.1 命令树
 
 ```
-agent-0key
+0key
 ├── gui | tui
 ├── status
 ├── provider
@@ -373,7 +373,7 @@ agent-0key
 ### 8.2 示例
 
 ```
-$ agent-0key status
+$ 0key status
 网关     ● 运行中  127.0.0.1:4100   pid 4812
 AGENT         状态      默认模型                          问题
 claude-code   已管理    anyrouter/claude-sonnet-5-5       1
@@ -384,7 +384,7 @@ dsh           未安装    -                                 -
 ```
 
 ```
-$ agent-0key agent doctor
+$ 0key agent doctor
 claude-code
   ⚠ 环境变量 ANTHROPIC_MODEL=claude-opus-4 会覆盖 settings.json 里的 model
     修复: 从 ~/.zshrc 第 42 行删除它

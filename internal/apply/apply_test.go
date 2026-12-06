@@ -166,8 +166,7 @@ func TestApplyAllFiveAgents(t *testing.T) {
 	dshPatch := filepath.Join(dshProf, "cordis.patch.yml")
 	_ = os.WriteFile(dshPatch, []byte("- id: llm-pi-ai\n  config:\n    providers:\n      keep-custom:\n        api: openai-completions\n"), 0o600)
 	dshAgt, _ := d.AddAgent("dsh", store.AgentDSH, dshPatch, "acp", store.AgentSourceManual)
-	_ = d.AddAgentModel(dshAgt.ID, store.ModelRef{KeyID: keyID, ModelID: "claude-sonnet-4-5"})
-	_ = d.AddAgentModel(dshAgt.ID, store.ModelRef{KeyID: keyID, ModelID: "gpt-5.4"})
+	d.FindAgentByID(dshAgt.ID).HiddenModels = []store.ModelRef{{KeyID: keyID, ModelID: "deepseek-chat"}}
 	if _, err := Apply(s, d, d.FindAgentByID(dshAgt.ID), Options{}); err != nil {
 		t.Fatalf("dsh apply: %v", err)
 	}
@@ -233,5 +232,39 @@ func TestApplyAllFiveAgents(t *testing.T) {
 	dReload, _ := s.Load()
 	if len(dReload.PendingRetakeover) != 0 {
 		t.Fatalf("expected PendingRetakeover cleared, got %v", dReload.PendingRetakeover)
+	}
+}
+
+func TestHideModelUpdatesOpenCodeAndCreatesHistory(t *testing.T) {
+	s, d, keyID := setupApplyStore(t)
+	root := t.TempDir()
+
+	ocFile := filepath.Join(root, "opencode", "opencode.jsonc")
+	_ = os.MkdirAll(filepath.Dir(ocFile), 0o700)
+	_ = os.WriteFile(ocFile, []byte("{}\n"), 0o600)
+
+	oc, _ := d.AddAgent("opencode", store.AgentOpenCode, ocFile, "", store.AgentSourceManual)
+	_ = d.SetAgentManaged(oc.ID, true)
+	// Do NOT call AddAgentModel; all enabled compatible models should be synced.
+	if _, err := Apply(s, d, d.FindAgentByID(oc.ID), Options{Summary: "Enabled management"}); err != nil {
+		t.Fatalf("initial apply: %v", err)
+	}
+	b1, _ := os.ReadFile(ocFile)
+	if !strings.Contains(string(b1), `"acme/gpt-5.4"`) {
+		t.Fatalf("expected provider/model display name in opencode config:\n%s", b1)
+	}
+
+	// Hide gpt-5.4 -> should update opencode.jsonc and create a new history snapshot.
+	d.FindAgentByID(oc.ID).HiddenModels = []store.ModelRef{{KeyID: keyID, ModelID: "gpt-5.4"}}
+	res, err := Apply(s, d, d.FindAgentByID(oc.ID), Options{Summary: "Hid 1 model"})
+	if err != nil {
+		t.Fatalf("hide apply: %v", err)
+	}
+	if res.BackupID == "" {
+		t.Fatalf("expected a backup history entry when hiding a visible model in opencode")
+	}
+	b2, _ := os.ReadFile(ocFile)
+	if strings.Contains(string(b2), `"gpt-5.4"`) {
+		t.Fatalf("expected hidden model gpt-5.4 removed from opencode config:\n%s", b2)
 	}
 }

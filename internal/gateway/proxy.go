@@ -253,9 +253,10 @@ func (g *Gateway) handleModels(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now().Unix()
-	items := make([]modelItem, 0, len(agent.Models))
+	refs := d.EffectiveAgentModelRefs(agent)
+	items := make([]modelItem, 0, len(refs))
 	seen := map[string]bool{}
-	for _, ref := range agent.Models {
+	for _, ref := range refs {
 		p, k, m := lookupModel(d, ref)
 		if p == nil || k == nil || m == nil || p.Disabled || k.Disabled || !m.Enabled || !agent.Type.SupportsModel(*m) {
 			continue
@@ -269,7 +270,7 @@ func (g *Gateway) handleModels(w http.ResponseWriter, r *http.Request) {
 			ID:          id,
 			Object:      "model",
 			Type:        "model",
-			DisplayName: id,
+			DisplayName: p.Name + "/" + m.ID,
 			Created:     now,
 			OwnedBy:     p.Name,
 			Protocols:   m.Protocols,
@@ -325,8 +326,9 @@ func (g *Gateway) handleCatalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	models := make([]catalogModel, 0, len(agent.Models))
-	for i, ref := range agent.Models {
+	refs := d.EffectiveAgentModelRefs(agent)
+	models := make([]catalogModel, 0, len(refs))
+	for i, ref := range refs {
 		p, k, m := lookupModel(d, ref)
 		if p == nil || k == nil || m == nil || p.Disabled || k.Disabled || !m.Enabled || !agent.Type.SupportsModel(*m) {
 			continue
@@ -345,7 +347,7 @@ func (g *Gateway) handleCatalog(w http.ResponseWriter, r *http.Request) {
 		models = append(models, catalogModel{
 			Slug:                       id,
 			ID:                         id,
-			DisplayName:                id,
+			DisplayName:                p.Name + "/" + m.ID,
 			Description:                &desc,
 			SupportedReasoningLevels:   []any{},
 			ShellType:                  "shell_command",
@@ -525,22 +527,38 @@ type resolvedRoute struct {
 }
 
 func resolveRoute(d *store.Data, agent *store.AgentConfig, reqModel string, proto store.Protocol) (*resolvedRoute, int, error) {
-	if len(agent.Models) == 0 {
+	refs := d.EffectiveAgentModelRefs(agent)
+	if len(refs) == 0 && len(agent.Models) == 0 {
 		return nil, http.StatusForbidden, fmt.Errorf("agent %q has no models configured", agent.Ref())
 	}
 
-	// Build candidate list from agent.Models, tracking disabled matches so we
+	// Combine effective visible refs with agent.Models (for disabled-model 403 diagnostics).
+	seenRef := make(map[store.ModelRef]bool, len(refs))
+	allRefs := make([]store.ModelRef, 0, len(refs)+len(agent.Models))
+	for _, r := range refs {
+		seenRef[r] = true
+		allRefs = append(allRefs, r)
+	}
+	for _, r := range agent.Models {
+		if !seenRef[r] {
+			seenRef[r] = true
+			allRefs = append(allRefs, r)
+		}
+	}
+
+	// Build candidate list, tracking disabled matches so we
 	// return a clear 403 Forbidden if the requested model/key/provider is disabled.
 	var exactMatches []resolvedRoute
 	var qualifiedMatches []resolvedRoute
 	var disabledReason string
 
-	for _, ref := range agent.Models {
+	for _, ref := range allRefs {
 		p, k, m := lookupModel(d, ref)
 		if p == nil || k == nil || m == nil {
 			continue
 		}
 		isQualified := reqModel == p.Name+"/"+k.Name+"/"+m.ID ||
+			reqModel == p.Name+"/"+m.ID ||
 			reqModel == d.FormatModelRef(ref) ||
 			reqModel == k.ID+"/"+m.ID
 		isExact := reqModel == m.ID
@@ -600,10 +618,10 @@ func resolveRoute(d *store.Data, agent *store.AgentConfig, reqModel string, prot
 }
 
 // exposeModelID returns the model ID exposed to an agent. If multiple keys in
-// agent.Models share the same ModelID, it disambiguates with FormatModelRef.
+// the agent's effective models share the same ModelID, it disambiguates with FormatModelRef.
 func exposeModelID(d *store.Data, agent *store.AgentConfig, ref store.ModelRef) string {
 	count := 0
-	for _, r := range agent.Models {
+	for _, r := range d.EffectiveAgentModelRefs(agent) {
 		if r.ModelID == ref.ModelID {
 			count++
 		}

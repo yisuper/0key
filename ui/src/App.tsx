@@ -1452,12 +1452,12 @@ function AgentDetailPage({
                         className="link-btn mono"
                         onClick={() => onEditModel({ keyId: m.ref.key_id, providerName: m.providerName, keyName: m.keyName, model: m.model })}
                       >
-                        {m.model.id}
+                        {m.providerName}/{m.model.id}
                       </button>
                       {testingKey === m.uid && <span className="badge">Testing...</span>}
                     </div>
                     <div className="row-sub">
-                      {m.providerName} / {m.keyName}
+                      {m.keyName}
                       {m.keyGroup ? ` · ${m.keyGroup}` : ''}
                     </div>
                   </div>
@@ -1511,8 +1511,8 @@ function AgentDetailPage({
                 {hiddenModels.map((m) => (
                   <div key={m.uid} className="row">
                     <div className="row-main">
-                      <div className="row-title mono">{m.model.id}</div>
-                      <div className="row-sub">{m.providerName} / {m.keyName}</div>
+                      <div className="row-title mono">{m.providerName}/{m.model.id}</div>
+                      <div className="row-sub">{m.keyName}</div>
                     </div>
                     <button className="btn" onClick={() => toggleHideModel(m.ref, false)}>Restore</button>
                   </div>

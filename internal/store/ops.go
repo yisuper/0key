@@ -450,6 +450,82 @@ func (d *Data) FormatModelRef(ref ModelRef) string {
 	return p.Name + "/" + k.Name + "/" + ref.ModelID
 }
 
+// IsMultiModelAgent reports whether agentType writes a full list of visible
+// models into its configuration files (opencode, pi, dsh).
+func (t AgentType) IsMultiModelAgent() bool {
+	return t == AgentOpenCode || t == AgentPi || t == AgentDSH
+}
+
+// EffectiveAgentModelRefs returns the ordered list of model refs that should be
+// active for agent. For multi-model agents (opencode, pi, dsh), this includes
+// all enabled, protocol-compatible models across enabled providers/keys that
+// are not in agent.HiddenModels, ordered by agent.ModelOrder when present.
+// For other agents, it returns agent.Models excluding agent.HiddenModels.
+func (d *Data) EffectiveAgentModelRefs(agent *AgentConfig) []ModelRef {
+	if agent == nil {
+		return nil
+	}
+	hidden := map[ModelRef]bool{}
+	for _, h := range agent.HiddenModels {
+		hidden[h] = true
+	}
+	if !agent.Type.IsMultiModelAgent() {
+		out := make([]ModelRef, 0, len(agent.Models))
+		for _, ref := range agent.Models {
+			if !hidden[ref] {
+				out = append(out, ref)
+			}
+		}
+		return out
+	}
+
+	var refs []ModelRef
+	for i := range d.Providers {
+		p := &d.Providers[i]
+		if p.Disabled {
+			continue
+		}
+		for j := range p.Keys {
+			k := &p.Keys[j]
+			if k.Disabled {
+				continue
+			}
+			for mIdx := range k.Models {
+				m := &k.Models[mIdx]
+				if !m.Enabled || !agent.Type.SupportsModel(*m) {
+					continue
+				}
+				ref := ModelRef{KeyID: k.ID, ModelID: m.ID}
+				if hidden[ref] {
+					continue
+				}
+				refs = append(refs, ref)
+			}
+		}
+	}
+	if len(agent.ModelOrder) > 0 && len(refs) > 1 {
+		orderIdx := make(map[ModelRef]int, len(agent.ModelOrder))
+		for i, r := range agent.ModelOrder {
+			orderIdx[r] = i
+		}
+		slices.SortStableFunc(refs, func(a, b ModelRef) int {
+			ia, oka := orderIdx[a]
+			ib, okb := orderIdx[b]
+			switch {
+			case oka && okb:
+				return ia - ib
+			case oka:
+				return -1
+			case okb:
+				return 1
+			default:
+				return 0
+			}
+		})
+	}
+	return refs
+}
+
 // AddAgentModel adds an enabled, protocol-compatible model to an agent's model list.
 func (d *Data) AddAgentModel(idOrRef string, ref ModelRef) error {
 	a := d.FindAgent(idOrRef)

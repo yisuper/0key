@@ -291,23 +291,14 @@ func (c adapterContext) upstreamKey(m *resolvedModel) (string, error) {
 }
 
 func resolveAgentModels(d *store.Data, agent *store.AgentConfig) []resolvedModel {
-	hidden := map[store.ModelRef]bool{}
-	for _, h := range agent.HiddenModels {
-		hidden[h] = true
-	}
+	refs := d.EffectiveAgentModelRefs(agent)
 	// Count occurrences of each visible ModelID to decide whether disambiguation is needed.
 	counts := map[string]int{}
-	for _, ref := range agent.Models {
-		if hidden[ref] {
-			continue
-		}
+	for _, ref := range refs {
 		counts[ref.ModelID]++
 	}
 	var out []resolvedModel
-	for _, ref := range agent.Models {
-		if hidden[ref] {
-			continue
-		}
+	for _, ref := range refs {
 		p, k := d.FindKeyByID(ref.KeyID)
 		if p == nil || k == nil || p.Disabled || k.Disabled {
 			continue

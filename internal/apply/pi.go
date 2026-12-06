@@ -56,7 +56,7 @@ func planPi(c adapterContext) ([]FileChange, bool, error) {
 				groups[pid] = g
 				order = append(order, pid)
 			}
-			g.models = append(g.models, buildPiModel(m.Model, m.Model.ID, strings.TrimRight(m.Provider.URL, "/")))
+			g.models = append(g.models, buildPiModel(m.Model, m.Model.ID, m.Provider.Name+"/"+m.Model.ID, strings.TrimRight(m.Provider.URL, "/")))
 		}
 		for _, pid := range order {
 			g := groups[pid]
@@ -77,7 +77,7 @@ func planPi(c adapterContext) ([]FileChange, bool, error) {
 	} else {
 		items := make([]map[string]any, 0, len(c.models))
 		for _, m := range c.models {
-			items = append(items, buildPiModel(m.Model, m.ExposedID, c.gatewayBaseNoV1()))
+			items = append(items, buildPiModel(m.Model, m.ExposedID, m.Provider.Name+"/"+m.Model.ID, c.gatewayBaseNoV1()))
 		}
 		provObj := map[string]any{
 			"baseUrl": c.gatewayBaseV1(),
@@ -125,7 +125,7 @@ func planPi(c adapterContext) ([]FileChange, bool, error) {
 	return changes, defaultModelID != "", nil
 }
 
-func buildPiModel(m *store.Model, exposedID, anthropicBaseNoV1 string) map[string]any {
+func buildPiModel(m *store.Model, exposedID, displayName, anthropicBaseNoV1 string) map[string]any {
 	api := "openai-completions"
 	switch m.PrimaryProtocol() {
 	case store.ProtoAnthropic:
@@ -151,7 +151,7 @@ func buildPiModel(m *store.Model, exposedID, anthropicBaseNoV1 string) map[strin
 
 	item := map[string]any{
 		"id":            exposedID,
-		"name":          exposedID,
+		"name":          displayName,
 		"api":           api,
 		"contextWindow": ctxWin,
 		"maxTokens":     maxOut,

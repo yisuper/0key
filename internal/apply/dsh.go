@@ -257,9 +257,10 @@ func buildDSHModels(ms []resolvedModel, useUpstreamID bool) []map[string]any {
 		if len(inputs) == 0 {
 			inputs = []string{"text"}
 		}
+		displayName := m.Provider.Name + "/" + m.Model.ID
 		item := map[string]any{
 			"id":            id,
-			"name":          id,
+			"name":          displayName,
 			"contextWindow": ctxWin,
 			"maxTokens":     maxOut,
 			"input":         inputs,

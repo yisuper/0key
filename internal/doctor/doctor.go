@@ -104,7 +104,7 @@ func CheckAgent(s *store.Store, d *store.Data, a *store.AgentConfig, env Env) Re
 	}
 
 	// 2. Model assignment check.
-	if a.Managed && len(a.Models) == 0 {
+	if a.Managed && len(d.EffectiveAgentModelRefs(a)) == 0 {
 		rep.Issues = append(rep.Issues, Issue{
 			Severity: SeverityWarning,
 			Code:     "no_models",

@@ -58,7 +58,7 @@ func planOpenCode(c adapterContext) ([]FileChange, bool, error) {
 				groups[pid] = g
 				order = append(order, pid)
 			}
-			g.models[m.Model.ID] = buildOpenCodeModel(m.Model, m.Model.ID)
+			g.models[m.Model.ID] = buildOpenCodeModel(m.Model, m.Model.ID, m.Provider.Name+"/"+m.Model.ID)
 		}
 		for _, pid := range order {
 			g := groups[pid]
@@ -89,7 +89,7 @@ func planOpenCode(c adapterContext) ([]FileChange, bool, error) {
 		}
 		modelsMap := map[string]any{}
 		for _, m := range c.models {
-			modelsMap[m.ExposedID] = buildOpenCodeModel(m.Model, m.ExposedID)
+			modelsMap[m.ExposedID] = buildOpenCodeModel(m.Model, m.ExposedID, m.Provider.Name+"/"+m.Model.ID)
 		}
 		provObj := map[string]any{
 			"name": "agent-0key",
@@ -119,7 +119,7 @@ func planOpenCode(c adapterContext) ([]FileChange, bool, error) {
 	}}, false, nil // opencode hot-reloads with 100ms debounce
 }
 
-func buildOpenCodeModel(m *store.Model, exposedID string) map[string]any {
+func buildOpenCodeModel(m *store.Model, exposedID, displayName string) map[string]any {
 	pkg := "@opencode/ai/providers/openai-compatible"
 	switch m.PrimaryProtocol() {
 	case store.ProtoAnthropic:
@@ -144,7 +144,7 @@ func buildOpenCodeModel(m *store.Model, exposedID string) map[string]any {
 	}
 
 	return map[string]any{
-		"name":    exposedID,
+		"name":    displayName,
 		"modelID": exposedID,
 		"package": pkg,
 		"capabilities": map[string]any{

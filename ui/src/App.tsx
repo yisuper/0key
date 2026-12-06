@@ -2183,6 +2183,12 @@ function ActivityPage({
   const [agentFilter, setAgentFilter] = useState('')
   const [errorsOnly, setErrorsOnly] = useState(false)
 
+  // Auto-refresh activity every 3s (supplements live SSE when gateway runs in a separate process).
+  useEffect(() => {
+    const timer = window.setInterval(onRefresh, 3000)
+    return () => window.clearInterval(timer)
+  }, [onRefresh])
+
   const filtered = entries.filter((e) => {
     if (agentFilter && e.agent_id !== agentFilter) return false
     if (errorsOnly && e.status_code > 0 && e.status_code < 400) return false
@@ -2202,7 +2208,6 @@ function ActivityPage({
             <input type="checkbox" checked={errorsOnly} onChange={(e) => setErrorsOnly(e.target.checked)} />
             Errors only
           </label>
-          <button className="btn" onClick={onRefresh}>Refresh</button>
         </div>
       </div>
 

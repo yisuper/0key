@@ -4,6 +4,7 @@ package gui
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"net/http"
 	"sync"
@@ -22,6 +23,9 @@ import (
 
 // Supported reports whether this binary includes the desktop GUI.
 const Supported = true
+
+//go:embed icon.png
+var appIcon []byte
 
 type desktopHost struct {
 	app            *application.App
@@ -65,6 +69,9 @@ func (h *desktopHost) createWindow() *application.WebviewWindow {
 		MinWidth:  720,
 		MinHeight: 500,
 		URL:       "/",
+		Linux: application.LinuxWindow{
+			Icon: appIcon,
+		},
 	})
 	if h.ownsGateway {
 		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
@@ -202,6 +209,7 @@ func Run(s *store.Store) error {
 	app := application.New(application.Options{
 		Name:        "0key",
 		Description: "Manage LLM API keys and configure agents",
+		Icon:        appIcon,
 		Assets: application.AssetOptions{
 			Handler: mux,
 		},

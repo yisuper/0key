@@ -53,6 +53,17 @@ macos-app: build
 	@mkdir -p $(OUT_APP)/Contents/MacOS $(OUT_APP)/Contents/Resources
 	@cp $(OUT_GUI) $(OUT_APP)/Contents/MacOS/0key
 	@chmod +x $(OUT_APP)/Contents/MacOS/0key
+	@if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then \
+		ICONSET="$(DIST_DIR)/AppIcon.iconset"; \
+		rm -rf "$$ICONSET"; mkdir -p "$$ICONSET"; \
+		for sz in 16 32 128 256 512; do \
+			sips -z $$sz $$sz internal/gui/icon.png --out "$$ICONSET/icon_$${sz}x$${sz}.png" >/dev/null; \
+			sz2=$$((sz * 2)); \
+			sips -z $$sz2 $$sz2 internal/gui/icon.png --out "$$ICONSET/icon_$${sz}x$${sz}@2x.png" >/dev/null; \
+		done; \
+		iconutil -c icns "$$ICONSET" -o "$(OUT_APP)/Contents/Resources/AppIcon.icns"; \
+		rm -rf "$$ICONSET"; \
+	fi
 	@printf '%s\n' \
 		'<?xml version="1.0" encoding="UTF-8"?>' \
 		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
@@ -64,6 +75,7 @@ macos-app: build
 		'  <key>CFBundleVersion</key><string>$(VERSION)</string>' \
 		'  <key>CFBundleShortVersionString</key><string>$(VERSION)</string>' \
 		'  <key>CFBundleExecutable</key><string>0key</string>' \
+		'  <key>CFBundleIconFile</key><string>AppIcon</string>' \
 		'  <key>CFBundlePackageType</key><string>APPL</string>' \
 		'  <key>LSMinimumSystemVersion</key><string>13.0</string>' \
 		'  <key>NSHighResolutionCapable</key><true/>' \

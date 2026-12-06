@@ -10,14 +10,22 @@ import (
 	"time"
 )
 
+// Config holds outbound proxy settings.
+type Config struct {
+	Enabled  bool
+	URL      string
+	Username string
+	Password string
+}
+
 var (
-	mu       sync.RWMutex
-	proxyRaw string
-	proxyURL *url.URL
+	mu     sync.RWMutex
+	curCfg Config
+	curURL *url.URL
 )
 
 // ValidateProxyURL validates and normalizes a proxy URL.
-// An empty string disables the custom proxy (falling back to environment proxy variables).
+// An empty string is valid (disables custom proxy URL).
 // Supported schemes: http, https, socks5, socks5h.
 func ValidateProxyURL(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
@@ -36,35 +44,52 @@ func ValidateProxyURL(raw string) (string, error) {
 	}
 }
 
-// SetProxyURL updates the process-wide outbound proxy URL used by all clients
-// created via NewTransport / NewClient. Invalid URLs are ignored.
-func SetProxyURL(raw string) {
-	trimmed := strings.TrimSpace(raw)
+// SetConfig updates the process-wide outbound proxy configuration used by all
+// clients created via NewTransport / NewClient.
+func SetConfig(cfg Config) {
+	cfg.URL = strings.TrimSpace(cfg.URL)
+	cfg.Username = strings.TrimSpace(cfg.Username)
 	var parsed *url.URL
-	if trimmed != "" {
-		if u, err := url.Parse(trimmed); err == nil && u.Host != "" {
+	if cfg.Enabled && cfg.URL != "" {
+		if u, err := url.Parse(cfg.URL); err == nil && u.Host != "" {
 			switch strings.ToLower(u.Scheme) {
 			case "http", "https", "socks5", "socks5h":
+				if cfg.Username != "" {
+					if cfg.Password != "" {
+						u.User = url.UserPassword(cfg.Username, cfg.Password)
+					} else {
+						u.User = url.User(cfg.Username)
+					}
+				}
 				parsed = u
 			}
 		}
 	}
 	mu.Lock()
-	proxyRaw = trimmed
-	proxyURL = parsed
+	curCfg = cfg
+	curURL = parsed
 	mu.Unlock()
+}
+
+// SetProxyURL is a convenience helper that enables the proxy when raw is non-empty.
+func SetProxyURL(raw string) {
+	trimmed := strings.TrimSpace(raw)
+	SetConfig(Config{Enabled: trimmed != "", URL: trimmed})
 }
 
 // GetProxyURL returns the currently configured proxy URL (or empty string if unset).
 func GetProxyURL() string {
 	mu.RLock()
 	defer mu.RUnlock()
-	return proxyRaw
+	if !curCfg.Enabled {
+		return ""
+	}
+	return curCfg.URL
 }
 
 // ProxyFunc resolves the proxy URL for req:
 //   - Loopback destinations (127.0.0.1, ::1, localhost) always bypass the proxy.
-//   - If a custom proxy URL is configured via SetProxyURL, it is returned.
+//   - If custom proxy is enabled and valid, it is returned (with credentials if set).
 //   - Otherwise, http.ProxyFromEnvironment is used.
 func ProxyFunc(req *http.Request) (*url.URL, error) {
 	if req != nil && req.URL != nil {
@@ -74,7 +99,7 @@ func ProxyFunc(req *http.Request) (*url.URL, error) {
 		}
 	}
 	mu.RLock()
-	u := proxyURL
+	u := curURL
 	mu.RUnlock()
 	if u != nil {
 		return u, nil

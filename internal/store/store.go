@@ -115,12 +115,28 @@ func (s *Store) secretsPath() string { return filepath.Join(s.Dir, "secrets.json
 func (s *Store) CatalogPath() string { return filepath.Join(s.Dir, "models.dev.json") }
 
 // Load reads data.json. A missing file gives empty data.
+func (s *Store) syncProxyConfig(d *Data) {
+	if d == nil {
+		return
+	}
+	var pw string
+	if d.ProxyPasswordRef != "" {
+		pw, _ = s.GetSecret(d.ProxyPasswordRef)
+	}
+	netproxy.SetConfig(netproxy.Config{
+		Enabled:  d.ProxyEnabled,
+		URL:      d.ProxyURL,
+		Username: d.ProxyUsername,
+		Password: pw,
+	})
+}
+
 func (s *Store) Load() (*Data, error) {
 	d := &Data{Version: 1, GatewayPort: DefaultGatewayPort}
 	if err := readJSON(s.dataPath(), d); err != nil {
 		return nil, err
 	}
-	netproxy.SetProxyURL(d.ProxyURL)
+	s.syncProxyConfig(d)
 	return d, nil
 }
 
@@ -135,7 +151,7 @@ func (s *Store) Save(d *Data) error {
 	if err := writeJSON(s.dataPath(), d, 0o600); err != nil {
 		return err
 	}
-	netproxy.SetProxyURL(d.ProxyURL)
+	s.syncProxyConfig(d)
 	if hook != nil {
 		hook(s, prev, d)
 	}

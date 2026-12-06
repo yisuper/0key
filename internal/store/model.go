@@ -271,9 +271,13 @@ type Data struct {
 	ShowGatewayPage   bool            `json:"show_gateway_page,omitempty"`
 	LiteModeIdleMins  int             `json:"lite_mode_idle_mins,omitempty"`
 	Appearance        string          `json:"appearance,omitempty"` // "auto" (default), "light", "dark"
-	Language          string          `json:"language,omitempty"`        // "auto" (default) or locale code (en, zh-CN, zh-TW, de, ja, ko, ru, tr)
-	ProxyURL          string          `json:"proxy_url,omitempty"`       // Optional outbound proxy URL (http, https, socks5, socks5h)
-	LaunchAtLogin     bool            `json:"launch_at_login,omitempty"` // Launch 0key automatically at OS login
+	Language               string          `json:"language,omitempty"`                  // "auto" (default) or locale code (en, zh-CN, zh-TW, de, ja, ko, ru, tr)
+	ProxyEnabled           bool            `json:"proxy_enabled,omitempty"`             // Enable configured outbound proxy
+	ProxyURL               string          `json:"proxy_url,omitempty"`                 // Outbound proxy URL (http, https, socks5, socks5h)
+	ProxyUsername          string          `json:"proxy_username,omitempty"`            // Optional proxy username
+	ProxyPasswordRef       string          `json:"proxy_password_ref,omitempty"`        // Secret ref for optional proxy password in secrets.json
+	SystemProxyPromptMuted bool            `json:"system_proxy_prompt_muted,omitempty"` // Suppress startup prompt when OS proxy is detected
+	LaunchAtLogin          bool            `json:"launch_at_login,omitempty"`           // Launch 0key automatically at OS login
 	PendingRetakeover []string        `json:"pending_retakeover,omitempty"`
 	Backup            *BackupSettings `json:"backup,omitempty"`
 	Providers         []Provider      `json:"providers"`

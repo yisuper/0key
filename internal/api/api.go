@@ -99,6 +99,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /0key/api/status", s.handleStatus)
 	mux.HandleFunc("PATCH /0key/api/settings", s.handleUpdateSettings)
+	mux.HandleFunc("GET /0key/api/proxy/system", s.handleDetectSystemProxy)
 	mux.HandleFunc("POST /0key/api/catalog/sync", s.handleSyncCatalog)
 
 	mux.HandleFunc("GET /0key/api/providers", s.handleListProviders)
@@ -267,11 +268,16 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 			"gateway_disabled":    d.GatewayDisabled,
 			"show_gateway_page":   d.ShowGatewayPage,
 			"lite_mode_idle_mins": d.LiteModeIdleMins,
-			"appearance":          appearance,
-			"language":            language,
-			"proxy_url":           d.ProxyURL,
-			"launch_at_login":     d.LaunchAtLogin || autostart.IsEnabled(),
-			"catalog_synced_at":   catalogSyncedAt,
+			"appearance":                appearance,
+			"language":                  language,
+			"proxy_enabled":             d.ProxyEnabled,
+			"proxy_url":                 d.ProxyURL,
+			"proxy_username":            d.ProxyUsername,
+			"proxy_has_password":        d.ProxyPasswordRef != "",
+			"system_proxy_prompt_muted": d.SystemProxyPromptMuted,
+			"system_proxy":              netproxy.DetectSystemProxy(),
+			"launch_at_login":           d.LaunchAtLogin || autostart.IsEnabled(),
+			"catalog_synced_at":         catalogSyncedAt,
 		},
 		"capabilities": map[string]any{
 			"is_desktop":       s.host.IsDesktop(),
@@ -290,16 +296,34 @@ func normalizeLanguage(raw string) string {
 	}
 }
 
+func (s *Server) handleDetectSystemProxy(w http.ResponseWriter, _ *http.Request) {
+	info := netproxy.DetectSystemProxy()
+	if info == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"detected": false})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"detected": true,
+		"url":      info.URL,
+		"username": info.Username,
+		"source":   info.Source,
+	})
+}
+
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		GatewayPort      *int    `json:"gateway_port"`
-		GatewayDisabled  *bool   `json:"gateway_disabled"`
-		ShowGatewayPage  *bool   `json:"show_gateway_page"`
-		LiteModeIdleMins *int    `json:"lite_mode_idle_mins"`
-		Appearance       *string `json:"appearance"`
-		Language         *string `json:"language"`
-		ProxyURL         *string `json:"proxy_url"`
-		LaunchAtLogin    *bool   `json:"launch_at_login"`
+		GatewayPort            *int    `json:"gateway_port"`
+		GatewayDisabled        *bool   `json:"gateway_disabled"`
+		ShowGatewayPage        *bool   `json:"show_gateway_page"`
+		LiteModeIdleMins       *int    `json:"lite_mode_idle_mins"`
+		Appearance             *string `json:"appearance"`
+		Language               *string `json:"language"`
+		ProxyEnabled           *bool   `json:"proxy_enabled"`
+		ProxyURL               *string `json:"proxy_url"`
+		ProxyUsername          *string `json:"proxy_username"`
+		ProxyPassword          *string `json:"proxy_password"`
+		SystemProxyPromptMuted *bool   `json:"system_proxy_prompt_muted"`
+		LaunchAtLogin          *bool   `json:"launch_at_login"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -343,6 +367,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if body.Language != nil {
 		d.Language = normalizeLanguage(*body.Language)
 	}
+	if body.ProxyEnabled != nil {
+		d.ProxyEnabled = *body.ProxyEnabled
+	}
 	if body.ProxyURL != nil {
 		cleanProxy, err := netproxy.ValidateProxyURL(*body.ProxyURL)
 		if err != nil {
@@ -350,6 +377,31 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.ProxyURL = cleanProxy
+		if cleanProxy == "" {
+			d.ProxyEnabled = false
+		}
+	}
+	if body.ProxyUsername != nil {
+		d.ProxyUsername = strings.TrimSpace(*body.ProxyUsername)
+	}
+	if body.ProxyPassword != nil {
+		pw := *body.ProxyPassword
+		if pw == "" {
+			if d.ProxyPasswordRef != "" {
+				_ = s.store.DeleteSecret(d.ProxyPasswordRef)
+				d.ProxyPasswordRef = ""
+			}
+		} else {
+			ref := "proxy:password"
+			if err := s.store.SetSecret(ref, pw); err != nil {
+				writeErr(w, http.StatusInternalServerError, err)
+				return
+			}
+			d.ProxyPasswordRef = ref
+		}
+	}
+	if body.SystemProxyPromptMuted != nil {
+		d.SystemProxyPromptMuted = *body.SystemProxyPromptMuted
 	}
 	if body.LaunchAtLogin != nil {
 		if err := autostart.SetEnabled(*body.LaunchAtLogin); err != nil {
@@ -387,10 +439,14 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		"gateway_disabled":    d.GatewayDisabled,
 		"show_gateway_page":   d.ShowGatewayPage,
 		"lite_mode_idle_mins": d.LiteModeIdleMins,
-		"appearance":          appearance,
-		"language":            normalizeLanguage(d.Language),
-		"proxy_url":           d.ProxyURL,
-		"launch_at_login":     d.LaunchAtLogin,
+		"appearance":                appearance,
+		"language":                  normalizeLanguage(d.Language),
+		"proxy_enabled":             d.ProxyEnabled,
+		"proxy_url":                 d.ProxyURL,
+		"proxy_username":            d.ProxyUsername,
+		"proxy_has_password":        d.ProxyPasswordRef != "",
+		"system_proxy_prompt_muted": d.SystemProxyPromptMuted,
+		"launch_at_login":           d.LaunchAtLogin,
 	}
 	if restartErr != "" {
 		resp["restart_error"] = restartErr

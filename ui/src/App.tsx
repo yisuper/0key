@@ -1984,7 +1984,6 @@ function KeyDetailPage({
                 </button>
               </div>
               <div className="row-actions">
-                <span className="badge">{m.protocols.join(', ')}</span>
                 <button
                   className="btn ellipsis"
                   aria-label="More actions"

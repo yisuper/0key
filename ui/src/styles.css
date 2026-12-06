@@ -59,7 +59,6 @@ html, body, #root {
 }
 
 .brand-logo-icon {
-  border-radius: 5px;
   object-fit: contain;
   flex-shrink: 0;
 }

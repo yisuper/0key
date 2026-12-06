@@ -272,6 +272,7 @@ type Data struct {
 	LiteModeIdleMins  int             `json:"lite_mode_idle_mins,omitempty"`
 	Appearance        string          `json:"appearance,omitempty"` // "auto" (default), "light", "dark"
 	Language          string          `json:"language,omitempty"`   // "auto" (default) or locale code (en, zh-CN, zh-TW, de, ja, ko, ru, tr)
+	ProxyURL          string          `json:"proxy_url,omitempty"`  // Optional outbound proxy URL (http, https, socks5, socks5h)
 	PendingRetakeover []string        `json:"pending_retakeover,omitempty"`
 	Backup            *BackupSettings `json:"backup,omitempty"`
 	Providers         []Provider      `json:"providers"`

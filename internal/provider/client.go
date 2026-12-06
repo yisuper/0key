@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/agent-0key/agent-0key/internal/netproxy"
 )
 
 const defaultTimeout = 15 * time.Second
@@ -21,7 +23,7 @@ type Client struct {
 // NewClient returns a Client with a sensible default timeout.
 func NewClient() *Client {
 	return &Client{
-		HTTP: &http.Client{Timeout: defaultTimeout},
+		HTTP: netproxy.NewClient(defaultTimeout),
 	}
 }
 
@@ -66,7 +68,7 @@ type modelsResponse struct {
 func (c *Client) FetchModels(ctx context.Context, baseURL, secret string) (FetchResult, error) {
 	httpClient := c.HTTP
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: defaultTimeout}
+		httpClient = netproxy.NewClient(defaultTimeout)
 	}
 
 	endpoint := strings.TrimRight(baseURL, "/") + "/v1/models"

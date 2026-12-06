@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+
+	"github.com/agent-0key/agent-0key/internal/netproxy"
 )
 
 const DefaultGatewayPort = 4100
@@ -118,6 +120,7 @@ func (s *Store) Load() (*Data, error) {
 	if err := readJSON(s.dataPath(), d); err != nil {
 		return nil, err
 	}
+	netproxy.SetProxyURL(d.ProxyURL)
 	return d, nil
 }
 
@@ -132,6 +135,7 @@ func (s *Store) Save(d *Data) error {
 	if err := writeJSON(s.dataPath(), d, 0o600); err != nil {
 		return err
 	}
+	netproxy.SetProxyURL(d.ProxyURL)
 	if hook != nil {
 		hook(s, prev, d)
 	}

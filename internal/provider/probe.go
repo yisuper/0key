@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agent-0key/agent-0key/internal/netproxy"
 	"github.com/agent-0key/agent-0key/internal/store"
 )
 
@@ -55,7 +56,7 @@ func (c *Client) ProbeProtocol(ctx context.Context, baseURL, secret, modelID str
 
 	httpClient := c.HTTP
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: defaultTimeout}
+		httpClient = netproxy.NewClient(defaultTimeout)
 	}
 
 	endpointURL := strings.TrimRight(baseURL, "/") + path

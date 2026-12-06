@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/agent-0key/agent-0key/internal/catalog"
+	"github.com/agent-0key/agent-0key/internal/netproxy"
 	"github.com/agent-0key/agent-0key/internal/store"
 )
 
@@ -55,7 +56,7 @@ func ValidateProviderURL(ctx context.Context, rawURL string) (normalized string,
 func ProbeHTTPS(ctx context.Context, rawURL string) bool {
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := netproxy.NewClient(5 * time.Second)
 	req, err := http.NewRequestWithContext(probeCtx, http.MethodHead, rawURL, nil)
 	if err != nil {
 		return false

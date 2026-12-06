@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agent-0key/agent-0key/internal/netproxy"
 	"github.com/agent-0key/agent-0key/internal/store"
 )
 
@@ -126,7 +127,7 @@ func Sync(ctx context.Context, cachePath string, opts Options) (*Catalog, error)
 	}
 	httpClient := opts.HTTP
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: fetchTimeout}
+		httpClient = netproxy.NewClient(fetchTimeout)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)

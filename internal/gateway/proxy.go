@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agent-0key/agent-0key/internal/netproxy"
 	"github.com/agent-0key/agent-0key/internal/store"
 )
 
@@ -61,16 +62,12 @@ func New(s *store.Store, opts Options) *Gateway {
 	}
 	client := opts.HTTPClient
 	if client == nil {
+		tr := netproxy.NewTransport()
+		tr.ResponseHeaderTimeout = 5 * time.Minute
 		client = &http.Client{
 			// No overall Timeout because SSE streams can run for many minutes;
 			// transport timeouts cover dial and TLS handshake.
-			Transport: &http.Transport{
-				Proxy:                 http.ProxyFromEnvironment,
-				MaxIdleConns:          100,
-				IdleConnTimeout:       90 * time.Second,
-				TLSHandshakeTimeout:   15 * time.Second,
-				ResponseHeaderTimeout: 5 * time.Minute,
-			},
+			Transport: tr,
 		}
 	}
 	act := opts.Activity

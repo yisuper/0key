@@ -21,6 +21,7 @@ import (
 	"github.com/agent-0key/agent-0key/internal/catalog"
 	"github.com/agent-0key/agent-0key/internal/doctor"
 	"github.com/agent-0key/agent-0key/internal/gateway"
+	"github.com/agent-0key/agent-0key/internal/netproxy"
 	"github.com/agent-0key/agent-0key/internal/provider"
 	"github.com/agent-0key/agent-0key/internal/store"
 )
@@ -267,6 +268,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 			"lite_mode_idle_mins": d.LiteModeIdleMins,
 			"appearance":          appearance,
 			"language":            language,
+			"proxy_url":           d.ProxyURL,
 			"catalog_synced_at":   catalogSyncedAt,
 		},
 		"capabilities": map[string]any{
@@ -294,6 +296,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		LiteModeIdleMins *int    `json:"lite_mode_idle_mins"`
 		Appearance       *string `json:"appearance"`
 		Language         *string `json:"language"`
+		ProxyURL         *string `json:"proxy_url"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -337,6 +340,14 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if body.Language != nil {
 		d.Language = normalizeLanguage(*body.Language)
 	}
+	if body.ProxyURL != nil {
+		cleanProxy, err := netproxy.ValidateProxyURL(*body.ProxyURL)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		d.ProxyURL = cleanProxy
+	}
 	if err := s.store.Save(d); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -368,6 +379,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		"lite_mode_idle_mins": d.LiteModeIdleMins,
 		"appearance":          appearance,
 		"language":            normalizeLanguage(d.Language),
+		"proxy_url":           d.ProxyURL,
 	}
 	if restartErr != "" {
 		resp["restart_error"] = restartErr
@@ -477,7 +489,7 @@ func fetchFaviconDataURL(ctx context.Context, rawURL string) string {
 	origin := u.Scheme + "://" + u.Host
 	fctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	client := &http.Client{Timeout: 3 * time.Second}
+	client := netproxy.NewClient(3 * time.Second)
 
 	tryImage := func(imgURL string) string {
 		req, err := http.NewRequestWithContext(fctx, http.MethodGet, imgURL, nil)
@@ -539,7 +551,7 @@ func fetchFaviconDataURL(ctx context.Context, rawURL string) string {
 func defaultProbeHTTPS(ctx context.Context, rawURL string) bool {
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := netproxy.NewClient(5 * time.Second)
 	req, err := http.NewRequestWithContext(probeCtx, http.MethodHead, rawURL, nil)
 	if err != nil {
 		return false

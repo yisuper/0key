@@ -722,7 +722,6 @@ export default function App() {
           onClose={() => setEditingModel(null)}
           onSaved={() => {
             setEditingModel(null)
-            notify(`Updated ${editingModel.model.id}`)
             loadAll()
           }}
           onError={handleErr}
@@ -741,9 +740,8 @@ export default function App() {
         <ProviderIconModal
           provider={editingProvIcon}
           onClose={() => setEditingProvIcon(null)}
-          onSaved={(msg) => {
+          onSaved={() => {
             setEditingProvIcon(null)
-            notify(msg)
             loadAll()
           }}
           onError={handleErr}
@@ -947,7 +945,6 @@ function AgentsPage({
       setAdding(false)
       setNewName('')
       setNewPath('')
-      onNotify('Added agent')
       onRefresh()
     } catch (err) { onError(err) }
   }
@@ -994,7 +991,6 @@ function AgentsPage({
             name: a.name,
             onSubmit: async (nextName) => {
               await api.updateAgent(a.id, { name: nextName })
-              onNotify(`Renamed to ${nextName}`)
               onRefresh()
             },
           }),
@@ -1031,7 +1027,6 @@ function AgentsPage({
         onClick: async () => {
           try {
             await api.deleteAgent(a.id)
-            onNotify(`Deleted ${a.name}`)
             onRefresh()
           } catch (err) { onError(err) }
         },
@@ -1305,7 +1300,9 @@ function AgentDetailPage({
       : cur.filter((r) => `${r.key_id}/${r.model_id}` !== uid)
     try {
       const res = await api.updateAgent(agent.id, { hidden_models: next })
-      onNotify(hide ? `Hidden ${ref.model_id}` : `Restored ${ref.model_id}`, res.apply_result?.backup_id)
+      if (res.apply_result?.backup_id) {
+        onNotify(hide ? `Hidden ${ref.model_id}` : `Restored ${ref.model_id}`, res.apply_result.backup_id)
+      }
       onRefresh()
     } catch (e) { onError(e) }
   }
@@ -1381,7 +1378,6 @@ function AgentDetailPage({
             onSave={async (nextName) => {
               try {
                 await api.updateAgent(agent.id, { name: nextName })
-                onNotify(`Renamed to ${nextName}`)
                 onRefresh()
               } catch (e) { onError(e) }
             }}
@@ -1616,8 +1612,6 @@ function ProvidersPage({
       setUrl('')
       if (res.upgraded_to_https) {
         onNotify(`Upgraded to HTTPS (${displayURL(res.provider.url)})`)
-      } else {
-        onNotify(`Added provider ${res.provider.name}`)
       }
       onRefresh()
     } catch (err) {
@@ -1646,7 +1640,6 @@ function ProvidersPage({
   const toggleProviderDisabled = async (p: ProviderItem) => {
     try {
       await api.updateProvider(p.id, { disabled: !p.disabled })
-      onNotify(`${p.disabled ? 'Enabled' : 'Disabled'} ${p.name}`)
       onRefresh()
     } catch (err) { onError(err) }
   }
@@ -1660,7 +1653,6 @@ function ProvidersPage({
           name: p.name,
           onSubmit: async (nextName) => {
             await api.updateProvider(p.id, { name: nextName })
-            onNotify(`Renamed to ${nextName}`)
             onRefresh()
           },
         }),
@@ -1678,7 +1670,6 @@ function ProvidersPage({
       onClick: async () => {
         try {
           await api.deleteProvider(p.id)
-          onNotify(`Deleted ${p.name}`)
           onRefresh()
         } catch (err) { onError(err) }
       },
@@ -1905,7 +1896,6 @@ function ProviderDetailPage({
   const toggleKeyDisabled = async (k: ProviderItem['keys'][number]) => {
     try {
       await api.updateKey(k.id, { disabled: !k.disabled })
-      onNotify(`${k.disabled ? 'Enabled' : 'Disabled'} key ${k.name}`)
       onRefresh()
     } catch (err) { onError(err) }
   }
@@ -1921,7 +1911,6 @@ function ProviderDetailPage({
           group: k.group || '',
           onSubmit: async (nextName, nextGroup) => {
             await api.updateKey(k.id, { name: nextName, group: nextGroup ?? '' })
-            onNotify(`Updated key ${nextName}`)
             onRefresh()
           },
         }),
@@ -1935,7 +1924,6 @@ function ProviderDetailPage({
       onClick: async () => {
         try {
           await api.deleteKey(provider.id, k.id)
-          onNotify(`Deleted key ${k.name}`)
           onRefresh()
         } catch (err) { onError(err) }
       },
@@ -1954,7 +1942,6 @@ function ProviderDetailPage({
       if (res.sync_error) {
         onNotify(`Added key (model sync failed: ${res.sync_error})`)
       } else {
-        onNotify(`Added key & synced ${res.key.models.length} models`)
         if (res.key.models.length > 0) {
           setTestPromptKey({ id: res.key.id, name: res.key.name, modelCount: res.key.models.length })
         }
@@ -1970,7 +1957,6 @@ function ProviderDetailPage({
   const handleDelete = async () => {
     try {
       await api.deleteProvider(provider.id)
-      onNotify(`Deleted ${provider.name}`)
       onBack()
       onRefresh()
     } catch (err) { onError(err) }
@@ -2010,7 +1996,6 @@ function ProviderDetailPage({
             onSave={async (nextName) => {
               try {
                 await api.updateProvider(provider.id, { name: nextName })
-                onNotify(`Renamed to ${nextName}`)
                 onRefresh()
               } catch (e) { onError(e) }
             }}
@@ -2281,7 +2266,6 @@ function KeyDetailPage({
     const ids = filtered.map((m) => m.id)
     try {
       await api.updateKeyModels(key.id, enableAll ? { enable: ids } : { disable: ids })
-      onNotify(enableAll ? 'Enabled all visible models' : 'Disabled all visible models')
       onRefresh()
     } catch (e) { onError(e) }
   }
@@ -2393,7 +2377,6 @@ function KeyDetailPage({
             onSave={async (nextName) => {
               try {
                 await api.updateKey(key.id, { name: nextName })
-                onNotify(`Renamed key to ${nextName}`)
                 onRefresh()
               } catch (e) { onError(e) }
             }}
@@ -2405,7 +2388,6 @@ function KeyDetailPage({
             onSave={async (nextGroup) => {
               try {
                 await api.updateKey(key.id, { group: nextGroup })
-                onNotify(nextGroup ? `Group set to ${nextGroup}` : 'Cleared group')
                 onRefresh()
               } catch (e) { onError(e) }
             }}
@@ -3006,7 +2988,6 @@ function SettingsPage({
   const update = async (patch: Partial<StatusResponse['settings']>) => {
     try {
       await api.updateSettings(patch)
-      onNotify('Saved settings')
       onRefresh()
     } catch (e) { onError(e) }
   }
@@ -3127,7 +3108,6 @@ function BackupPage({
   const updateSettings = async (patch: Partial<BackupSettings>) => {
     try {
       await api.updateBackupSettings(patch)
-      onNotify('Saved backup settings')
       await load()
     } catch (e) {
       onError(e)
@@ -3181,7 +3161,6 @@ function BackupPage({
     setBusy(true)
     try {
       await api.createAppBackup(true)
-      onNotify('Created 0key config backup')
       await load()
     } catch (e) {
       onError(e)
@@ -3215,7 +3194,6 @@ function BackupPage({
     setBusy(true)
     try {
       await api.deleteAppBackup(id)
-      onNotify('Deleted backup')
       await load()
     } catch (e) {
       onError(e)
@@ -3529,7 +3507,6 @@ function AgentHistoryModal({
     setBusy(true)
     try {
       await api.snapshotAgentConfigs(agent.id)
-      onNotify(`Backed up ${agent.name} config`)
       await load()
     } catch (e) {
       onError(e)
@@ -3563,7 +3540,6 @@ function AgentHistoryModal({
     setBusy(true)
     try {
       await api.deleteHistory(id)
-      onNotify('Deleted snapshot')
       await load()
     } catch (e) {
       onError(e)
@@ -3581,8 +3557,7 @@ function AgentHistoryModal({
       run: async () => {
         setBusy(true)
         try {
-          const res = await api.deleteAllHistory(agent.id)
-          onNotify(`Deleted ${res.deleted} snapshot${res.deleted === 1 ? '' : 's'}`)
+          await api.deleteAllHistory(agent.id)
           await load()
         } catch (e) {
           onError(e)

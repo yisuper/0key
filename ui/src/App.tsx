@@ -760,16 +760,29 @@ function AgentsPage({
       </div>
 
       {adding && (
-        <form className="card-form" onSubmit={handleAdd}>
-          <div className="form-row">
-            <select className="input" value={newType} onChange={(e) => setNewType(e.target.value)}>
-              {AGENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
-            <input className="input" placeholder="Name" value={newName} onChange={(e) => setNewName(e.target.value)} />
-            <input className="input" style={{ flex: 1 }} placeholder="Config path (optional; empty = manual)" value={newPath} onChange={(e) => setNewPath(e.target.value)} />
-            <button className="btn primary" type="submit">Add</button>
-          </div>
-        </form>
+        <div className="modal-backdrop" onClick={() => setAdding(false)}>
+          <form className="modal" onSubmit={handleAdd} onClick={(e) => e.stopPropagation()}>
+            <h2>Add Agent</h2>
+            <div className="field-group">
+              <div className="field-label"><span>Agent Type</span></div>
+              <select className="input" value={newType} onChange={(e) => setNewType(e.target.value)}>
+                {AGENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+              </select>
+            </div>
+            <div className="field-group">
+              <div className="field-label"><span>Name</span></div>
+              <input className="input" placeholder={newType} value={newName} onChange={(e) => setNewName(e.target.value)} autoFocus />
+            </div>
+            <div className="field-group">
+              <div className="field-label"><span>Config File Path (optional)</span></div>
+              <input className="input mono" placeholder="Leave empty to manage config manually" value={newPath} onChange={(e) => setNewPath(e.target.value)} />
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn" onClick={() => setAdding(false)}>Cancel</button>
+              <button type="submit" className="btn primary">Add</button>
+            </div>
+          </form>
+        </div>
       )}
 
       <div className="row-list">
@@ -1363,13 +1376,23 @@ function ProvidersPage({
         </div>
       )}
       {adding && (
-        <form className="card-form" onSubmit={handleAdd}>
-          <div className="form-row">
-            <input className="input" style={{ flex: 1 }} placeholder="Domain or URL (e.g. ai.example.com)" value={url} onChange={(e) => setUrl(e.target.value)} required autoFocus />
-            <input className="input" placeholder="Name (optional, defaults to domain)" value={name} onChange={(e) => setName(e.target.value)} />
-            <button className="btn primary" type="submit" disabled={saving}>{saving ? 'Checking...' : 'Add'}</button>
-          </div>
-        </form>
+        <div className="modal-backdrop" onClick={() => setAdding(false)}>
+          <form className="modal" onSubmit={handleAdd} onClick={(e) => e.stopPropagation()}>
+            <h2>Add Provider</h2>
+            <div className="field-group">
+              <div className="field-label"><span>Domain or URL</span></div>
+              <input className="input" placeholder="e.g. ai.example.com" value={url} onChange={(e) => setUrl(e.target.value)} required autoFocus />
+            </div>
+            <div className="field-group">
+              <div className="field-label"><span>Name (optional, defaults to domain)</span></div>
+              <input className="input" placeholder="Optional" value={name} onChange={(e) => setName(e.target.value)} />
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn" onClick={() => setAdding(false)}>Cancel</button>
+              <button type="submit" className="btn primary" disabled={saving}>{saving ? 'Checking...' : 'Add'}</button>
+            </div>
+          </form>
+        </div>
       )}
       <div className="row-list">
         {enabledProviders.length === 0 && <div className="row"><span className="row-sub">No enabled providers.</span></div>}
@@ -1649,15 +1672,30 @@ function ProviderDetailPage({
       )}
 
       {adding && (
-        <form className="card-form" onSubmit={handleAddKey}>
-          <div className="form-row">
-            <input className="input" placeholder="Key name" value={name} onChange={(e) => setName(e.target.value)} required />
-            <input className="input" placeholder="Group (optional)" value={group} onChange={(e) => setGroup(e.target.value)} />
-            <input className="input" type="password" style={{ flex: 1 }} placeholder="API Key (sk-...)" value={secret} onChange={(e) => setSecret(e.target.value)} required />
-            <button className="btn primary" type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save'}</button>
-          </div>
-          {!allowKeys && <div className="row-sub">Requires desktop GUI or `agent-0key web --allow-key-access`.</div>}
-        </form>
+        <div className="modal-backdrop" onClick={() => setAdding(false)}>
+          <form className="modal" onSubmit={handleAddKey} onClick={(e) => e.stopPropagation()}>
+            <h2>Add Key</h2>
+            <div className="field-group">
+              <div className="field-label"><span>Key Name</span></div>
+              <input className="input" placeholder="e.g. claude" value={name} onChange={(e) => setName(e.target.value)} required autoFocus />
+            </div>
+            <div className="field-group">
+              <div className="field-label"><span>Group (optional)</span></div>
+              <input className="input" placeholder="e.g. claude" value={group} onChange={(e) => setGroup(e.target.value)} />
+            </div>
+            <div className="field-group">
+              <div className="field-label"><span>API Key</span></div>
+              <input className="input mono" type="password" placeholder="sk-..." value={secret} onChange={(e) => setSecret(e.target.value)} required />
+            </div>
+            {!allowKeys && (
+              <div className="row-sub">Requires desktop GUI or `agent-0key web --allow-key-access`.</div>
+            )}
+            <div className="modal-footer">
+              <button type="button" className="btn" onClick={() => setAdding(false)}>Cancel</button>
+              <button type="submit" className="btn primary" disabled={saving}>{saving ? 'Saving...' : 'Save'}</button>
+            </div>
+          </form>
+        </div>
       )}
 
       <div className="row-list">

@@ -605,29 +605,23 @@ function AgentsPage({
   const visible = agents.filter((a) => !a.hidden)
   const hidden = agents.filter((a) => a.hidden)
 
-  // Show path only when the same agent type has multiple distinct config directories.
-  // Show profile only when the same (type, config_dir) has multiple profiles.
-  const dirsByType = useMemo(() => {
+  // Count distinct profiles per agent name across ALL agents (including hidden & unmanaged).
+  const profilesByName = useMemo(() => {
     const m = new Map<string, Set<string>>()
-    for (const a of visible) {
-      const dir = a.config_dir || a.config_path_display || a.config_path || ''
-      if (!dir) continue
-      if (!m.has(a.type)) m.set(a.type, new Set())
-      m.get(a.type)!.add(dir)
+    for (const a of agents) {
+      if (!m.has(a.name)) m.set(a.name, new Set())
+      m.get(a.name)!.add(a.profile || '')
     }
     return m
-  }, [visible])
+  }, [agents])
 
-  const profilesByTypeDir = useMemo(() => {
-    const m = new Map<string, Set<string>>()
-    for (const a of visible) {
-      if (!a.profile) continue
-      const key = `${a.type}::${a.config_dir || a.config_path || ''}`
-      if (!m.has(key)) m.set(key, new Set())
-      m.get(key)!.add(a.profile)
+  const formatAgentDisplayName = (a: AgentItem) => {
+    const count = profilesByName.get(a.name)?.size || 0
+    if (a.profile && count > 1) {
+      return `${a.name} (${a.profile})`
     }
-    return m
-  }, [visible])
+    return a.name
+  }
 
   const handleScan = async () => {
     try {
@@ -763,63 +757,64 @@ function AgentsPage({
         {visible.length === 0 && (
           <div className="row"><span className="row-sub">No agents yet. Click Scan or + Add.</span></div>
         )}
-        {visible.map((a, idx) => {
-          const showPath = (dirsByType.get(a.type)?.size || 0) > 1
-          const profKey = `${a.type}::${a.config_dir || a.config_path || ''}`
-          const showProfile = Boolean(a.profile) && (profilesByTypeDir.get(profKey)?.size || 0) > 1
-          const pathDisplay = a.config_path_display || a.config_path || ''
-          return (
-            <div
-              key={a.id}
-              className={`row clickable ${overIdx === idx ? 'drag-over' : ''}`}
-              draggable
-              onDragStart={() => setDragIdx(idx)}
-              onDragOver={(e) => { e.preventDefault(); setOverIdx(idx) }}
-              onDragLeave={() => setOverIdx(null)}
-              onDrop={() => handleDrop(idx)}
-              onContextMenu={(e) => onAgentContextMenu(e, a)}
-              onClick={() => onSelect(a.id)}
-            >
-              <div className="row-left">
-                <span className="drag-handle" title="Drag to reorder" onClick={(e) => e.stopPropagation()}>⋮⋮</span>
-                <AgentIcon type={a.type} />
-                <div className="row-main">
-                  <div className="row-title">
-                    <span>{a.name}{showProfile ? ` / ${a.profile}` : ''}</span>
-                    {a.managed && a.issues_count === 0 && <span className="badge ok">Active</span>}
-                    {a.managed && a.issues_count > 0 && (
-                      <span className="badge warn">
-                        ⚠ {a.issues_count} {a.issues_count === 1 ? 'issue' : 'issues'}
-                      </span>
-                    )}
-                    {!a.managed && <span className="badge">Unmanaged</span>}
-                  </div>
-                  <div className="row-sub">
-                    {a.default_model_display ? `Default: ${a.default_model_display}` : 'No default model'}
-                    {a.default_model_group ? ` · ${a.default_model_group}` : ''}
-                    {showPath && pathDisplay ? ` · ${pathDisplay}` : ''}
-                  </div>
+        {visible.map((a, idx) => (
+          <div
+            key={a.id}
+            className={`row clickable ${overIdx === idx ? 'drag-over' : ''}`}
+            draggable
+            onDragStart={() => setDragIdx(idx)}
+            onDragOver={(e) => { e.preventDefault(); setOverIdx(idx) }}
+            onDragLeave={() => setOverIdx(null)}
+            onDrop={() => handleDrop(idx)}
+            onContextMenu={(e) => onAgentContextMenu(e, a)}
+            onClick={() => onSelect(a.id)}
+          >
+            <div className="row-left">
+              <span className="drag-handle" title="Drag to reorder" onClick={(e) => e.stopPropagation()}>⋮⋮</span>
+              <AgentIcon type={a.type} />
+              <div className="row-main">
+                <div className="row-title">
+                  <span>{formatAgentDisplayName(a)}</span>
                 </div>
-              </div>
-              <div className="row-actions" onClick={(e) => e.stopPropagation()}>
-                <button className="btn" onClick={() => toggleManaged(a)}>
-                  {a.managed ? 'Disable' : 'Manage'}
-                </button>
-                <button
-                  className="btn ellipsis"
-                  aria-label="More actions"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    const pos = menuPosFromButton(e.currentTarget)
-                    onOpenCtxMenu({ ...pos, items: buildAgentMenuItems(a) })
-                  }}
-                >
-                  ⋯
-                </button>
+                {a.default_model_display && (
+                  <div className="row-sub">
+                    {a.default_model_display}
+                    {a.default_model_group ? ` · ${a.default_model_group}` : ''}
+                  </div>
+                )}
               </div>
             </div>
-          )
-        })}
+            <div className="row-actions" onClick={(e) => e.stopPropagation()}>
+              <div className="switch-wrap">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={a.managed}
+                  aria-label={a.managed ? `Disable ${a.name}` : `Manage ${a.name}`}
+                  title={a.managed && a.issues_count > 0 ? `${a.issues_count} ${a.issues_count === 1 ? 'issue' : 'issues'}` : undefined}
+                  className={`switch ${a.managed ? 'on' : ''}`}
+                  onClick={() => toggleManaged(a)}
+                >
+                  <span className="switch-thumb" />
+                </button>
+                {a.managed && a.issues_count > 0 && (
+                  <span className="switch-issue-dot" aria-hidden="true">!</span>
+                )}
+              </div>
+              <button
+                className="btn ellipsis"
+                aria-label="More actions"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  const pos = menuPosFromButton(e.currentTarget)
+                  onOpenCtxMenu({ ...pos, items: buildAgentMenuItems(a) })
+                }}
+              >
+                ⋯
+              </button>
+            </div>
+          </div>
+        ))}
       </div>
 
       {hidden.length > 0 && (
@@ -834,7 +829,7 @@ function AgentsPage({
                   <div className="row-left">
                     <AgentIcon type={a.type} />
                     <div className="row-main">
-                      <div className="row-title">{a.name}</div>
+                      <div className="row-title">{formatAgentDisplayName(a)}</div>
                     </div>
                   </div>
                   <button className="btn" onClick={() => toggleHidden(a)}>Restore</button>

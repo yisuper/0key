@@ -197,12 +197,54 @@ func (a AgentConfig) Ref() string {
 	return a.Name
 }
 
+// BackupSettings configures automatic backups for 0key's own config and
+// retention for managed agent config backups.
+type BackupSettings struct {
+	AutoBackupEnabled      bool `json:"auto_backup_enabled"`
+	AutoBackupIntervalHrs  int  `json:"auto_backup_interval_hrs"`
+	AutoBackupRetainCount  int  `json:"auto_backup_retain_count"`
+	AgentBackupEnabled     bool `json:"agent_backup_enabled"`
+	AgentBackupRetainCount int  `json:"agent_backup_retain_count"`
+}
+
+// DefaultBackupSettings returns the default backup configuration.
+func DefaultBackupSettings() BackupSettings {
+	return BackupSettings{
+		AutoBackupEnabled:      true,
+		AutoBackupIntervalHrs:  24,
+		AutoBackupRetainCount:  10,
+		AgentBackupEnabled:     true,
+		AgentBackupRetainCount: 20,
+	}
+}
+
+// EffectiveBackupSettings returns the normalized backup settings, filling
+// defaults when unset or out of range.
+func (d *Data) EffectiveBackupSettings() BackupSettings {
+	def := DefaultBackupSettings()
+	if d == nil || d.Backup == nil {
+		return def
+	}
+	cfg := *d.Backup
+	if cfg.AutoBackupIntervalHrs <= 0 {
+		cfg.AutoBackupIntervalHrs = def.AutoBackupIntervalHrs
+	}
+	if cfg.AutoBackupRetainCount < 0 {
+		cfg.AutoBackupRetainCount = def.AutoBackupRetainCount
+	}
+	if cfg.AgentBackupRetainCount < 0 {
+		cfg.AgentBackupRetainCount = def.AgentBackupRetainCount
+	}
+	return cfg
+}
+
 type Data struct {
-	Version           int           `json:"version"`
-	GatewayPort       int           `json:"gateway_port"`
-	GatewayDisabled   bool          `json:"gateway_disabled,omitempty"`
-	ShowGatewayPage   bool          `json:"show_gateway_page,omitempty"`
-	PendingRetakeover []string      `json:"pending_retakeover,omitempty"`
-	Providers         []Provider    `json:"providers"`
-	Agents            []AgentConfig `json:"agents"`
+	Version           int             `json:"version"`
+	GatewayPort       int             `json:"gateway_port"`
+	GatewayDisabled   bool            `json:"gateway_disabled,omitempty"`
+	ShowGatewayPage   bool            `json:"show_gateway_page,omitempty"`
+	PendingRetakeover []string        `json:"pending_retakeover,omitempty"`
+	Backup            *BackupSettings `json:"backup,omitempty"`
+	Providers         []Provider      `json:"providers"`
+	Agents            []AgentConfig   `json:"agents"`
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import iconClaudeCode from './assets/icons/claude-code.svg'
 import iconCodex from './assets/icons/codex.svg'
 import iconDsh from './assets/icons/dsh.svg'
@@ -9,9 +9,10 @@ import {
   APIError,
   type ActivityEntry,
   type AgentItem,
+  type BackupsOverview,
+  type BackupSettings,
   type DoctorIssue,
   type DoctorReport,
-  type HistoryEntry,
   type ModelItem,
   type ModelRef,
   type ProviderIcon,
@@ -19,7 +20,7 @@ import {
   type StatusResponse,
 } from './api'
 
-type NavTab = 'agents' | 'providers' | 'activity' | 'gateway' | 'settings'
+type NavTab = 'agents' | 'providers' | 'activity' | 'backup' | 'gateway' | 'settings'
 
 const AGENT_TYPES = ['claude-code', 'codex', 'opencode', 'pi', 'dsh']
 const ALL_PROTOCOLS = ['anthropic', 'responses', 'chat']
@@ -313,7 +314,6 @@ export default function App() {
   const [agents, setAgents] = useState<AgentItem[]>([])
   const [providers, setProviders] = useState<ProviderItem[]>([])
   const [activity, setActivity] = useState<ActivityEntry[]>([])
-  const [history, setHistory] = useState<HistoryEntry[]>([])
 
   // Drill-down selections
   const [selAgentId, setSelAgentId] = useState<string | null>(null)
@@ -460,9 +460,6 @@ export default function App() {
     if (tab === 'activity') {
       api.activity().then((r) => setActivity(r.entries || [])).catch(handleErr)
     }
-    if (tab === 'settings') {
-      api.history().then((r) => setHistory(r.history || [])).catch(handleErr)
-    }
   }, [tab, handleErr])
 
   const doLogin = async (e: React.FormEvent) => {
@@ -570,6 +567,9 @@ export default function App() {
         <button className={`nav-item ${tab === 'activity' ? 'active' : ''}`} onClick={() => switchTab('activity')}>
           Activity
         </button>
+        <button className={`nav-item ${tab === 'backup' ? 'active' : ''}`} onClick={() => switchTab('backup')}>
+          Backup
+        </button>
         {showGateway && (
           <button className={`nav-item ${tab === 'gateway' ? 'active' : ''}`} onClick={() => switchTab('gateway')}>
             Gateway
@@ -668,15 +668,19 @@ export default function App() {
         {tab === 'activity' && (
           <ActivityPage entries={activity} agents={agents} onRefresh={() => api.activity().then((r) => setActivity(r.entries || [])).catch(handleErr)} />
         )}
+        {tab === 'backup' && (
+          <BackupPage
+            agents={agents}
+            onRefreshAll={loadAll}
+            onNotify={notify}
+            onError={handleErr}
+          />
+        )}
         {tab === 'gateway' && status && <GatewayPage status={status} />}
         {tab === 'settings' && status && (
           <SettingsPage
             status={status}
-            history={history}
-            onRefresh={() => {
-              loadAll()
-              api.history().then((r) => setHistory(r.history || [])).catch(handleErr)
-            }}
+            onRefresh={loadAll}
             onNotify={notify}
             onError={handleErr}
           />
@@ -2951,13 +2955,11 @@ function GatewayPage({ status }: { status: StatusResponse }) {
 
 function SettingsPage({
   status,
-  history,
   onRefresh,
   onNotify,
   onError,
 }: {
   status: StatusResponse
-  history: HistoryEntry[]
   onRefresh: () => void
   onNotify: (msg: string) => void
   onError: (e: unknown) => void
@@ -2984,14 +2986,6 @@ function SettingsPage({
     } finally {
       setSyncingCatalog(false)
     }
-  }
-
-  const restore = async (id: string) => {
-    try {
-      await api.restoreHistory(id)
-      onNotify(`Restored backup ${id}`)
-      onRefresh()
-    } catch (e) { onError(e) }
   }
 
   return (
@@ -3045,18 +3039,423 @@ function SettingsPage({
           />
         </div>
       </div>
+    </div>
+  )
+}
 
-      <div className="section">
-        <h3 className="section-title">Backup History</h3>
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function BackupPage({
+  agents,
+  onRefreshAll,
+  onNotify,
+  onError,
+}: {
+  agents: AgentItem[]
+  onRefreshAll: () => void
+  onNotify: (msg: string) => void
+  onError: (e: unknown) => void
+}) {
+  const [overview, setOverview] = useState<BackupsOverview | null>(null)
+  const [agentFilter, setAgentFilter] = useState('')
+  const [includeKeys, setIncludeKeys] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const importRef = useRef<HTMLInputElement | null>(null)
+
+  const load = useCallback(async (filter = agentFilter) => {
+    try {
+      const res = await api.backups(filter || undefined)
+      setOverview(res)
+      if (!res.allow_key_access) {
+        setIncludeKeys(false)
+      }
+    } catch (e) {
+      onError(e)
+    }
+  }, [agentFilter, onError])
+
+  useEffect(() => {
+    load(agentFilter)
+  }, [agentFilter, load])
+
+  const updateSettings = async (patch: Partial<BackupSettings>) => {
+    try {
+      await api.updateBackupSettings(patch)
+      onNotify('Saved backup settings')
+      await load()
+    } catch (e) {
+      onError(e)
+    }
+  }
+
+  const doExport = async () => {
+    setBusy(true)
+    try {
+      const { filename, text } = await api.exportAppBackup(includeKeys)
+      const blob = new Blob([text], { type: 'application/json;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      onNotify(`Exported ${filename}`)
+    } catch (e) {
+      onError(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const doImportFile = async (file: File) => {
+    if (!window.confirm(`Restore 0key configuration from "${file.name}"? A safety backup of your current config will be saved first.`)) {
+      return
+    }
+    setBusy(true)
+    try {
+      const text = await file.text()
+      const res = await api.importAppBackup(text)
+      onNotify(`Restored 0key config (${res.providers} providers, ${res.agents} agents)`)
+      await load()
+      onRefreshAll()
+    } catch (e) {
+      onError(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const doCreateAppBackup = async () => {
+    setBusy(true)
+    try {
+      await api.createAppBackup(true)
+      onNotify('Created 0key config backup')
+      await load()
+    } catch (e) {
+      onError(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const doRestoreAppBackup = async (id: string) => {
+    if (!window.confirm('Restore 0key configuration from this backup? A safety backup of your current config will be saved first.')) {
+      return
+    }
+    setBusy(true)
+    try {
+      await api.restoreAppBackup(id)
+      onNotify(`Restored 0key backup ${id}`)
+      await load()
+      onRefreshAll()
+    } catch (e) {
+      onError(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const doDeleteAppBackup = async (id: string) => {
+    if (!window.confirm('Delete this 0key config backup?')) return
+    try {
+      await api.deleteAppBackup(id)
+      onNotify('Deleted backup')
+      await load()
+    } catch (e) {
+      onError(e)
+    }
+  }
+
+  const doSnapshotAgents = async () => {
+    setBusy(true)
+    try {
+      const res = await api.snapshotAgentConfigs(agentFilter || undefined)
+      const count = res.created?.length || 0
+      onNotify(`Backed up ${count} agent config${count === 1 ? '' : 's'}`)
+      await load()
+    } catch (e) {
+      onError(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const doRestoreAgentBackup = async (id: string, agentName: string) => {
+    if (!window.confirm(`Restore config files for ${agentName} from this backup? A safety backup of the current files will be saved first.`)) {
+      return
+    }
+    setBusy(true)
+    try {
+      await api.restoreHistory(id)
+      onNotify(`Restored ${agentName} config`)
+      await load()
+      onRefreshAll()
+    } catch (e) {
+      onError(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const doDeleteAgentBackup = async (id: string) => {
+    if (!window.confirm('Delete this agent config backup?')) return
+    try {
+      await api.deleteHistory(id)
+      onNotify('Deleted agent backup')
+      await load()
+    } catch (e) {
+      onError(e)
+    }
+  }
+
+  const cfg = overview?.settings
+  const appBackups = overview?.app_backups || []
+  const agentBackups = overview?.agent_backups || []
+  const allowKeys = overview?.allow_key_access ?? false
+  const configurableAgents = agents.filter((a) => !a.hidden && a.config_path)
+
+  return (
+    <div>
+      <div className="header">
+        <h1>Backup</h1>
+      </div>
+
+      {/* Top section: 0key Configuration Export, Restore, Auto-backup Settings & List */}
+      <div className="section" style={{ marginTop: 0 }}>
+        <h3 className="section-title">0key Configuration</h3>
         <div className="row-list">
-          {history.length === 0 && <div className="row"><span className="row-sub">No backups yet.</span></div>}
-          {history.map((h) => (
+          <div className="row">
+            <div className="row-main">
+              <div className="row-title">Export &amp; Restore</div>
+              <div className="row-sub">
+                Export your providers, models, and agent settings as a JSON file, or restore from a previous export.
+              </div>
+              {allowKeys && (
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 12, color: 'var(--muted)', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={includeKeys}
+                    onChange={(e) => setIncludeKeys(e.target.checked)}
+                  />
+                  Include API keys in export
+                </label>
+              )}
+            </div>
+            <div className="row-actions">
+              <button className="btn primary" disabled={busy} onClick={doExport}>
+                Export Config
+              </button>
+              <button className="btn" disabled={busy} onClick={() => importRef.current?.click()}>
+                Import &amp; Restore
+              </button>
+              <button className="btn" disabled={busy} onClick={doCreateAppBackup}>
+                Backup Now
+              </button>
+              <input
+                ref={importRef}
+                type="file"
+                accept=".json,application/json"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  e.target.value = ''
+                  if (f) doImportFile(f)
+                }}
+              />
+            </div>
+          </div>
+
+          {cfg && (
+            <>
+              <div className="row">
+                <div className="row-main">
+                  <div className="row-title">Automatic Config Backups</div>
+                  <div className="row-sub">
+                    Periodically save a local snapshot of 0key configuration
+                    {overview?.app_backups_dir ? ` · ${overview.app_backups_dir}` : ''}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={cfg.auto_backup_enabled}
+                  className={`switch ${cfg.auto_backup_enabled ? 'on' : ''}`}
+                  onClick={() => updateSettings({ auto_backup_enabled: !cfg.auto_backup_enabled })}
+                >
+                  <span className="switch-thumb" />
+                </button>
+              </div>
+
+              {cfg.auto_backup_enabled && (
+                <div className="row">
+                  <div className="row-main">
+                    <div className="row-title">Schedule &amp; Retention</div>
+                    <div className="row-sub">How often automatic backups run and how many local snapshots to keep</div>
+                  </div>
+                  <div className="row-actions">
+                    <select
+                      className="input"
+                      aria-label="Auto-backup interval"
+                      value={String(cfg.auto_backup_interval_hrs)}
+                      onChange={(e) => updateSettings({ auto_backup_interval_hrs: Number(e.target.value) })}
+                    >
+                      <option value="6">Every 6 hours</option>
+                      <option value="12">Every 12 hours</option>
+                      <option value="24">Every 24 hours</option>
+                      <option value="72">Every 3 days</option>
+                      <option value="168">Every 7 days</option>
+                    </select>
+                    <select
+                      className="input"
+                      aria-label="Retain config backups"
+                      value={String(cfg.auto_backup_retain_count)}
+                      onChange={(e) => updateSettings({ auto_backup_retain_count: Number(e.target.value) })}
+                    >
+                      <option value="5">Keep 5</option>
+                      <option value="10">Keep 10</option>
+                      <option value="20">Keep 20</option>
+                      <option value="50">Keep 50</option>
+                      <option value="0">Keep all</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="row-list" style={{ marginTop: 10 }}>
+          {appBackups.length === 0 && (
+            <div className="row">
+              <span className="row-sub">No 0key config backups yet. Click Backup Now to create one.</span>
+            </div>
+          )}
+          {appBackups.map((b) => (
+            <div key={b.id} className="row">
+              <div className="row-main">
+                <div className="row-title">
+                  <span>{new Date(b.timestamp).toLocaleString()}</span>
+                  <span className="badge">{b.reason || 'manual'}</span>
+                  {b.include_keys && <span className="badge ok">keys</span>}
+                </div>
+                <div className="row-sub">
+                  {b.providers} provider{b.providers === 1 ? '' : 's'} · {b.agents} agent{b.agents === 1 ? '' : 's'} · {formatBytes(b.size_bytes)}
+                </div>
+              </div>
+              <div className="row-actions">
+                <button
+                  className="btn"
+                  disabled={busy || !allowKeys}
+                  data-tip={!allowKeys ? 'Requires desktop app or --allow-key-access' : undefined}
+                  onClick={() => doRestoreAppBackup(b.id)}
+                >
+                  Restore
+                </button>
+                <button className="btn danger" disabled={busy} onClick={() => doDeleteAppBackup(b.id)}>
+                  Delete
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Bottom section: Agent Config Backups, Buttons & Settings */}
+      <div className="section">
+        <div className="header" style={{ marginBottom: 8 }}>
+          <h3 className="section-title" style={{ margin: 0 }}>Agent Config Backups</h3>
+          <div className="row-actions">
+            <select
+              className="input"
+              aria-label="Filter by agent"
+              value={agentFilter}
+              onChange={(e) => setAgentFilter(e.target.value)}
+            >
+              <option value="">All agents</option>
+              {configurableAgents.map((a) => (
+                <option key={a.id} value={a.id}>{a.name}{a.profile ? `/${a.profile}` : ''}</option>
+              ))}
+            </select>
+            <button className="btn" disabled={busy || configurableAgents.length === 0} onClick={doSnapshotAgents}>
+              {agentFilter ? 'Backup Agent' : 'Backup All Agents'}
+            </button>
+          </div>
+        </div>
+
+        {cfg && (
+          <div className="row-list" style={{ marginBottom: 10 }}>
+            <div className="row">
+              <div className="row-main">
+                <div className="row-title">Auto-backup Before Applying Changes</div>
+                <div className="row-sub">
+                  Snapshot each agent&apos;s config files before 0key writes changes
+                  {overview?.agent_backups_dir ? ` · ${overview.agent_backups_dir}` : ''}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={cfg.agent_backup_enabled}
+                className={`switch ${cfg.agent_backup_enabled ? 'on' : ''}`}
+                onClick={() => updateSettings({ agent_backup_enabled: !cfg.agent_backup_enabled })}
+              >
+                <span className="switch-thumb" />
+              </button>
+            </div>
+            <div className="row">
+              <div className="row-main">
+                <div className="row-title">Snapshot Retention</div>
+                <div className="row-sub">The earliest pre-takeover backup for each agent is always preserved</div>
+              </div>
+              <select
+                className="input"
+                aria-label="Retain agent snapshots"
+                value={String(cfg.agent_backup_retain_count)}
+                onChange={(e) => updateSettings({ agent_backup_retain_count: Number(e.target.value) })}
+              >
+                <option value="10">Keep 10</option>
+                <option value="20">Keep 20</option>
+                <option value="50">Keep 50</option>
+                <option value="100">Keep 100</option>
+                <option value="0">Keep all</option>
+              </select>
+            </div>
+          </div>
+        )}
+
+        <div className="row-list">
+          {agentBackups.length === 0 && (
+            <div className="row">
+              <span className="row-sub">No agent config backups yet.</span>
+            </div>
+          )}
+          {agentBackups.map((h) => (
             <div key={h.id} className="row">
               <div className="row-main">
-                <div className="row-title">{h.agent_name} <span className="badge">{h.action}</span></div>
-                <div className="row-sub mono">{new Date(h.timestamp).toLocaleString()} · {h.summary || h.id}</div>
+                <div className="row-title">
+                  <span>{h.agent_name}</span>
+                  <span className="badge">{h.action}</span>
+                </div>
+                <div className="row-sub mono">
+                  {new Date(h.timestamp).toLocaleString()}
+                  {h.summary ? ` · ${h.summary}` : ''}
+                  {h.files?.length ? ` · ${h.files.map((f) => f.path).join(', ')}` : ''}
+                </div>
               </div>
-              <button className="btn" onClick={() => restore(h.id)}>Restore</button>
+              <div className="row-actions">
+                <button className="btn" disabled={busy} onClick={() => doRestoreAgentBackup(h.id, h.agent_name)}>
+                  Restore
+                </button>
+                <button className="btn danger" disabled={busy} onClick={() => doDeleteAgentBackup(h.id)}>
+                  Delete
+                </button>
+              </div>
             </div>
           ))}
         </div>

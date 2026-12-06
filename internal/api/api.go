@@ -76,7 +76,7 @@ func New(opts Options) *Server {
 		host = HeadlessHost{}
 	}
 	allowKeys := opts.AllowKeyAccess || host.IsDesktop()
-	return &Server{
+	srv := &Server{
 		store:          opts.Store,
 		gw:             opts.Gateway,
 		host:           host,
@@ -85,6 +85,25 @@ func New(opts Options) *Server {
 		verifyKey:      provider.VerifyKeyAndFetchModels,
 		evSubs:         make(map[uint64]chan sseEvent),
 	}
+	if opts.Store != nil {
+		go srv.maybeAutoBackup()
+	}
+	return srv
+}
+
+func (s *Server) maybeAutoBackup() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		return
+	}
+	cfg := d.EffectiveBackupSettings()
+	if !cfg.AutoBackupEnabled {
+		return
+	}
+	mgr := backup.NewAppManager(s.store.Dir)
+	_, _ = mgr.MaybeAutoBackup(s.store, cfg)
 }
 
 // Handler returns an http.Handler mounted at /0key/api/...
@@ -131,6 +150,16 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /0key/api/history", s.handleListHistory)
 	mux.HandleFunc("POST /0key/api/history/{id}/restore", s.handleRestoreHistory)
+	mux.HandleFunc("DELETE /0key/api/history/{id}", s.handleDeleteHistory)
+
+	mux.HandleFunc("GET /0key/api/backups", s.handleGetBackups)
+	mux.HandleFunc("PATCH /0key/api/backups/settings", s.handleUpdateBackupSettings)
+	mux.HandleFunc("POST /0key/api/backups/app", s.handleCreateAppBackup)
+	mux.HandleFunc("POST /0key/api/backups/app/{id}/restore", s.handleRestoreAppBackup)
+	mux.HandleFunc("DELETE /0key/api/backups/app/{id}", s.handleDeleteAppBackup)
+	mux.HandleFunc("GET /0key/api/backups/app/export", s.handleExportAppBackup)
+	mux.HandleFunc("POST /0key/api/backups/app/import", s.handleImportAppBackup)
+	mux.HandleFunc("POST /0key/api/backups/agents/snapshot", s.handleSnapshotAgentConfigs)
 
 	mux.HandleFunc("GET /0key/api/activity", s.handleListActivity)
 	mux.HandleFunc("GET /0key/api/events", s.handleEvents)
@@ -1944,6 +1973,271 @@ func (s *Server) handleRestoreHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	s.broadcast("state_changed", map[string]string{"scope": "history"})
 	writeJSON(w, http.StatusOK, entry)
+}
+
+func (s *Server) handleDeleteHistory(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mgr := backup.NewManager(s.store.Dir)
+	if err := mgr.Delete(id); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "history"})
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handleGetBackups(w http.ResponseWriter, r *http.Request) {
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	appMgr := backup.NewAppManager(s.store.Dir)
+	appEntries, err := appMgr.List()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	agentFilter := r.URL.Query().Get("agent")
+	agentMgr := backup.NewManager(s.store.Dir)
+	agentEntries, err := agentMgr.List(agentFilter)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"settings":          d.EffectiveBackupSettings(),
+		"data_dir":          s.store.Dir,
+		"app_backups_dir":   appMgr.Dir,
+		"agent_backups_dir": agentMgr.Dir,
+		"app_backups":       appEntries,
+		"agent_backups":     agentEntries,
+		"allow_key_access":  s.allowKeyAccess,
+	})
+}
+
+func (s *Server) handleUpdateBackupSettings(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		AutoBackupEnabled      *bool `json:"auto_backup_enabled"`
+		AutoBackupIntervalHrs  *int  `json:"auto_backup_interval_hrs"`
+		AutoBackupRetainCount  *int  `json:"auto_backup_retain_count"`
+		AgentBackupEnabled     *bool `json:"agent_backup_enabled"`
+		AgentBackupRetainCount *int  `json:"agent_backup_retain_count"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	cfg := d.EffectiveBackupSettings()
+	if body.AutoBackupEnabled != nil {
+		cfg.AutoBackupEnabled = *body.AutoBackupEnabled
+	}
+	if body.AutoBackupIntervalHrs != nil {
+		if *body.AutoBackupIntervalHrs < 1 || *body.AutoBackupIntervalHrs > 720 {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("auto_backup_interval_hrs must be between 1 and 720"))
+			return
+		}
+		cfg.AutoBackupIntervalHrs = *body.AutoBackupIntervalHrs
+	}
+	if body.AutoBackupRetainCount != nil {
+		if *body.AutoBackupRetainCount < 0 || *body.AutoBackupRetainCount > 200 {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("auto_backup_retain_count must be between 0 and 200"))
+			return
+		}
+		cfg.AutoBackupRetainCount = *body.AutoBackupRetainCount
+	}
+	if body.AgentBackupEnabled != nil {
+		cfg.AgentBackupEnabled = *body.AgentBackupEnabled
+	}
+	if body.AgentBackupRetainCount != nil {
+		if *body.AgentBackupRetainCount < 0 || *body.AgentBackupRetainCount > 500 {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("agent_backup_retain_count must be between 0 and 500"))
+			return
+		}
+		cfg.AgentBackupRetainCount = *body.AgentBackupRetainCount
+	}
+	d.Backup = &cfg
+	if err := s.store.Save(d); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	appMgr := backup.NewAppManager(s.store.Dir)
+	if cfg.AutoBackupEnabled {
+		_, _ = appMgr.MaybeAutoBackup(s.store, cfg)
+	}
+	if cfg.AutoBackupRetainCount > 0 {
+		_, _ = appMgr.Prune(cfg.AutoBackupRetainCount)
+	}
+	if cfg.AgentBackupRetainCount > 0 {
+		_, _ = backup.NewManager(s.store.Dir).Prune(cfg.AgentBackupRetainCount)
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "backups"})
+	writeJSON(w, http.StatusOK, map[string]any{"settings": cfg})
+}
+
+func (s *Server) handleCreateAppBackup(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IncludeKeys *bool `json:"include_keys"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	includeKeys := true
+	if body.IncludeKeys != nil {
+		includeKeys = *body.IncludeKeys
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	cfg := d.EffectiveBackupSettings()
+	mgr := backup.NewAppManager(s.store.Dir)
+	entry, err := mgr.Create(s.store, "manual", includeKeys, cfg.AutoBackupRetainCount)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "backups"})
+	writeJSON(w, http.StatusCreated, entry)
+}
+
+func (s *Server) handleRestoreAppBackup(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !s.allowKeyAccess {
+		writeErr(w, http.StatusForbidden, fmt.Errorf("restoring app backups is disabled in WebUI unless started with --allow-key-access"))
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mgr := backup.NewAppManager(s.store.Dir)
+	entry, err := mgr.Restore(s.store, id)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "all"})
+	writeJSON(w, http.StatusOK, entry)
+}
+
+func (s *Server) handleDeleteAppBackup(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mgr := backup.NewAppManager(s.store.Dir)
+	if err := mgr.Delete(id); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "backups"})
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handleExportAppBackup(w http.ResponseWriter, r *http.Request) {
+	includeKeys := r.URL.Query().Get("include_keys") != "0" && r.URL.Query().Get("include_keys") != "false"
+	if includeKeys && !s.allowKeyAccess {
+		writeErr(w, http.StatusForbidden, fmt.Errorf("exporting API keys is disabled in WebUI unless started with --allow-key-access"))
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mgr := backup.NewAppManager(s.store.Dir)
+	raw, err := mgr.Export(s.store, includeKeys)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	filename := fmt.Sprintf("agent-0key-backup-%s.json", time.Now().Format("20060102-150405"))
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
+}
+
+func (s *Server) handleImportAppBackup(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 20<<20))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	var peek struct {
+		IncludeKeys bool              `json:"include_keys"`
+		Secrets     map[string]string `json:"secrets"`
+	}
+	_ = json.Unmarshal(raw, &peek)
+	if (peek.IncludeKeys || len(peek.Secrets) > 0) && !s.allowKeyAccess {
+		writeErr(w, http.StatusForbidden, fmt.Errorf("importing a backup with API keys is disabled in WebUI unless started with --allow-key-access"))
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mgr := backup.NewAppManager(s.store.Dir)
+	bundle, err := mgr.Import(s.store, raw)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "all"})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"restored":     true,
+		"providers":    len(bundle.Data.Providers),
+		"agents":       len(bundle.Data.Agents),
+		"include_keys": bundle.IncludeKeys,
+	})
+}
+
+func (s *Server) handleSnapshotAgentConfigs(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		AgentID string `json:"agent_id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	var created []*backup.Entry
+	for i := range d.Agents {
+		a := &d.Agents[i]
+		if a.Hidden || a.ConfigPath == "" {
+			continue
+		}
+		if body.AgentID != "" && a.ID != body.AgentID && a.Name != body.AgentID {
+			continue
+		}
+		entry, err := apply.SnapshotAgent(s.store, a, "manual backup of "+a.Ref())
+		if err != nil {
+			if body.AgentID != "" {
+				writeErr(w, http.StatusBadRequest, err)
+				return
+			}
+			continue
+		}
+		if entry != nil {
+			created = append(created, entry)
+		}
+	}
+	if len(created) == 0 {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("no agent config files found to back up"))
+		return
+	}
+	cfg := d.EffectiveBackupSettings()
+	if cfg.AgentBackupRetainCount > 0 {
+		_, _ = backup.NewManager(s.store.Dir).Prune(cfg.AgentBackupRetainCount)
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "history"})
+	writeJSON(w, http.StatusCreated, map[string]any{"created": created})
 }
 
 func (s *Server) handleListActivity(w http.ResponseWriter, r *http.Request) {

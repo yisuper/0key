@@ -103,6 +103,34 @@ export interface HistoryEntry {
   files: { path: string; existed: boolean }[]
 }
 
+export interface BackupSettings {
+  auto_backup_enabled: boolean
+  auto_backup_interval_hrs: number
+  auto_backup_retain_count: number
+  agent_backup_enabled: boolean
+  agent_backup_retain_count: number
+}
+
+export interface AppBackupEntry {
+  id: string
+  timestamp: string
+  reason: string
+  size_bytes: number
+  providers: number
+  agents: number
+  include_keys: boolean
+}
+
+export interface BackupsOverview {
+  settings: BackupSettings
+  data_dir: string
+  app_backups_dir: string
+  agent_backups_dir: string
+  app_backups: AppBackupEntry[]
+  agent_backups: HistoryEntry[]
+  allow_key_access: boolean
+}
+
 export interface StatusResponse {
   gateway: {
     running: boolean
@@ -251,6 +279,45 @@ export const api = {
 
   history: (agentId?: string) => req<{ history: HistoryEntry[] }>(`/0key/api/history${agentId ? `?agent=${encodeURIComponent(agentId)}` : ''}`),
   restoreHistory: (id: string) => req(`/0key/api/history/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
+  deleteHistory: (id: string) => req<{ deleted: boolean }>(`/0key/api/history/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  backups: (agentId?: string) =>
+    req<BackupsOverview>(`/0key/api/backups${agentId ? `?agent=${encodeURIComponent(agentId)}` : ''}`),
+  updateBackupSettings: (body: Partial<BackupSettings>) =>
+    req<{ settings: BackupSettings }>('/0key/api/backups/settings', { method: 'PATCH', body: JSON.stringify(body) }),
+  createAppBackup: (includeKeys = true) =>
+    req<AppBackupEntry>('/0key/api/backups/app', { method: 'POST', body: JSON.stringify({ include_keys: includeKeys }) }),
+  restoreAppBackup: (id: string) =>
+    req<AppBackupEntry>(`/0key/api/backups/app/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
+  deleteAppBackup: (id: string) =>
+    req<{ deleted: boolean }>(`/0key/api/backups/app/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  exportAppBackup: async (includeKeys = true): Promise<{ filename: string; text: string }> => {
+    const res = await fetch(`/0key/api/backups/app/export?include_keys=${includeKeys ? '1' : '0'}`, {
+      credentials: 'same-origin',
+    })
+    const text = await res.text()
+    if (!res.ok) {
+      let msg = res.statusText
+      try {
+        const parsed = JSON.parse(text)
+        if (parsed?.error) msg = parsed.error
+      } catch { /* ignore */ }
+      throw new APIError(res.status, msg)
+    }
+    const cd = res.headers.get('Content-Disposition') || ''
+    const m = /filename="([^"]+)"/.exec(cd)
+    return { filename: m?.[1] || 'agent-0key-backup.json', text }
+  },
+  importAppBackup: (rawJSON: string) =>
+    req<{ restored: boolean; providers: number; agents: number; include_keys: boolean }>('/0key/api/backups/app/import', {
+      method: 'POST',
+      body: rawJSON,
+    }),
+  snapshotAgentConfigs: (agentId?: string) =>
+    req<{ created: HistoryEntry[] }>('/0key/api/backups/agents/snapshot', {
+      method: 'POST',
+      body: JSON.stringify({ agent_id: agentId || '' }),
+    }),
 
   activity: (agent?: string, errorsOnly?: boolean) => {
     const p = new URLSearchParams()

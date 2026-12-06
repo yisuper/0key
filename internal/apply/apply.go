@@ -133,20 +133,26 @@ func Apply(s *store.Store, d *store.Data, agent *store.AgentConfig, opts Options
 		return res, nil
 	}
 
-	action := opts.Action
-	if action == "" {
-		action = "apply"
-	}
-	summary := opts.Summary
-	if summary == "" {
-		summary = "apply " + agent.Ref()
-	}
-	snap, err := mgr.Snapshot(agent.ID, agent.Ref(), action, summary, paths)
-	if err != nil {
-		return nil, fmt.Errorf("backup before apply: %w", err)
-	}
-	if snap != nil {
-		res.BackupID = snap.ID
+	backupCfg := d.EffectiveBackupSettings()
+	if backupCfg.AgentBackupEnabled {
+		action := opts.Action
+		if action == "" {
+			action = "apply"
+		}
+		summary := opts.Summary
+		if summary == "" {
+			summary = "apply " + agent.Ref()
+		}
+		snap, err := mgr.Snapshot(agent.ID, agent.Ref(), action, summary, paths)
+		if err != nil {
+			return nil, fmt.Errorf("backup before apply: %w", err)
+		}
+		if snap != nil {
+			res.BackupID = snap.ID
+		}
+		if backupCfg.AgentBackupRetainCount > 0 {
+			_, _ = mgr.Prune(backupCfg.AgentBackupRetainCount)
+		}
 	}
 
 	for _, ch := range changes {
@@ -344,6 +350,75 @@ func readExistingFile(path string, defaultMode os.FileMode) (content string, mod
 func isDir(path string) bool {
 	fi, err := os.Stat(path)
 	return err == nil && fi.IsDir()
+}
+
+// TargetPaths returns the config file paths managed for agent.
+func TargetPaths(agent *store.AgentConfig) []string {
+	if agent == nil || agent.ConfigPath == "" {
+		return nil
+	}
+	target := agent.ConfigPath
+	switch agent.Type {
+	case store.AgentClaudeCode:
+		if isDir(target) || filepath.Ext(target) == "" {
+			return []string{filepath.Join(target, "settings.json")}
+		}
+		return []string{target}
+	case store.AgentCodex:
+		if isDir(target) || filepath.Ext(target) == "" {
+			if agent.Profile != "" {
+				return []string{filepath.Join(target, agent.Profile+".config.toml")}
+			}
+			return []string{filepath.Join(target, "config.toml")}
+		}
+		return []string{target}
+	case store.AgentOpenCode:
+		if isDir(target) || filepath.Ext(target) == "" {
+			jsonc := filepath.Join(target, "opencode.jsonc")
+			plain := filepath.Join(target, "opencode.json")
+			if _, err := os.Stat(jsonc); err == nil {
+				return []string{jsonc}
+			}
+			return []string{plain}
+		}
+		return []string{target}
+	case store.AgentPi:
+		dir := target
+		if !isDir(dir) && filepath.Ext(dir) != "" {
+			dir = filepath.Dir(dir)
+		}
+		return []string{
+			filepath.Join(dir, "models.json"),
+			filepath.Join(dir, "settings.json"),
+		}
+	case store.AgentDSH:
+		patchPath := target
+		dshHome := target
+		if isDir(patchPath) || filepath.Ext(patchPath) == "" {
+			patchPath = filepath.Join(patchPath, "cordis.patch.yml")
+		} else {
+			dshHome = filepath.Dir(patchPath)
+		}
+		return []string{
+			patchPath,
+			filepath.Join(dshHome, ".credentials.yaml"),
+		}
+	default:
+		return []string{target}
+	}
+}
+
+// SnapshotAgent takes an on-demand backup of agent's config files.
+func SnapshotAgent(s *store.Store, agent *store.AgentConfig, summary string) (*backup.Entry, error) {
+	paths := TargetPaths(agent)
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("agent %q has no config_path", agent.Ref())
+	}
+	if summary == "" {
+		summary = "manual backup of " + agent.Ref()
+	}
+	mgr := backup.NewManager(s.Dir)
+	return mgr.Snapshot(agent.ID, agent.Ref(), "manual", summary, paths)
 }
 
 func effectHintFor(agentType store.AgentType, needsRestart bool) string {

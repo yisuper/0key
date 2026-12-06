@@ -265,6 +265,66 @@ func (m *Manager) Restore(id string) (*Entry, error) {
 	return entry, nil
 }
 
+// Delete removes a single backup snapshot directory by ID.
+func (m *Manager) Delete(id string) error {
+	if !isSafeID(id) {
+		return fmt.Errorf("invalid backup id %q", id)
+	}
+	target := filepath.Join(m.Dir, id)
+	if _, err := os.Stat(filepath.Join(target, "meta.json")); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("backup %q not found", id)
+		}
+		return err
+	}
+	return os.RemoveAll(target)
+}
+
+// Prune removes the oldest snapshots when the total count exceeds maxCount
+// (when maxCount > 0). The earliest non-pre-restore snapshot for each agent is
+// always preserved so RestoreOriginal can still restore the pre-takeover config.
+func (m *Manager) Prune(maxCount int) (int, error) {
+	if maxCount <= 0 {
+		return 0, nil
+	}
+	entries, err := m.List("")
+	if err != nil || len(entries) <= maxCount {
+		return 0, err
+	}
+	// Preserve the oldest non-pre-restore backup for each agent.
+	pinned := map[string]bool{}
+	seenAgent := map[string]bool{}
+	for i := len(entries) - 1; i >= 0; i-- {
+		e := entries[i]
+		if e.AgentID == "" || seenAgent[e.AgentID] {
+			continue
+		}
+		if e.Action != "pre-restore" {
+			pinned[e.ID] = true
+			seenAgent[e.AgentID] = true
+		}
+	}
+	removed := 0
+	excess := len(entries) - maxCount
+	for i := len(entries) - 1; i >= 0 && removed < excess; i-- {
+		e := entries[i]
+		if pinned[e.ID] {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(m.Dir, e.ID)); err == nil {
+			removed++
+		}
+	}
+	return removed, nil
+}
+
+func isSafeID(id string) bool {
+	if id == "" || strings.Contains(id, "/") || strings.Contains(id, "\\") || strings.Contains(id, "..") {
+		return false
+	}
+	return true
+}
+
 func (m *Manager) loadState() (*appliedState, error) {
 	st := &appliedState{Hashes: map[string]map[string]string{}}
 	b, err := os.ReadFile(filepath.Join(m.Dir, "state.json"))

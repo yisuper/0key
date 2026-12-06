@@ -48,6 +48,27 @@ func (s *Store) DeleteSecret(ref string) error {
 	return writeJSON(s.secretsPath(), m, 0o600)
 }
 
+// ExportSecrets returns a copy of all stored secrets.
+func (s *Store) ExportSecrets() (map[string]string, error) {
+	m, err := s.loadSecrets()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out, nil
+}
+
+// ReplaceSecrets overwrites secrets.json atomically with m.
+func (s *Store) ReplaceSecrets(m map[string]string) error {
+	if m == nil {
+		m = map[string]string{}
+	}
+	return writeJSON(s.secretsPath(), m, 0o600)
+}
+
 // EnsureGatewayKey returns the gateway key stored under ref for a specific
 // agent instance, creating and persisting a new one on first use.
 func (s *Store) EnsureGatewayKey(ref string) (string, error) {

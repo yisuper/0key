@@ -152,6 +152,7 @@ export interface StatusResponse {
     gateway_port: number
     gateway_disabled: boolean
     show_gateway_page: boolean
+    lite_mode_idle_mins?: number
     catalog_synced_at?: string
   }
   capabilities: {

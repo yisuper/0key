@@ -253,10 +253,11 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 			"health":  health,
 		},
 		"settings": map[string]any{
-			"gateway_port":      port,
-			"gateway_disabled":  d.GatewayDisabled,
-			"show_gateway_page": d.ShowGatewayPage,
-			"catalog_synced_at": catalogSyncedAt,
+			"gateway_port":        port,
+			"gateway_disabled":    d.GatewayDisabled,
+			"show_gateway_page":   d.ShowGatewayPage,
+			"lite_mode_idle_mins": d.LiteModeIdleMins,
+			"catalog_synced_at":   catalogSyncedAt,
 		},
 		"capabilities": map[string]any{
 			"is_desktop":       s.host.IsDesktop(),
@@ -268,9 +269,10 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		GatewayPort     *int  `json:"gateway_port"`
-		GatewayDisabled *bool `json:"gateway_disabled"`
-		ShowGatewayPage *bool `json:"show_gateway_page"`
+		GatewayPort      *int  `json:"gateway_port"`
+		GatewayDisabled  *bool `json:"gateway_disabled"`
+		ShowGatewayPage  *bool `json:"show_gateway_page"`
+		LiteModeIdleMins *int  `json:"lite_mode_idle_mins"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -300,6 +302,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if body.ShowGatewayPage != nil {
 		d.ShowGatewayPage = *body.ShowGatewayPage
 	}
+	if body.LiteModeIdleMins != nil && *body.LiteModeIdleMins >= 0 && *body.LiteModeIdleMins <= 1440 {
+		d.LiteModeIdleMins = *body.LiteModeIdleMins
+	}
 	if err := s.store.Save(d); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -321,9 +326,10 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	s.broadcast("state_changed", map[string]string{"scope": "settings"})
 	resp := map[string]any{
-		"gateway_port":      d.GatewayPort,
-		"gateway_disabled":  d.GatewayDisabled,
-		"show_gateway_page": d.ShowGatewayPage,
+		"gateway_port":        d.GatewayPort,
+		"gateway_disabled":    d.GatewayDisabled,
+		"show_gateway_page":   d.ShowGatewayPage,
+		"lite_mode_idle_mins": d.LiteModeIdleMins,
 	}
 	if restartErr != "" {
 		resp["restart_error"] = restartErr

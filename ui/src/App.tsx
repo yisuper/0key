@@ -3071,6 +3071,29 @@ function SettingsPage({
             onChange={(e) => update({ show_gateway_page: e.target.checked })}
           />
         </div>
+        {status.capabilities.is_desktop && (
+          <div className="row">
+            <div className="row-main">
+              <div className="row-title">Auto-enter Lite Mode</div>
+              <div className="row-sub">
+                Close the UI window after idling in the tray to save memory while keeping the local gateway running
+              </div>
+            </div>
+            <select
+              className="input"
+              aria-label="Auto-enter Lite Mode"
+              value={String(status.settings.lite_mode_idle_mins || 0)}
+              onChange={(e) => update({ lite_mode_idle_mins: Number(e.target.value) })}
+            >
+              <option value="0">Off</option>
+              <option value="5">After 5 minutes</option>
+              <option value="15">After 15 minutes</option>
+              <option value="30">After 30 minutes</option>
+              <option value="60">After 1 hour</option>
+              <option value="120">After 2 hours</option>
+            </select>
+          </div>
+        )}
       </div>
     </div>
   )

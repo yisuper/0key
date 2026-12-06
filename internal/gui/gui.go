@@ -6,7 +6,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -22,18 +24,118 @@ import (
 const Supported = true
 
 type desktopHost struct {
-	app       *application.App
+	app            *application.App
+	store          *store.Store
+	ownsGateway    bool
+	allowQuit      *atomic.Bool
+	closingForLite *atomic.Bool
+
+	winMu     sync.Mutex
 	win       *application.WebviewWindow
-	allowQuit *atomic.Bool
+	idleTimer *time.Timer
 }
 
 func (h *desktopHost) IsDesktop() bool       { return true }
 func (h *desktopHost) Notify(string, string) {}
-func (h *desktopHost) HideToTray() {
-	if h.win != nil {
-		h.win.Hide()
+
+func (h *desktopHost) openOrFocusWindow() *application.WebviewWindow {
+	h.winMu.Lock()
+	if h.idleTimer != nil {
+		h.idleTimer.Stop()
+		h.idleTimer = nil
+	}
+	w := h.win
+	h.winMu.Unlock()
+
+	if w == nil && h.app != nil {
+		w = h.createWindow()
+	}
+	if w != nil {
+		w.Show()
+		w.Focus()
+	}
+	return w
+}
+
+func (h *desktopHost) createWindow() *application.WebviewWindow {
+	w := h.app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title:     "agent-0key",
+		Width:     980,
+		Height:    680,
+		MinWidth:  720,
+		MinHeight: 500,
+		URL:       "/",
+	})
+	if h.ownsGateway {
+		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+			if h.allowQuit.Load() || h.closingForLite.Load() {
+				return
+			}
+			if cur, err := h.store.Load(); err == nil && cur.GatewayDisabled {
+				return
+			}
+			w.Hide()
+			e.Cancel()
+			h.scheduleLiteModeIfConfigured()
+		})
+	}
+	h.winMu.Lock()
+	h.win = w
+	h.winMu.Unlock()
+	return w
+}
+
+func (h *desktopHost) scheduleLiteModeIfConfigured() {
+	if !h.ownsGateway {
+		return
+	}
+	d, err := h.store.Load()
+	if err != nil || d.LiteModeIdleMins <= 0 {
+		return
+	}
+	dur := time.Duration(d.LiteModeIdleMins) * time.Minute
+	h.winMu.Lock()
+	if h.idleTimer != nil {
+		h.idleTimer.Stop()
+	}
+	h.idleTimer = time.AfterFunc(dur, func() {
+		h.enterLiteMode()
+	})
+	h.winMu.Unlock()
+}
+
+// enterLiteMode closes/destroys the WebView window to free memory while keeping
+// the local gateway and SystemTray alive. Clicking "Open agent-0key" recreates it.
+func (h *desktopHost) enterLiteMode() {
+	if !h.ownsGateway {
+		return
+	}
+	h.winMu.Lock()
+	if h.idleTimer != nil {
+		h.idleTimer.Stop()
+		h.idleTimer = nil
+	}
+	w := h.win
+	h.win = nil
+	h.winMu.Unlock()
+
+	if w != nil {
+		h.closingForLite.Store(true)
+		w.Close()
+		h.closingForLite.Store(false)
 	}
 }
+
+func (h *desktopHost) HideToTray() {
+	h.winMu.Lock()
+	w := h.win
+	h.winMu.Unlock()
+	if w != nil {
+		w.Hide()
+		h.scheduleLiteModeIfConfigured()
+	}
+}
+
 func (h *desktopHost) ConfirmQuit() {
 	if h.allowQuit != nil {
 		h.allowQuit.Store(true)
@@ -77,8 +179,13 @@ func Run(s *store.Store) error {
 	}
 	ownsGateway := localGW != nil
 
-	var allowQuit atomic.Bool
-	host := &desktopHost{allowQuit: &allowQuit}
+	var allowQuit, closingForLite atomic.Bool
+	host := &desktopHost{
+		store:          s,
+		ownsGateway:    ownsGateway,
+		allowQuit:      &allowQuit,
+		closingForLite: &closingForLite,
+	}
 
 	// Desktop in-process handler: shares the exact same /0key/api and embedded SPA as WebUI,
 	// with desktop privileges (AllowKeyAccess=true) and no TCP auth overhead.
@@ -92,12 +199,17 @@ func Run(s *store.Store) error {
 	mux.Handle("/0key/api/", desktopAPI.Handler())
 	mux.Handle("/", uiassets.FileServer())
 
-	var win *application.WebviewWindow
 	app := application.New(application.Options{
 		Name:        "agent-0key",
 		Description: "Manage LLM API keys and configure agents",
 		Assets: application.AssetOptions{
 			Handler: mux,
+		},
+		Mac: application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: !ownsGateway,
+		},
+		Linux: application.LinuxOptions{
+			DisableQuitOnLastWindowClosed: ownsGateway,
 		},
 		ShouldQuit: func() bool {
 			if allowQuit.Load() || !ownsGateway {
@@ -114,11 +226,18 @@ func Run(s *store.Store) error {
 					}
 				}
 				if hasManaged {
-					if win != nil {
-						win.Show()
-						win.Focus()
+					host.winMu.Lock()
+					wasLite := host.win == nil
+					host.winMu.Unlock()
+					host.openOrFocusWindow()
+					if wasLite {
+						go func() {
+							time.Sleep(600 * time.Millisecond)
+							desktopAPI.RequestQuit()
+						}()
+					} else {
+						desktopAPI.RequestQuit()
 					}
-					desktopAPI.RequestQuit()
 					return false
 				}
 			}
@@ -126,45 +245,26 @@ func Run(s *store.Store) error {
 		},
 	})
 	host.app = app
+	host.createWindow()
 
-	win = app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:     "agent-0key",
-		Width:     980,
-		Height:    680,
-		MinWidth:  720,
-		MinHeight: 500,
-		URL:       "/",
-	})
-	host.win = win
-
-	// Only hide to tray on window close when this instance owns the gateway and is in gateway mode.
 	if ownsGateway {
-		win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-			if allowQuit.Load() {
-				return
-			}
-			if cur, err := s.Load(); err == nil && cur.GatewayDisabled {
-				return
-			}
-			win.Hide()
-			e.Cancel()
-		})
-
-		// SystemTray with quick model switching per managed agent (primary instance only).
+		// SystemTray with quick model switching and Lite mode (primary instance only).
 		tray := app.SystemTray.New()
 		tray.SetLabel("0key")
 		tray.SetTooltip("agent-0key")
-		tray.SetMenu(buildTrayMenu(app, win, s))
+		tray.SetMenu(buildTrayMenu(app, host, s))
 	}
 
 	return app.Run()
 }
 
-func buildTrayMenu(app *application.App, win *application.WebviewWindow, s *store.Store) *application.Menu {
+func buildTrayMenu(app *application.App, host *desktopHost, s *store.Store) *application.Menu {
 	menu := app.NewMenu()
 	menu.Add("Open agent-0key").OnClick(func(_ *application.Context) {
-		win.Show()
-		win.Focus()
+		host.openOrFocusWindow()
+	})
+	menu.Add("Enter Lite Mode").OnClick(func(_ *application.Context) {
+		host.enterLiteMode()
 	})
 	menu.AddSeparator()
 

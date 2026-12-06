@@ -250,6 +250,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	if appearance != "light" && appearance != "dark" {
 		appearance = "auto"
 	}
+	language := normalizeLanguage(d.Language)
 
 	homeDir, _ := os.UserHomeDir()
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -265,6 +266,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 			"show_gateway_page":   d.ShowGatewayPage,
 			"lite_mode_idle_mins": d.LiteModeIdleMins,
 			"appearance":          appearance,
+			"language":            language,
 			"catalog_synced_at":   catalogSyncedAt,
 		},
 		"capabilities": map[string]any{
@@ -275,6 +277,15 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+func normalizeLanguage(raw string) string {
+	switch strings.TrimSpace(raw) {
+	case "en", "zh-CN", "zh-TW", "de", "ja", "ko", "ru", "tr":
+		return strings.TrimSpace(raw)
+	default:
+		return "auto"
+	}
+}
+
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		GatewayPort      *int    `json:"gateway_port"`
@@ -282,6 +293,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		ShowGatewayPage  *bool   `json:"show_gateway_page"`
 		LiteModeIdleMins *int    `json:"lite_mode_idle_mins"`
 		Appearance       *string `json:"appearance"`
+		Language         *string `json:"language"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -322,6 +334,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			d.Appearance = "auto"
 		}
 	}
+	if body.Language != nil {
+		d.Language = normalizeLanguage(*body.Language)
+	}
 	if err := s.store.Save(d); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -352,6 +367,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		"show_gateway_page":   d.ShowGatewayPage,
 		"lite_mode_idle_mins": d.LiteModeIdleMins,
 		"appearance":          appearance,
+		"language":            normalizeLanguage(d.Language),
 	}
 	if restartErr != "" {
 		resp["restart_error"] = restartErr

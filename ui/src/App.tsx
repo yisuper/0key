@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import icon0key from './assets/icons/0key.png'
+import {
+  createTranslator,
+  I18nProvider,
+  LOCALES,
+  normalizeLanguagePref,
+  resolveLocale,
+  useI18n,
+  type LanguagePref,
+} from './i18n'
 import iconClaudeCode from './assets/icons/claude-code.svg'
 import iconCodex from './assets/icons/codex.svg'
 import iconDsh from './assets/icons/dsh.svg'
@@ -423,6 +432,28 @@ export default function App() {
     } catch {}
     return 'auto'
   })
+  const [language, setLanguage] = useState<LanguagePref>(() => {
+    try {
+      return normalizeLanguagePref(localStorage.getItem('0key_language'))
+    } catch {
+      return 'auto'
+    }
+  })
+  const resolvedLocale = useMemo(() => resolveLocale(language), [language])
+  const t = useMemo(() => createTranslator(resolvedLocale), [resolvedLocale])
+
+  useEffect(() => {
+    const serverLang = status?.settings.language
+    if (serverLang) {
+      const norm = normalizeLanguagePref(serverLang)
+      setLanguage(norm)
+      try { localStorage.setItem('0key_language', norm) } catch {}
+    }
+  }, [status?.settings.language])
+
+  useEffect(() => {
+    document.documentElement.lang = resolvedLocale
+  }, [resolvedLocale])
 
   useEffect(() => {
     const serverPref = status?.settings.appearance
@@ -619,25 +650,27 @@ export default function App() {
 
   if (needsAuth) {
     return (
-      <div className="auth-screen">
-        <form className="auth-box" onSubmit={doLogin}>
-          <h2 style={{ margin: 0 }}><BrandLogo iconSize={24} fontSize={18} /></h2>
-          <p className="row-sub" style={{ whiteSpace: 'normal' }}>
-            Enter the access key shown in your terminal to open WebUI. Only use WebUI on a trusted network.
-          </p>
-          <input
-            {...NO_AUTO_CAP}
-            className="input"
-            type="password"
-            placeholder="Access key"
-            value={authInput}
-            onChange={(e) => setAuthInput(e.target.value)}
-            autoFocus
-          />
-          {authErr && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{authErr}</div>}
-          <button className="btn primary" type="submit">Unlock</button>
-        </form>
-      </div>
+      <I18nProvider language={language}>
+        <div className="auth-screen">
+          <form className="auth-box" onSubmit={doLogin}>
+            <h2 style={{ margin: 0 }}><BrandLogo iconSize={24} fontSize={18} /></h2>
+            <p className="row-sub" style={{ whiteSpace: 'normal' }}>
+              {t('auth.prompt')}
+            </p>
+            <input
+              {...NO_AUTO_CAP}
+              className="input"
+              type="password"
+              placeholder={t('auth.placeholder')}
+              value={authInput}
+              onChange={(e) => setAuthInput(e.target.value)}
+              autoFocus
+            />
+            {authErr && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{authErr}</div>}
+            <button className="btn primary" type="submit">{t('auth.unlock')}</button>
+          </form>
+        </div>
+      </I18nProvider>
     )
   }
 
@@ -705,34 +738,35 @@ export default function App() {
   )
 
   return (
+    <I18nProvider language={language}>
     <div className={`layout${isMacDesktop ? ' is-mac-desktop' : ''}`}>
       <aside className="sidebar">
         <div className="sidebar-brand"><BrandLogo iconSize={22} fontSize={16} /></div>
         <button className={`nav-item ${tab === 'agents' ? 'active' : ''}`} onClick={() => switchTab('agents')}>
-          Agents
+          {t('nav.agents')}
         </button>
         <button className={`nav-item ${tab === 'providers' ? 'active' : ''}`} onClick={() => switchTab('providers')}>
-          Providers
+          {t('nav.providers')}
         </button>
         <div className="sidebar-spacer" />
         <button className={`nav-item ${tab === 'activity' ? 'active' : ''}`} onClick={() => switchTab('activity')}>
-          Activity
+          {t('nav.activity')}
         </button>
         {showGateway && (
           <button className={`nav-item ${tab === 'gateway' ? 'active' : ''}`} onClick={() => switchTab('gateway')}>
-            Gateway
+            {t('nav.gateway')}
           </button>
         )}
         <button className={`nav-item ${tab === 'backup' ? 'active' : ''}`} onClick={() => switchTab('backup')}>
-          Backup
+          {t('nav.backup')}
         </button>
         <button className={`nav-item ${tab === 'settings' ? 'active' : ''}`} onClick={() => switchTab('settings')}>
-          Settings
+          {t('nav.settings')}
         </button>
         <div className="status-pill">
           <span className={`dot ${status?.gateway.running ? 'ok' : 'err'}`} />
           <span>
-            {status?.gateway.running ? `Running :${status.gateway.port}` : 'Gateway stopped'}
+            {status?.gateway.running ? t('status.running', { port: status.gateway.port }) : t('status.stopped')}
           </span>
         </div>
       </aside>
@@ -849,6 +883,11 @@ export default function App() {
               setAppearance(next)
               try { localStorage.setItem('0key_appearance', next) } catch {}
             }}
+            language={language}
+            onChangeLanguage={(next) => {
+              setLanguage(next)
+              try { localStorage.setItem('0key_language', next) } catch {}
+            }}
             onRefresh={loadAll}
             onNotify={notify}
             onError={handleErr}
@@ -920,13 +959,13 @@ export default function App() {
                 <button
                   type="button"
                   className="btn"
-                  onClick={() => copyText(alertModal.detail!, () => notify('Copied error details'))}
+                  onClick={() => copyText(alertModal.detail!, () => notify(t('common.copiedError')))}
                 >
-                  Copy error
+                  {t('common.copyError')}
                 </button>
               )}
               <div style={{ flex: 1 }} />
-              <button className="btn primary" onClick={() => setAlertModal(null)}>OK</button>
+              <button className="btn primary" onClick={() => setAlertModal(null)}>{t('common.ok')}</button>
             </div>
           </div>
         </div>
@@ -935,10 +974,9 @@ export default function App() {
       {quitStep === 1 && (
         <div className="modal-backdrop" onClick={() => setQuitStep(0)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Quit 0key?</h2>
+            <h2>{t('quit.title')}</h2>
             <p style={{ margin: 0 }}>
-              Closing 0key will stop the local gateway, making connected agents unavailable.
-              You can hide it to the system tray instead.
+              {t('quit.body')}
             </p>
             <div className="modal-footer">
               <button
@@ -946,7 +984,7 @@ export default function App() {
                 className="btn danger"
                 onClick={() => setQuitStep(2)}
               >
-                Continue Quitting
+                {t('quit.quit0key')}
               </button>
               <div style={{ flex: 1 }} />
               <button
@@ -957,7 +995,7 @@ export default function App() {
                   try { await api.hideApp() } catch {}
                 }}
               >
-                Hide to Tray
+                {t('quit.hideToTray')}
               </button>
             </div>
           </div>
@@ -967,12 +1005,9 @@ export default function App() {
       {quitStep === 2 && (
         <div className="modal-backdrop" onClick={() => !quitting && setQuitStep(0)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Restore Original Configs?</h2>
+            <h2>{t('quit.restoreConfigs')}</h2>
             <p style={{ margin: 0 }}>
-              Before quitting, 0key can restore your agents’ original configurations from before takeover.
-            </p>
-            <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>
-              They will be silently re-taken over the next time 0key starts.
+              {t('quit.restoreDesc')}
             </p>
             <div className="modal-footer">
               <button
@@ -984,7 +1019,7 @@ export default function App() {
                   try { await api.quitApp(false) } catch (err) { setQuitting(false); handleErr(err) }
                 }}
               >
-                Quit Without Restoring
+                {t('quit.quit0key')}
               </button>
               <div style={{ flex: 1 }} />
               <button
@@ -996,7 +1031,7 @@ export default function App() {
                   try { await api.quitApp(true) } catch (err) { setQuitting(false); handleErr(err) }
                 }}
               >
-                {quitting ? 'Restoring...' : 'Restore & Quit'}
+                {quitting ? t('quit.quitting') : `${t('common.restore')} & ${t('quit.quit0key')}`}
               </button>
             </div>
           </div>
@@ -1017,12 +1052,13 @@ export default function App() {
         <div className="toast">
           <span>{toast.text}</span>
           {toast.backupId && (
-            <button onClick={() => undoBackup(toast.backupId!)}>Undo</button>
+            <button onClick={() => undoBackup(toast.backupId!)}>{t('common.undo')}</button>
           )}
-          <button onClick={() => setToast(null)}>Dismiss</button>
+          <button onClick={() => setToast(null)}>{t('agent.dismissWarning')}</button>
         </div>
       )}
     </div>
+    </I18nProvider>
   )
 }
 
@@ -1049,6 +1085,7 @@ function AgentsPage({
   onNotify: (msg: string, bak?: string) => void
   onError: (e: unknown) => void
 }) {
+  const { t } = useI18n()
   const [showHidden, setShowHidden] = useState(false)
   const [adding, setAdding] = useState(false)
   const [newType, setNewType] = useState(AGENT_TYPES[0])
@@ -1147,10 +1184,10 @@ function AgentsPage({
   const buildAgentMenuItems = (a: AgentItem): CtxMenuState['items'] => {
     const items: CtxMenuState['items'] = [
       {
-        label: 'Rename',
+        label: t('common.rename'),
         onClick: () =>
           onOpenRename({
-            title: 'Rename Agent',
+            title: t('agents.renameAgent'),
             name: a.name,
             onSubmit: async (nextName) => {
               await api.updateAgent(a.id, { name: nextName })
@@ -1159,15 +1196,15 @@ function AgentsPage({
           }),
       },
       {
-        label: 'History',
+        label: t('common.history'),
         onClick: () => onOpenHistory(a),
       },
       {
-        label: 'Copy agent config',
+        label: t('agents.copyConfig'),
         onClick: () => onCopyAgent(a),
       },
       {
-        label: copiedAgent ? `Paste & merge from ${copiedAgent.name}` : 'Paste & merge config',
+        label: copiedAgent ? t('agents.pasteMergeFrom', { name: copiedAgent.name }) : t('agents.pasteMerge'),
         disabled: !copiedAgent || copiedAgent.id === a.id,
         onClick: async () => {
           if (!copiedAgent) return
@@ -1180,13 +1217,13 @@ function AgentsPage({
         },
       },
       {
-        label: 'Hide',
+        label: t('common.hide'),
         onClick: () => toggleHidden(a),
       },
     ]
     if (a.source === 'manual') {
       items.push({
-        label: 'Delete Agent',
+        label: t('agents.deleteAgent'),
         onClick: async () => {
           try {
             await api.deleteAgent(a.id)
@@ -1206,37 +1243,37 @@ function AgentsPage({
   return (
     <div>
       <div className="header">
-        <h1>Agents</h1>
+        <h1>{t('agents.title')}</h1>
         <div className="row-actions">
-          <button className="btn primary" onClick={() => setAdding(!adding)}>+ Add</button>
+          <button className="btn primary" onClick={() => setAdding(!adding)}>{t('common.addPlus')}</button>
         </div>
       </div>
 
       {adding && (
         <div className="modal-backdrop" onClick={() => setAdding(false)}>
           <form className="modal" onSubmit={handleAdd} onClick={(e) => e.stopPropagation()}>
-            <h2>Add Agent</h2>
+            <h2>{t('agents.addTitle')}</h2>
             <div className="field-group">
-              <div className="field-label"><span>Agent Type</span></div>
+              <div className="field-label"><span>{t('agents.agentType')}</span></div>
               <div className="agent-type-grid">
-                {AGENT_TYPES.map((t) => (
+                {AGENT_TYPES.map((at) => (
                   <button
-                    key={t}
+                    key={at}
                     type="button"
-                    className={`agent-type-option ${newType === t ? 'selected' : ''}`}
+                    className={`agent-type-option ${newType === at ? 'selected' : ''}`}
                     onClick={() => {
-                      setNewType(t)
-                      if (t === 'other') setNewPath('')
+                      setNewType(at)
+                      if (at === 'other') setNewPath('')
                     }}
                   >
-                    <AgentIcon type={t} />
-                    <span>{t === 'other' ? 'Other' : t}</span>
+                    <AgentIcon type={at} />
+                    <span>{at === 'other' ? 'Other' : at}</span>
                   </button>
                 ))}
               </div>
             </div>
             <div className="field-group">
-              <div className="field-label"><span>Name</span></div>
+              <div className="field-label"><span>{t('agents.name')}</span></div>
               <input {...NO_AUTO_CAP} className="input" placeholder={newType === 'other' ? 'e.g. my-tool' : newType} value={newName} onChange={(e) => setNewName(e.target.value)} autoFocus />
             </div>
             {newType === 'other' ? (
@@ -1381,6 +1418,7 @@ function AgentDetailPage({
   onNotify: (msg: string, bak?: string) => void
   onError: (e: unknown) => void
 }) {
+  const { t } = useI18n()
   const [doctor, setDoctor] = useState<DoctorReport | null>(null)
   const [search, setSearch] = useState('')
   const [configPath, setConfigPath] = useState(agent?.config_path_display || shortenHome(agent?.config_path || '', homeDir))
@@ -1554,7 +1592,7 @@ function AgentDetailPage({
     <div>
       <BreadcrumbNav
         items={[
-          { label: 'Agents', onClick: onBack },
+          { label: t('nav.agents'), onClick: onBack },
           { label: agent.profile ? `${agent.name} (${agent.profile})` : agent.name },
         ]}
       />
@@ -1615,14 +1653,14 @@ function AgentDetailPage({
 
       <div className="section" style={{ marginTop: 0 }}>
         <div className="header" style={{ marginBottom: 10 }}>
-          <h3 className="section-title" style={{ margin: 0 }}>Select Models</h3>
-          <input {...NO_AUTO_CAP} className="input" placeholder="Search models..." value={search} onChange={(e) => setSearch(e.target.value)} />
+          <h3 className="section-title" style={{ margin: 0 }}>{t('agent.selectModels')}</h3>
+          <input {...NO_AUTO_CAP} className="input" placeholder={t('agent.searchModels')} value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
 
         <div className="row-list">
           {visibleModels.length === 0 && (
             <div className="row">
-              <span className="row-sub">No enabled compatible models found. Enable models under Providers.</span>
+              <span className="row-sub">{t('agent.noModels')}</span>
             </div>
           )}
           {visibleModels.map((m, idx) => {
@@ -1886,6 +1924,7 @@ function ProvidersPage({
   onNotify: (msg: string) => void
   onError: (e: unknown) => void
 }) {
+  const { t } = useI18n()
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
@@ -1945,7 +1984,7 @@ function ProvidersPage({
   const handleImportFromClipboard = async () => {
     setImportErr('')
     if (!navigator.clipboard?.readText) {
-      setImportHint('Clipboard read is unavailable in this browser context. Paste the import JSON below.')
+      setImportHint(t('providers.clipUnavailable'))
       setImportText('')
       setImportModalOpen(true)
       return
@@ -1954,14 +1993,14 @@ function ProvidersPage({
       const clip = await navigator.clipboard.readText()
       const parsed = parseImportText(clip)
       if (!parsed) {
-        setImportHint('No valid import JSON found in clipboard. Paste the text below.')
+        setImportHint(t('providers.clipNoMatch'))
         setImportText('')
         setImportModalOpen(true)
         return
       }
       await runImport(clip)
     } catch {
-      setImportHint('Clipboard permission was denied. Paste the import JSON below.')
+      setImportHint(t('providers.clipDenied'))
       setImportText('')
       setImportModalOpen(true)
     }
@@ -1970,7 +2009,7 @@ function ProvidersPage({
   const handleImportModalSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!parseImportText(importText)) {
-      setImportErr('Could not recognize valid import JSON (expected JSON with "url" and "key").')
+      setImportErr(t('providers.invalidJson'))
       return
     }
     await runImport(importText)
@@ -2020,10 +2059,10 @@ function ProvidersPage({
 
   const buildProvMenu = (p: ProviderItem): CtxMenuState['items'] => [
     {
-      label: 'Rename',
+      label: t('common.rename'),
       onClick: () =>
         onOpenRename({
-          title: 'Rename Provider',
+          title: t('providers.renameProvider'),
           name: p.name,
           onSubmit: async (nextName) => {
             await api.updateProvider(p.id, { name: nextName })
@@ -2032,15 +2071,15 @@ function ProvidersPage({
         }),
     },
     {
-      label: 'Edit Icon',
+      label: t('providers.editIcon'),
       onClick: () => onEditIcon(p),
     },
     {
-      label: p.disabled ? 'Enable Provider' : 'Disable Provider',
+      label: p.disabled ? t('providers.enableProvider') : t('providers.disableProvider'),
       onClick: () => toggleProviderDisabled(p),
     },
     {
-      label: 'Delete Provider',
+      label: t('providers.deleteProvider'),
       onClick: async () => {
         try {
           await api.deleteProvider(p.id)
@@ -2053,23 +2092,23 @@ function ProvidersPage({
   return (
     <div>
       <div className="header">
-        <h1>Providers</h1>
+        <h1>{t('providers.title')}</h1>
         <div className="row-actions">
           <button className="btn" disabled={importing} onClick={handleImportFromClipboard}>
-            {importing ? 'Importing...' : 'Import from clipboard'}
+            {importing ? t('common.importing') : t('providers.importClipboard')}
           </button>
-          <button className="btn primary" onClick={() => setAdding(!adding)}>+ Add</button>
+          <button className="btn primary" onClick={() => setAdding(!adding)}>{t('common.addPlus')}</button>
         </div>
       </div>
       {importModalOpen && (
         <div className="modal-backdrop" onClick={() => !importing && setImportModalOpen(false)}>
           <form className="modal" onSubmit={handleImportModalSubmit} onClick={(e) => e.stopPropagation()}>
-            <h2>Import Provider</h2>
+            <h2>{t('providers.importTitle')}</h2>
             {importHint && (
               <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>{importHint}</p>
             )}
             <div className="field-group">
-              <div className="field-label"><span>Paste connection JSON</span></div>
+              <div className="field-label"><span>{t('providers.pasteJsonLabel')}</span></div>
               <textarea
                 {...NO_AUTO_CAP}
                 className="input mono"
@@ -2089,9 +2128,9 @@ function ProvidersPage({
               <p style={{ margin: 0, color: 'var(--danger)', fontSize: 13 }}>{importErr}</p>
             )}
             <div className="modal-footer">
-              <button type="button" className="btn" disabled={importing} onClick={() => setImportModalOpen(false)}>Cancel</button>
+              <button type="button" className="btn" disabled={importing} onClick={() => setImportModalOpen(false)}>{t('common.cancel')}</button>
               <button type="submit" className="btn primary" disabled={importing || !importText.trim()}>
-                {importing ? 'Importing...' : 'Import'}
+                {importing ? t('common.importing') : t('common.import')}
               </button>
             </div>
           </form>
@@ -2100,18 +2139,24 @@ function ProvidersPage({
       {testPrompt && (
         <div className="modal-backdrop" onClick={() => setTestPrompt(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Test Models?</h2>
+            <h2>{t('testPrompt.title')}</h2>
             <p style={{ margin: 0 }}>
-              {testPrompt.keyMerged ? 'Merged' : 'Imported'} <strong>{testPrompt.providerName} / {testPrompt.keyName}</strong> with{' '}
-              <strong>{testPrompt.modelsTotal}</strong> {testPrompt.modelsTotal === 1 ? 'model' : 'models'}
-              {testPrompt.keyMerged && testPrompt.modelsAdded > 0 ? ` (${testPrompt.modelsAdded} new)` : ''}.
-              We recommend testing availability now so unavailable models can be disabled.
+              {testPrompt.keyMerged
+                ? t('testPrompt.bodyMerged', {
+                    target: `${testPrompt.providerName} / ${testPrompt.keyName}`,
+                    total: testPrompt.modelsTotal,
+                    added: testPrompt.modelsAdded,
+                  })
+                : t('testPrompt.bodyImported', {
+                    target: `${testPrompt.providerName} / ${testPrompt.keyName}`,
+                    total: testPrompt.modelsTotal,
+                  })}
             </p>
             <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>
-              Note: Testing sends a minimal request to each model and consumes a very small amount of tokens.
+              {t('testPrompt.note')}
             </p>
             <div className="modal-footer">
-              <button type="button" className="btn" onClick={() => setTestPrompt(null)}>Later</button>
+              <button type="button" className="btn" onClick={() => setTestPrompt(null)}>{t('common.later')}</button>
               <button
                 type="button"
                 className="btn primary"
@@ -2121,7 +2166,7 @@ function ProvidersPage({
                   onSelectKeyAndTest(providerId, keyId)
                 }}
               >
-                Test All
+                {t('common.testAll')}
               </button>
             </div>
           </div>
@@ -2130,18 +2175,18 @@ function ProvidersPage({
       {adding && (
         <div className="modal-backdrop" onClick={() => setAdding(false)}>
           <form className="modal" onSubmit={handleAdd} onClick={(e) => e.stopPropagation()}>
-            <h2>Add Provider</h2>
+            <h2>{t('providers.addTitle')}</h2>
             <div className="field-group">
-              <div className="field-label"><span>Domain or URL</span></div>
+              <div className="field-label"><span>{t('providers.domainOrUrl')}</span></div>
               <input {...NO_AUTO_CAP} className="input" placeholder="e.g. ai.example.com" value={url} onChange={(e) => setUrl(e.target.value)} required autoFocus />
             </div>
             <div className="field-group">
-              <div className="field-label"><span>Name (optional, defaults to domain)</span></div>
-              <input {...NO_AUTO_CAP} className="input" placeholder="Optional" value={name} onChange={(e) => setName(e.target.value)} />
+              <div className="field-label"><span>{t('providers.nameOptional')}</span></div>
+              <input {...NO_AUTO_CAP} className="input" placeholder={t('common.optional')} value={name} onChange={(e) => setName(e.target.value)} />
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn" onClick={() => setAdding(false)}>Cancel</button>
-              <button type="submit" className="btn primary" disabled={saving}>{saving ? 'Checking...' : 'Add'}</button>
+              <button type="button" className="btn" onClick={() => setAdding(false)}>{t('common.cancel')}</button>
+              <button type="submit" className="btn primary" disabled={saving}>{saving ? t('common.checking') : t('common.add')}</button>
             </div>
           </form>
         </div>
@@ -2288,6 +2333,7 @@ function ProviderDetailPage({
   onNotify: (msg: string) => void
   onError: (e: unknown) => void
 }) {
+  const { t } = useI18n()
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const [group, setGroup] = useState('')
@@ -2421,7 +2467,7 @@ function ProviderDetailPage({
     <div>
       <BreadcrumbNav
         items={[
-          { label: 'Providers', onClick: onBack },
+          { label: t('nav.providers'), onClick: onBack },
           { label: provider.name },
         ]}
       />
@@ -2447,7 +2493,7 @@ function ProviderDetailPage({
           {syncing && <span className="badge">Syncing...</span>}
         </div>
         <div className="row-actions">
-          <button className="btn primary" onClick={() => setAdding(!adding)}>+ Add Key</button>
+          <button className="btn primary" onClick={() => setAdding(!adding)}>{t('provider.addKey')}</button>
         </div>
       </div>
       <div className="row-sub" style={{ marginBottom: 16 }}>
@@ -2657,6 +2703,7 @@ function KeyDetailPage({
   onNotify: (msg: string) => void
   onError: (e: unknown) => void
 }) {
+  const { t } = useI18n()
   const [search, setSearch] = useState('')
   const [secret, setSecret] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
@@ -2814,7 +2861,7 @@ function KeyDetailPage({
     <div>
       <BreadcrumbNav
         items={[
-          { label: 'Providers', onClick: onBackToProviders },
+          { label: t('nav.providers'), onClick: onBackToProviders },
           { label: provider.name, onClick: onBack },
           { label: key.name },
         ]}
@@ -3321,6 +3368,7 @@ function ActivityPage({
   agents: AgentItem[]
   onRefresh: () => void
 }) {
+  const { t } = useI18n()
   const [agentFilter, setAgentFilter] = useState('')
   const [errorsOnly, setErrorsOnly] = useState(false)
 
@@ -3339,15 +3387,15 @@ function ActivityPage({
   return (
     <div>
       <div className="header">
-        <h1>Activity</h1>
+        <h1>{t('activity.title')}</h1>
         <div className="row-actions">
           <select className="input" value={agentFilter} onChange={(e) => setAgentFilter(e.target.value)}>
-            <option value="">All agents</option>
+            <option value="">{t('nav.agents')}</option>
             {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
           <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13 }}>
             <input type="checkbox" checked={errorsOnly} onChange={(e) => setErrorsOnly(e.target.checked)} />
-            Errors only
+            {t('activity.errorsOnly')}
           </label>
         </div>
       </div>
@@ -3355,22 +3403,22 @@ function ActivityPage({
       <table className="table">
         <thead>
           <tr>
-            <th>Time</th>
-            <th>Agent</th>
-            <th>Model</th>
+            <th>{t('activity.colTime')}</th>
+            <th>{t('activity.colAgent')}</th>
+            <th>{t('activity.colModel')}</th>
             <th>Route</th>
-            <th>Status</th>
-            <th>Latency</th>
-            <th>In</th>
-            <th>Out</th>
-            <th>Cache Read</th>
-            <th>Cache Write</th>
-            <th>Cache Hit</th>
+            <th>{t('activity.colStatus')}</th>
+            <th>{t('activity.colLatency')}</th>
+            <th>{t('activity.colInput')}</th>
+            <th>{t('activity.colOutput')}</th>
+            <th>{t('activity.colCacheRead')}</th>
+            <th>{t('activity.colCacheWrite')}</th>
+            <th>{t('activity.colCacheHit')}</th>
           </tr>
         </thead>
         <tbody>
           {filtered.length === 0 && (
-            <tr><td colSpan={11} className="row-sub">No activity recorded yet.</td></tr>
+            <tr><td colSpan={11} className="row-sub">{t('activity.empty')}</td></tr>
           )}
           {filtered.map((e) => {
             const inTok = e.input_tokens || 0
@@ -3407,34 +3455,35 @@ function ActivityPage({
 }
 
 function GatewayPage({ status }: { status: StatusResponse }) {
+  const { t } = useI18n()
   const h = status.gateway.health
   return (
     <div>
-      <div className="header"><h1>Gateway</h1></div>
+      <div className="header"><h1>{t('gateway.title')}</h1></div>
       <div className="row-list">
         <div className="row">
-          <span className="row-sub">Status</span>
+          <span className="row-sub">{t('gateway.status')}</span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <span className={`dot ${status.gateway.running ? 'ok' : 'err'}`} />
             <span>
               {status.gateway.running
-                ? `Running on 127.0.0.1:${status.gateway.port} (pid ${h?.pid ?? '-'})`
-                : 'Stopped'}
+                ? t('gateway.runningOn', { port: status.gateway.port, pid: h?.pid ?? '-' })
+                : t('gateway.stopped')}
             </span>
           </span>
         </div>
         {h && (
           <div className="row">
-            <span className="row-sub">Today</span>
+            <span className="row-sub">{t('gateway.today')}</span>
             <span>{h.stats.today_requests} requests · {(h.stats.error_rate * 100).toFixed(1)}% errors · p50 {h.stats.p50_latency_ms}ms</span>
           </div>
         )}
         <div className="row">
-          <span className="row-sub">LLM Endpoints</span>
+          <span className="row-sub">{t('gateway.endpoints')}</span>
           <span className="mono">/v1/messages · /v1/responses · /v1/chat/completions · /v1/models</span>
         </div>
         <div className="row">
-          <span className="row-sub">Internal</span>
+          <span className="row-sub">{t('gateway.internal')}</span>
           <span className="mono">/0key/api · /0key/catalog/&lt;agent&gt;</span>
         </div>
       </div>
@@ -3446,6 +3495,8 @@ function SettingsPage({
   status,
   appearance,
   onChangeAppearance,
+  language,
+  onChangeLanguage,
   onRefresh,
   onNotify,
   onError,
@@ -3453,10 +3504,13 @@ function SettingsPage({
   status: StatusResponse
   appearance: 'auto' | 'light' | 'dark'
   onChangeAppearance: (next: 'auto' | 'light' | 'dark') => void
+  language: LanguagePref
+  onChangeLanguage: (next: LanguagePref) => void
   onRefresh: () => void
   onNotify: (msg: string) => void
   onError: (e: unknown) => void
 }) {
+  const { t } = useI18n()
   const [port, setPort] = useState(String(status.settings.gateway_port))
   const [syncingCatalog, setSyncingCatalog] = useState(false)
 
@@ -3482,17 +3536,17 @@ function SettingsPage({
 
   return (
     <div>
-      <div className="header"><h1>Settings</h1></div>
+      <div className="header"><h1>{t('settings.title')}</h1></div>
 
       <div className="row-list">
         <div className="row">
           <div className="row-main">
-            <div className="row-title">Appearance</div>
-            <div className="row-sub">Choose light, dark, or match your system appearance</div>
+            <div className="row-title">{t('settings.appearance')}</div>
+            <div className="row-sub">{t('settings.appearanceSub')}</div>
           </div>
           <select
             className="input"
-            aria-label="Appearance"
+            aria-label={t('settings.appearance')}
             value={appearance}
             onChange={(e) => {
               const next = e.target.value as 'auto' | 'light' | 'dark'
@@ -3500,39 +3554,61 @@ function SettingsPage({
               update({ appearance: next })
             }}
           >
-            <option value="auto">Auto</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
+            <option value="auto">{t('common.auto')}</option>
+            <option value="light">{t('common.light')}</option>
+            <option value="dark">{t('common.dark')}</option>
           </select>
         </div>
 
         <div className="row">
           <div className="row-main">
-            <div className="row-title">Model Metadata Catalog</div>
+            <div className="row-title">{t('settings.language')}</div>
+            <div className="row-sub">{t('settings.languageSub')}</div>
+          </div>
+          <select
+            className="input"
+            aria-label={t('settings.language')}
+            value={language}
+            onChange={(e) => {
+              const next = normalizeLanguagePref(e.target.value)
+              onChangeLanguage(next)
+              update({ language: next })
+            }}
+          >
+            <option value="auto">{t('settings.languageAuto')}</option>
+            {LOCALES.map((loc) => (
+              <option key={loc.code} value={loc.code}>{loc.nativeName}</option>
+            ))}
+          </select>
+        </div>
+
+        <div className="row">
+          <div className="row-main">
+            <div className="row-title">{t('settings.catalog')}</div>
             <div className="row-sub">
               {status.settings.catalog_synced_at
-                ? `Last synced: ${new Date(status.settings.catalog_synced_at).toLocaleString()}`
-                : 'Not synced yet'}
+                ? t('settings.catalogSynced', { time: new Date(status.settings.catalog_synced_at).toLocaleString() })
+                : t('settings.catalogSub')}
             </div>
           </div>
           <button className="btn" onClick={syncCatalog} disabled={syncingCatalog}>
-            {syncingCatalog ? 'Syncing...' : 'Sync Now'}
+            {syncingCatalog ? t('common.syncing') : t('settings.syncNow')}
           </button>
         </div>
         <div className="row">
           <div className="row-main">
-            <div className="row-title">Gateway Port</div>
-            <div className="row-sub">Local port for the LLM pass-through gateway</div>
+            <div className="row-title">{t('settings.gatewayPort')}</div>
+            <div className="row-sub">{t('settings.gatewayPortSub')}</div>
           </div>
           <div className="row-actions">
             <input {...NO_AUTO_CAP} className="input mono" style={{ width: 90 }} value={port} onChange={(e) => setPort(e.target.value)} />
-            <button className="btn" onClick={() => update({ gateway_port: Number(port) })}>Save</button>
+            <button className="btn" onClick={() => update({ gateway_port: Number(port) })}>{t('common.save')}</button>
           </div>
         </div>
         <div className="row">
           <div className="row-main">
-            <div className="row-title">Direct Config Mode (Disable Gateway)</div>
-            <div className="row-sub">Warning: writes real provider API keys directly into agent config files</div>
+            <div className="row-title">{t('settings.directMode')}</div>
+            <div className="row-sub">{t('settings.directModeSub')}</div>
           </div>
           <input
             type="checkbox"
@@ -3542,8 +3618,8 @@ function SettingsPage({
         </div>
         <div className="row">
           <div className="row-main">
-            <div className="row-title">Show Gateway Page (Advanced)</div>
-            <div className="row-sub">Show the Gateway tab in the sidebar</div>
+            <div className="row-title">{t('settings.showGateway')}</div>
+            <div className="row-sub">{t('settings.showGatewaySub')}</div>
           </div>
           <input
             type="checkbox"
@@ -3554,23 +3630,23 @@ function SettingsPage({
         {status.capabilities.is_desktop && (
           <div className="row">
             <div className="row-main">
-              <div className="row-title">Auto-enter Lite Mode</div>
+              <div className="row-title">{t('settings.liteMode')}</div>
               <div className="row-sub">
-                Close the UI window after idling in the tray to save memory while keeping the local gateway running
+                {t('settings.liteModeSub')}
               </div>
             </div>
             <select
               className="input"
-              aria-label="Auto-enter Lite Mode"
+              aria-label={t('settings.liteMode')}
               value={String(status.settings.lite_mode_idle_mins || 0)}
               onChange={(e) => update({ lite_mode_idle_mins: Number(e.target.value) })}
             >
-              <option value="0">Off</option>
-              <option value="5">After 5 minutes</option>
-              <option value="15">After 15 minutes</option>
-              <option value="30">After 30 minutes</option>
-              <option value="60">After 1 hour</option>
-              <option value="120">After 2 hours</option>
+              <option value="0">{t('common.off')}</option>
+              <option value="5">{t('settings.afterMinutes', { n: 5 })}</option>
+              <option value="15">{t('settings.afterMinutes', { n: 15 })}</option>
+              <option value="30">{t('settings.afterMinutes', { n: 30 })}</option>
+              <option value="60">{t('settings.afterHour')}</option>
+              <option value="120">{t('settings.afterHours', { n: 2 })}</option>
             </select>
           </div>
         )}
@@ -3592,6 +3668,7 @@ function BackupPage({
   onNotify: (msg: string) => void
   onError: (e: unknown) => void
 }) {
+  const { t } = useI18n()
   const [overview, setOverview] = useState<BackupsOverview | null>(null)
   const [includeKeys, setIncludeKeys] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -3740,18 +3817,18 @@ function BackupPage({
   return (
     <div>
       <div className="header">
-        <h1>Backup</h1>
+        <h1>{t('backup.title')}</h1>
       </div>
 
       {/* Top section: 0key Configuration Export, Restore, Auto-backup Settings & List */}
       <div className="section" style={{ marginTop: 0 }}>
-        <h3 className="section-title">0key Configuration</h3>
+        <h3 className="section-title">{t('backup.0keySection')}</h3>
         <div className="row-list">
           <div className="row">
             <div className="row-main">
-              <div className="row-title">Export &amp; Restore</div>
+              <div className="row-title">{t('backup.exportImport')}</div>
               <div className="row-sub">
-                Export your providers, models, and agent settings as a JSON file, or restore from a previous export.
+                {t('backup.exportImportSub')}
               </div>
               {allowKeys && (
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 12, color: 'var(--muted)', cursor: 'pointer' }}>
@@ -3760,19 +3837,19 @@ function BackupPage({
                     checked={includeKeys}
                     onChange={(e) => setIncludeKeys(e.target.checked)}
                   />
-                  Include API keys in export
+                  {t('backup.includeKeys')}
                 </label>
               )}
             </div>
             <div className="row-actions">
               <button className="btn primary" disabled={busy} onClick={doExport}>
-                Export Config
+                {t('common.export')}
               </button>
               <button className="btn" disabled={busy} onClick={() => importRef.current?.click()}>
-                Import &amp; Restore
+                {t('common.import')}
               </button>
               <button className="btn" disabled={busy} onClick={doCreateAppBackup}>
-                Backup Now
+                {t('backup.backupNow')}
               </button>
               <input
                 ref={importRef}
@@ -3791,27 +3868,27 @@ function BackupPage({
           {cfg && (
             <div className="row">
               <div className="row-main">
-                <div className="row-title">Config Backups</div>
+                <div className="row-title">{t('backup.configBackups')}</div>
                 <div className="row-sub">
-                  Automatically saved whenever 0key configuration changes
+                  {t('backup.configBackupsSub')}
                   {overview?.app_backups_dir ? ` · ${shortenHome(overview.app_backups_dir, homeDir)}` : ''}
                 </div>
               </div>
               <div className="row-actions">
                 <select
                   className="input"
-                  aria-label="Retain config backups"
+                  aria-label={t('backup.configBackups')}
                   value={String(cfg.app_backup_retain_count)}
                   onChange={(e) => updateSettings({ app_backup_retain_count: Number(e.target.value) })}
                 >
-                  <option value="10">Keep 10</option>
-                  <option value="20">Keep 20</option>
-                  <option value="50">Keep 50</option>
-                  <option value="100">Keep 100</option>
-                  <option value="0">Keep all</option>
+                  <option value="10">{t('backup.keepN', { n: 10 })}</option>
+                  <option value="20">{t('backup.keepN', { n: 20 })}</option>
+                  <option value="50">{t('backup.keepN', { n: 50 })}</option>
+                  <option value="100">{t('backup.keepN', { n: 100 })}</option>
+                  <option value="0">{t('backup.keepAll')}</option>
                 </select>
                 <button className="btn" onClick={() => setShowBrowse(true)}>
-                  Browse{appBackups.length > 0 ? ` (${appBackups.length})` : ''}
+                  {t('common.browse')}{appBackups.length > 0 ? ` (${appBackups.length})` : ''}
                 </button>
               </div>
             </div>
@@ -3822,9 +3899,9 @@ function BackupPage({
       {/* Bottom section: Agent Config Backup Settings (snapshots live in each agent's History) */}
       <div className="section">
         <div className="header" style={{ marginBottom: 8 }}>
-          <h3 className="section-title" style={{ margin: 0 }}>Agent Config Backups</h3>
+          <h3 className="section-title" style={{ margin: 0 }}>{t('backup.agentSection')}</h3>
           <button className="btn" disabled={busy || configurableAgents.length === 0} onClick={doSnapshotAgents}>
-            Backup All Agents
+            {t('backup.backupAllAgents')}
           </button>
         </div>
 
@@ -3832,9 +3909,9 @@ function BackupPage({
           <div className="row-list">
             <div className="row">
               <div className="row-main">
-                <div className="row-title">Auto-backup Before Applying Changes</div>
+                <div className="row-title">{t('backup.autoBackup')}</div>
                 <div className="row-sub">
-                  Snapshot each agent&apos;s config files before 0key writes changes
+                  {t('backup.autoBackupSub')}
                   {overview?.agent_backups_dir ? ` · ${shortenHome(overview.agent_backups_dir, homeDir)}` : ''}
                 </div>
               </div>
@@ -3976,6 +4053,7 @@ function AgentHistoryModal({
   onNotify: (msg: string) => void
   onError: (e: unknown) => void
 }) {
+  const { t } = useI18n()
   const [entries, setEntries] = useState<HistoryEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -4072,11 +4150,11 @@ function AgentHistoryModal({
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" style={{ maxWidth: 620 }} onClick={(e) => e.stopPropagation()}>
         <div className="header" style={{ marginBottom: 0 }}>
-          <h2 style={{ margin: 0 }}>History · {agent.name}</h2>
+          <h2 style={{ margin: 0 }}>{t('history.title', { name: agent.name })}</h2>
           <div className="row-actions">
             {agent.config_path && (
               <button type="button" className="btn" disabled={busy} onClick={doBackupNow}>
-                Backup Now
+                {t('backup.backupNow')}
               </button>
             )}
             <button
@@ -4085,9 +4163,9 @@ function AgentHistoryModal({
               disabled={busy || entries.length === 0}
               onClick={doDeleteAll}
             >
-              Delete All
+              {t('common.deleteAll')}
             </button>
-            <button type="button" className="btn ghost" onClick={onClose}>Close</button>
+            <button type="button" className="btn ghost" onClick={onClose}>{t('common.close')}</button>
           </div>
         </div>
 

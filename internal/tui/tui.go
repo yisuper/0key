@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,11 @@ import (
 	"github.com/agent-0key/agent-0key/internal/provider"
 	"github.com/agent-0key/agent-0key/internal/store"
 )
+
+func shortenHome(path string) string {
+	home, _ := os.UserHomeDir()
+	return agents.ShortenHome(path, home)
+}
 
 type tabKind int
 
@@ -558,7 +564,7 @@ func (m Model) handleAgentsListKey(k string) Model {
 	case "p":
 		if m.cursor < len(list) {
 			a := list[m.cursor]
-			m.startPrompt(promptAgentConfigPath, a.ID, "Config Path (empty for manual)", a.ConfigPath)
+			m.startPrompt(promptAgentConfigPath, a.ID, "Config Path (empty for manual)", shortenHome(a.ConfigPath))
 		}
 	case "x":
 		if m.cursor < len(list) {
@@ -768,7 +774,7 @@ func (m Model) handleAgentDetailKey(k string) (tea.Model, tea.Cmd) {
 		}
 	case "p":
 		if a != nil {
-			m.startPrompt(promptAgentConfigPath, a.ID, "Config Path (empty for manual)", a.ConfigPath)
+			m.startPrompt(promptAgentConfigPath, a.ID, "Config Path (empty for manual)", shortenHome(a.ConfigPath))
 		}
 	case "R":
 		if a != nil {
@@ -1508,7 +1514,7 @@ func (m Model) viewAgentDetail() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s  (%s)\n", titleStyle.Render("‹ "+a.Ref()), a.Type)
 	if a.ConfigPath != "" {
-		fmt.Fprintf(&b, "Config: %s\n", a.ConfigPath)
+		fmt.Fprintf(&b, "Config: %s\n", shortenHome(a.ConfigPath))
 	} else {
 		fmt.Fprintf(&b, "Config: %s\n", dimStyle.Render("(manual / empty)"))
 	}

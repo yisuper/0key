@@ -108,6 +108,14 @@ function displayURL(raw: string): string {
   return raw.replace(/^https?:\/\//i, '').replace(/\/+$/, '')
 }
 
+function shortenHome(text: string, homeDir?: string): string {
+  if (!text || !homeDir) return text
+  const cleanHome = homeDir.replace(/[/\\]+$/, '')
+  if (!cleanHome) return text
+  const escaped = cleanHome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return text.replace(new RegExp(`${escaped}(?=[/\\\\"'\\s,;:)]|$)`, 'g'), '~')
+}
+
 function ProviderIconBadge({
   provider,
   size = 28,
@@ -355,8 +363,11 @@ export default function App() {
   const [quitting, setQuitting] = useState(false)
   const [toast, setToast] = useState<{ text: string; backupId?: string } | null>(null)
 
+  const homeDirRef = useRef<string | undefined>(undefined)
+  homeDirRef.current = status?.home_dir
+
   const notify = useCallback((text: string, backupId?: string) => {
-    setToast({ text, backupId })
+    setToast({ text: shortenHome(text, homeDirRef.current), backupId })
   }, [])
 
   const handleErr = useCallback((err: unknown) => {
@@ -388,7 +399,7 @@ export default function App() {
       if (err.code === 'model_in_use') {
         setAlertModal({
           title: 'Model In Use',
-          message: err.message,
+          message: shortenHome(err.message, homeDirRef.current),
         })
         return
       }
@@ -636,6 +647,7 @@ export default function App() {
             agent={agents.find((a) => a.id === selAgentId) || null}
             providers={providers}
             allowKeys={allowKeys}
+            homeDir={status?.home_dir}
             onBack={() => setSelAgentId(null)}
             onEditModel={setEditingModel}
             onOpenCtxMenu={setCtxMenu}
@@ -699,6 +711,7 @@ export default function App() {
         {tab === 'backup' && (
           <BackupPage
             agents={agents}
+            homeDir={status?.home_dir}
             onRefreshAll={loadAll}
             onNotify={notify}
             onError={handleErr}
@@ -1217,6 +1230,7 @@ function AgentDetailPage({
   agent,
   providers,
   allowKeys,
+  homeDir,
   onBack,
   onEditModel,
   onOpenCtxMenu,
@@ -1229,6 +1243,7 @@ function AgentDetailPage({
   agent: AgentItem | null
   providers: ProviderItem[]
   allowKeys: boolean
+  homeDir?: string
   onBack: () => void
   onEditModel: (m: EditingModelState) => void
   onOpenCtxMenu: (m: CtxMenuState) => void
@@ -1240,7 +1255,7 @@ function AgentDetailPage({
 }) {
   const [doctor, setDoctor] = useState<DoctorReport | null>(null)
   const [search, setSearch] = useState('')
-  const [configPath, setConfigPath] = useState(agent?.config_path_display || agent?.config_path || '')
+  const [configPath, setConfigPath] = useState(agent?.config_path_display || shortenHome(agent?.config_path || '', homeDir))
   const [revealedKey, setRevealedKey] = useState<string | null>(null)
   const [showHiddenModels, setShowHiddenModels] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
@@ -1251,7 +1266,7 @@ function AgentDetailPage({
   const [testingKey, setTestingKey] = useState<string | null>(null)
 
   useEffect(() => {
-    setConfigPath(agent?.config_path_display || agent?.config_path || '')
+    setConfigPath(agent?.config_path_display || shortenHome(agent?.config_path || '', homeDir))
     setRevealedKey(null)
     if (agent) {
       api.doctorAgent(agent.id).then(setDoctor).catch(() => {})
@@ -3243,11 +3258,13 @@ function SettingsPage({
 
 function BackupPage({
   agents,
+  homeDir,
   onRefreshAll,
   onNotify,
   onError,
 }: {
   agents: AgentItem[]
+  homeDir?: string
   onRefreshAll: () => void
   onNotify: (msg: string) => void
   onError: (e: unknown) => void
@@ -3454,7 +3471,7 @@ function BackupPage({
                 <div className="row-title">Config Backups</div>
                 <div className="row-sub">
                   Automatically saved whenever 0key configuration changes
-                  {overview?.app_backups_dir ? ` · ${overview.app_backups_dir}` : ''}
+                  {overview?.app_backups_dir ? ` · ${shortenHome(overview.app_backups_dir, homeDir)}` : ''}
                 </div>
               </div>
               <div className="row-actions">
@@ -3495,7 +3512,7 @@ function BackupPage({
                 <div className="row-title">Auto-backup Before Applying Changes</div>
                 <div className="row-sub">
                   Snapshot each agent&apos;s config files before 0key writes changes
-                  {overview?.agent_backups_dir ? ` · ${overview.agent_backups_dir}` : ''}
+                  {overview?.agent_backups_dir ? ` · ${shortenHome(overview.agent_backups_dir, homeDir)}` : ''}
                 </div>
               </div>
               <button

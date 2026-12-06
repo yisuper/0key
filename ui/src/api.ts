@@ -134,6 +134,7 @@ export interface BackupsOverview {
 }
 
 export interface StatusResponse {
+  home_dir?: string
   gateway: {
     running: boolean
     port: number

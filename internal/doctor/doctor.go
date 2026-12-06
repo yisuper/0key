@@ -122,7 +122,7 @@ func CheckAgent(s *store.Store, d *store.Data, a *store.AgentConfig, env Env) Re
 		rep.Issues = append(rep.Issues, Issue{
 			Severity: SeverityError,
 			Code:     "config_path_missing",
-			Message:  fmt.Sprintf("Config path %s does not exist", a.ConfigPath),
+			Message:  fmt.Sprintf("Config path %s does not exist", shortenHome(a.ConfigPath, env.HomeDir)),
 			Fix:      fmt.Sprintf("Update it with `0key agent set %s --config-path <path>` or clear it with `--config-path \"\"`", a.Ref()),
 		})
 		return filterDismissedWarnings(rep, a.DismissedWarnings)
@@ -192,7 +192,7 @@ func checkClaude(rep *Report, a *store.AgentConfig, env Env) {
 			rep.Issues = append(rep.Issues, Issue{
 				Severity: SeverityWarning,
 				Code:     "claude_config_dir_mismatch",
-				Message:  fmt.Sprintf("CLAUDE_CONFIG_DIR=%s points to a different directory than %s", dir, a.ConfigPath),
+				Message:  fmt.Sprintf("CLAUDE_CONFIG_DIR=%s points to a different directory than %s", shortenHome(dir, env.HomeDir), shortenHome(a.ConfigPath, env.HomeDir)),
 				Fix:      findEnvFix(env.HomeDir, "CLAUDE_CONFIG_DIR", "Unset CLAUDE_CONFIG_DIR or point this agent to that directory"),
 			})
 		}
@@ -282,7 +282,7 @@ func checkCodex(rep *Report, a *store.AgentConfig, env Env) {
 			rep.Issues = append(rep.Issues, Issue{
 				Severity: SeverityWarning,
 				Code:     "codex_home_mismatch",
-				Message:  fmt.Sprintf("CODEX_HOME=%s points to a different directory than %s", dir, a.ConfigPath),
+				Message:  fmt.Sprintf("CODEX_HOME=%s points to a different directory than %s", shortenHome(dir, env.HomeDir), shortenHome(a.ConfigPath, env.HomeDir)),
 				Fix:      findEnvFix(env.HomeDir, "CODEX_HOME", "Unset CODEX_HOME or manage the CODEX_HOME instance"),
 			})
 		}
@@ -328,7 +328,7 @@ func checkOpenCode(rep *Report, a *store.AgentConfig, env Env) {
 			rep.Issues = append(rep.Issues, Issue{
 				Severity: SeverityWarning,
 				Code:     "opencode_config_dir_mismatch",
-				Message:  fmt.Sprintf("OPENCODE_CONFIG_DIR=%s points to a different directory than %s", dir, a.ConfigPath),
+				Message:  fmt.Sprintf("OPENCODE_CONFIG_DIR=%s points to a different directory than %s", shortenHome(dir, env.HomeDir), shortenHome(a.ConfigPath, env.HomeDir)),
 				Fix:      findEnvFix(env.HomeDir, "OPENCODE_CONFIG_DIR", "Unset OPENCODE_CONFIG_DIR"),
 			})
 		}
@@ -337,7 +337,7 @@ func checkOpenCode(rep *Report, a *store.AgentConfig, env Env) {
 		rep.Issues = append(rep.Issues, Issue{
 			Severity: SeverityWarning,
 			Code:     "opencode_config_overlay",
-			Message:  fmt.Sprintf("OPENCODE_CONFIG=%s overlays global config", v),
+			Message:  fmt.Sprintf("OPENCODE_CONFIG=%s overlays global config", shortenHome(v, env.HomeDir)),
 			Fix:      findEnvFix(env.HomeDir, "OPENCODE_CONFIG", "Unset OPENCODE_CONFIG if it overrides providers.0key or model"),
 		})
 	}
@@ -376,7 +376,7 @@ func checkOpenCode(rep *Report, a *store.AgentConfig, env Env) {
 						rep.Issues = append(rep.Issues, Issue{
 							Severity: SeverityWarning,
 							Code:     "opencode_ancestor_config",
-							Message:  fmt.Sprintf("Ancestor project config %s may override global config", p),
+							Message:  fmt.Sprintf("Ancestor project config %s may override global config", shortenHome(p, env.HomeDir)),
 							Fix:      "Verify it does not override providers.0key or model",
 						})
 					}
@@ -398,7 +398,7 @@ func checkPi(rep *Report, a *store.AgentConfig, env Env) {
 			rep.Issues = append(rep.Issues, Issue{
 				Severity: SeverityWarning,
 				Code:     "pi_agent_dir_mismatch",
-				Message:  fmt.Sprintf("PI_CODING_AGENT_DIR=%s points to a different directory than %s", dir, agentDir),
+				Message:  fmt.Sprintf("PI_CODING_AGENT_DIR=%s points to a different directory than %s", shortenHome(dir, env.HomeDir), shortenHome(agentDir, env.HomeDir)),
 				Fix:      findEnvFix(env.HomeDir, "PI_CODING_AGENT_DIR", "Unset PI_CODING_AGENT_DIR"),
 			})
 		}
@@ -413,8 +413,8 @@ func checkPi(rep *Report, a *store.AgentConfig, env Env) {
 				rep.Issues = append(rep.Issues, Issue{
 					Severity: SeverityError,
 					Code:     "pi_auth_json_override",
-					Message:  fmt.Sprintf("%s contains a stored \"0key\" credential which exclusively overrides models.json apiKey", authPath),
-					Fix:      fmt.Sprintf("Remove the \"0key\" entry from %s", authPath),
+					Message:  fmt.Sprintf("%s contains a stored \"0key\" credential which exclusively overrides models.json apiKey", shortenHome(authPath, env.HomeDir)),
+					Fix:      fmt.Sprintf("Remove the \"0key\" entry from %s", shortenHome(authPath, env.HomeDir)),
 				})
 			}
 		}
@@ -455,7 +455,7 @@ func checkDSH(rep *Report, a *store.AgentConfig, env Env) {
 			rep.Issues = append(rep.Issues, Issue{
 				Severity: SeverityWarning,
 				Code:     "dsh_home_mismatch",
-				Message:  fmt.Sprintf("DSH_HOME=%s points to a different directory than %s", dir, dshHome),
+				Message:  fmt.Sprintf("DSH_HOME=%s points to a different directory than %s", shortenHome(dir, env.HomeDir), shortenHome(dshHome, env.HomeDir)),
 				Fix:      findEnvFix(env.HomeDir, "DSH_HOME", "Unset DSH_HOME"),
 			})
 		}
@@ -472,8 +472,8 @@ func checkDSH(rep *Report, a *store.AgentConfig, env Env) {
 						rep.Issues = append(rep.Issues, Issue{
 							Severity: SeverityError,
 							Code:     "dsh_global_patch_override",
-							Message:  fmt.Sprintf("Global %s defines llm-pi-ai and overrides profile patch %s", globalPatch, patchPath),
-							Fix:      fmt.Sprintf("Remove the llm-pi-ai entry from %s", globalPatch),
+							Message:  fmt.Sprintf("Global %s defines llm-pi-ai and overrides profile patch %s", shortenHome(globalPatch, env.HomeDir), shortenHome(patchPath, env.HomeDir)),
+							Fix:      fmt.Sprintf("Remove the llm-pi-ai entry from %s", shortenHome(globalPatch, env.HomeDir)),
 						})
 						break
 					}
@@ -489,7 +489,7 @@ func checkDSH(rep *Report, a *store.AgentConfig, env Env) {
 		rep.Issues = append(rep.Issues, Issue{
 			Severity: SeverityError,
 			Code:     "dsh_creds_missing",
-			Message:  fmt.Sprintf("%s is missing", credsPath),
+			Message:  fmt.Sprintf("%s is missing", shortenHome(credsPath, env.HomeDir)),
 			Fix:      fmt.Sprintf("Run `0key agent apply %s`", a.Ref()),
 		})
 	} else {
@@ -497,8 +497,8 @@ func checkDSH(rep *Report, a *store.AgentConfig, env Env) {
 			rep.Issues = append(rep.Issues, Issue{
 				Severity: SeverityError,
 				Code:     "dsh_creds_perm",
-				Message:  fmt.Sprintf("%s has mode %04o; dsh requires 0600", credsPath, fi.Mode().Perm()),
-				Fix:      fmt.Sprintf("Run `chmod 600 %s`", credsPath),
+				Message:  fmt.Sprintf("%s has mode %04o; dsh requires 0600", shortenHome(credsPath, env.HomeDir), fi.Mode().Perm()),
+				Fix:      fmt.Sprintf("Run `chmod 600 %s`", shortenHome(credsPath, env.HomeDir)),
 			})
 		}
 		if b, err := os.ReadFile(credsPath); err == nil {
@@ -510,7 +510,7 @@ func checkDSH(rep *Report, a *store.AgentConfig, env Env) {
 					rep.Issues = append(rep.Issues, Issue{
 						Severity: SeverityError,
 						Code:     "dsh_creds_key_missing",
-						Message:  fmt.Sprintf("%s is missing refs.ZEROKEY_GATEWAY_KEY", credsPath),
+						Message:  fmt.Sprintf("%s is missing refs.ZEROKEY_GATEWAY_KEY", shortenHome(credsPath, env.HomeDir)),
 						Fix:      fmt.Sprintf("Run `0key agent apply %s`", a.Ref()),
 					})
 				}
@@ -524,7 +524,7 @@ func checkDSH(rep *Report, a *store.AgentConfig, env Env) {
 		rep.Issues = append(rep.Issues, Issue{
 			Severity: SeverityWarning,
 			Code:     "dsh_legacy_settings",
-			Message:  fmt.Sprintf("Unimported legacy %s still exists", legacy),
+			Message:  fmt.Sprintf("Unimported legacy %s still exists", shortenHome(legacy, env.HomeDir)),
 			Fix:      "Start dsh once to migrate it or remove it",
 		})
 	}

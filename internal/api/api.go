@@ -246,7 +246,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		catalogSyncedAt = fi.ModTime().UTC().Format(time.RFC3339)
 	}
 
+	homeDir, _ := os.UserHomeDir()
 	writeJSON(w, http.StatusOK, map[string]any{
+		"home_dir": homeDir,
 		"gateway": map[string]any{
 			"running": running,
 			"port":    port,
@@ -2085,11 +2087,12 @@ func (s *Server) handleGetBackups(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	homeDir, _ := os.UserHomeDir()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"settings":          d.EffectiveBackupSettings(),
-		"data_dir":          s.store.Dir,
-		"app_backups_dir":   appMgr.Dir,
-		"agent_backups_dir": agentMgr.Dir,
+		"data_dir":          agents.ShortenHome(s.store.Dir, homeDir),
+		"app_backups_dir":   agents.ShortenHome(appMgr.Dir, homeDir),
+		"agent_backups_dir": agents.ShortenHome(agentMgr.Dir, homeDir),
 		"app_backups":       appEntries,
 		"agent_backups":     agentEntries,
 		"allow_key_access":  s.allowKeyAccess,

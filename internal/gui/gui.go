@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"fmt"
 	"net/http"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -254,12 +255,21 @@ func Run(s *store.Store) error {
 		},
 	})
 	host.app = app
+	if runtime.GOOS == "darwin" {
+		app.Event.OnApplicationEvent(events.Mac.ApplicationDidFinishLaunching, func(_ *application.ApplicationEvent) {
+			app.SetIcon(appIcon)
+		})
+	}
 	host.createWindow()
 
 	if ownsGateway {
 		// SystemTray with quick model switching and Lite mode (primary instance only).
 		tray := app.SystemTray.New()
-		tray.SetLabel("0key")
+		if runtime.GOOS == "darwin" {
+			tray.SetTemplateIcon(appIcon)
+		} else {
+			tray.SetIcon(appIcon)
+		}
 		tray.SetTooltip("0key")
 		tray.SetMenu(buildTrayMenu(app, host, s))
 	}

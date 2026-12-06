@@ -75,12 +75,17 @@ macos-app: build
 		'  <key>CFBundleVersion</key><string>$(VERSION)</string>' \
 		'  <key>CFBundleShortVersionString</key><string>$(VERSION)</string>' \
 		'  <key>CFBundleExecutable</key><string>0key</string>' \
-		'  <key>CFBundleIconFile</key><string>AppIcon</string>' \
+		'  <key>CFBundleIconFile</key><string>AppIcon.icns</string>' \
 		'  <key>CFBundlePackageType</key><string>APPL</string>' \
 		'  <key>LSMinimumSystemVersion</key><string>13.0</string>' \
 		'  <key>NSHighResolutionCapable</key><true/>' \
 		'</dict>' \
 		'</plist>' > $(OUT_APP)/Contents/Info.plist
+	@if command -v codesign >/dev/null 2>&1; then codesign --force --deep --sign - "$(OUT_APP)" 2>/dev/null || true; fi
+	@touch "$(OUT_APP)"
+	@if [ -x /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister ]; then \
+		/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$(OUT_APP)" 2>/dev/null || true; \
+	fi
 	@echo "Built $(OUT_APP) (double-click in Finder to launch GUI without Terminal)"
 
 build-nogui:

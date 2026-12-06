@@ -105,13 +105,14 @@ jobs:
             <key>CFBundleVersion</key><string>${VERSION}</string>
             <key>CFBundleShortVersionString</key><string>${VERSION}</string>
             <key>CFBundleExecutable</key><string>0key</string>
-            <key>CFBundleIconFile</key><string>AppIcon</string>
+            <key>CFBundleIconFile</key><string>AppIcon.icns</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>LSMinimumSystemVersion</key><string>13.0</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict>
           </plist>
           EOF
+            touch "$APP"
             ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/0key-${{ matrix.os_name }}-${{ matrix.arch }}.app.zip"
             rm -rf "$APP"
           fi

@@ -521,3 +521,46 @@ html, body, #root {
   gap: 8px;
   margin-top: 4px;
 }
+
+.inline-editable {
+  cursor: text;
+  border-radius: 6px;
+  padding: 1px 6px;
+  margin: -1px -6px;
+  transition: background 0.12s;
+}
+
+.inline-editable:hover {
+  background: var(--hover);
+}
+
+.inline-editable.empty {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.inline-input-title {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  padding: 2px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  outline: 2px solid rgba(0, 113, 227, 0.2);
+  color: var(--text);
+  background: #fff;
+  font-family: inherit;
+}
+
+.inline-input-badge {
+  font-size: 12px;
+  padding: 2px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  outline: 2px solid rgba(0, 113, 227, 0.2);
+  color: var(--text);
+  background: #fff;
+  font-family: inherit;
+  width: 120px;
+}

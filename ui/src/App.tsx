@@ -61,6 +61,88 @@ interface EditingModelState {
   model: ModelItem
 }
 
+interface RenameModalState {
+  title: string
+  name: string
+  withGroup?: boolean
+  group?: string
+  onSubmit: (name: string, group?: string) => Promise<void>
+}
+
+function InlineEditable({
+  value,
+  placeholder,
+  variant = 'title',
+  onSave,
+}: {
+  value: string
+  placeholder?: string
+  variant?: 'title' | 'badge'
+  onSave: (next: string) => Promise<void> | void
+}) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(value)
+
+  useEffect(() => {
+    setDraft(value)
+  }, [value])
+
+  const commit = async () => {
+    setEditing(false)
+    const trimmed = draft.trim()
+    if (trimmed === value) return
+    if (variant === 'title' && !trimmed) {
+      setDraft(value)
+      return
+    }
+    await onSave(trimmed)
+  }
+
+  if (editing) {
+    return (
+      <input
+        className={variant === 'title' ? 'inline-input-title' : 'inline-input-badge'}
+        value={draft}
+        placeholder={placeholder}
+        autoFocus
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            commit()
+          } else if (e.key === 'Escape') {
+            setDraft(value)
+            setEditing(false)
+          }
+        }}
+      />
+    )
+  }
+
+  if (variant === 'badge') {
+    return (
+      <span
+        className={value ? 'badge inline-editable' : 'inline-editable empty'}
+        title="Click to edit group"
+        onClick={() => setEditing(true)}
+      >
+        {value || placeholder || '+ group'}
+      </span>
+    )
+  }
+
+  return (
+    <h1
+      className="inline-editable"
+      title="Click to rename"
+      onClick={() => setEditing(true)}
+    >
+      {value}
+    </h1>
+  )
+}
+
 function uiDoctorFix(iss: DoctorIssue): string | undefined {
   switch (iss.code) {
     case 'no_models':
@@ -117,9 +199,10 @@ export default function App() {
   const [copiedAgent, setCopiedAgent] = useState<{ id: string; name: string } | null>(null)
   const [copiedModelMeta, setCopiedModelMeta] = useState<CopiedModelMeta | null>(null)
 
-  // Overlays: context menu, model metadata editor modal, alert modal, toast
+  // Overlays: context menu, model metadata editor modal, rename modal, alert modal, toast
   const [ctxMenu, setCtxMenu] = useState<CtxMenuState | null>(null)
   const [editingModel, setEditingModel] = useState<EditingModelState | null>(null)
+  const [renameModal, setRenameModal] = useState<RenameModalState | null>(null)
   const [alertModal, setAlertModal] = useState<{ title: string; message: string } | null>(null)
   const [toast, setToast] = useState<{ text: string; backupId?: string } | null>(null)
 
@@ -345,6 +428,7 @@ export default function App() {
             copiedAgent={copiedAgent}
             onSelect={setSelAgentId}
             onOpenCtxMenu={setCtxMenu}
+            onOpenRename={setRenameModal}
             onCopyAgent={(a) => {
               setCopiedAgent({ id: a.id, name: a.name })
               notify(`Copied config of ${a.name}`)
@@ -373,6 +457,8 @@ export default function App() {
             providers={providers}
             allowKeys={allowKeys}
             onSelect={setSelProvId}
+            onOpenCtxMenu={setCtxMenu}
+            onOpenRename={setRenameModal}
             onRefresh={loadAll}
             onNotify={notify}
             onError={handleErr}
@@ -384,6 +470,8 @@ export default function App() {
             allowKeys={allowKeys}
             onBack={() => setSelProvId(null)}
             onSelectKey={setSelKeyId}
+            onOpenCtxMenu={setCtxMenu}
+            onOpenRename={setRenameModal}
             onRefresh={loadAll}
             onNotify={notify}
             onError={handleErr}
@@ -452,6 +540,14 @@ export default function App() {
         />
       )}
 
+      {renameModal && (
+        <RenameModal
+          state={renameModal}
+          onClose={() => setRenameModal(null)}
+          onError={handleErr}
+        />
+      )}
+
       {alertModal && (
         <div className="modal-backdrop" onClick={() => setAlertModal(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -482,6 +578,7 @@ function AgentsPage({
   copiedAgent,
   onSelect,
   onOpenCtxMenu,
+  onOpenRename,
   onCopyAgent,
   onRefresh,
   onNotify,
@@ -491,6 +588,7 @@ function AgentsPage({
   copiedAgent: { id: string; name: string } | null
   onSelect: (id: string) => void
   onOpenCtxMenu: (m: CtxMenuState) => void
+  onOpenRename: (m: RenameModalState) => void
   onCopyAgent: (a: AgentItem) => void
   onRefresh: () => void
   onNotify: (msg: string, bak?: string) => void
@@ -585,6 +683,19 @@ function AgentsPage({
   const buildAgentMenuItems = (a: AgentItem): CtxMenuState['items'] => {
     const items: CtxMenuState['items'] = [
       {
+        label: 'Rename',
+        onClick: () =>
+          onOpenRename({
+            title: 'Rename Agent',
+            name: a.name,
+            onSubmit: async (nextName) => {
+              await api.updateAgent(a.id, { name: nextName })
+              onNotify(`Renamed to ${nextName}`)
+              onRefresh()
+            },
+          }),
+      },
+      {
         label: 'Copy agent config',
         onClick: () => onCopyAgent(a),
       },
@@ -600,11 +711,21 @@ function AgentsPage({
           } catch (err) { onError(err) }
         },
       },
-    ]
-    if (a.source !== 'manual') {
-      items.push({
+      {
         label: 'Hide',
         onClick: () => toggleHidden(a),
+      },
+    ]
+    if (a.source === 'manual') {
+      items.push({
+        label: 'Delete',
+        onClick: async () => {
+          try {
+            await api.deleteAgent(a.id)
+            onNotify(`Deleted ${a.name}`)
+            onRefresh()
+          } catch (err) { onError(err) }
+        },
       })
     }
     return items
@@ -902,7 +1023,17 @@ function AgentDetailPage({
         <div className="breadcrumb">
           <button className="btn ghost" onClick={onBack}>‹ Agents</button>
           <AgentIcon type={agent.type} />
-          <h1>{agent.name}{agent.profile ? ` / ${agent.profile}` : ''}</h1>
+          <InlineEditable
+            value={agent.name}
+            onSave={async (nextName) => {
+              try {
+                await api.updateAgent(agent.id, { name: nextName })
+                onNotify(`Renamed to ${nextName}`)
+                onRefresh()
+              } catch (e) { onError(e) }
+            }}
+          />
+          {agent.profile && <span className="badge">{agent.profile}</span>}
         </div>
       </div>
 
@@ -1071,6 +1202,8 @@ function ProvidersPage({
   providers,
   allowKeys,
   onSelect,
+  onOpenCtxMenu,
+  onOpenRename,
   onRefresh,
   onNotify,
   onError,
@@ -1078,6 +1211,8 @@ function ProvidersPage({
   providers: ProviderItem[]
   allowKeys: boolean
   onSelect: (id: string) => void
+  onOpenCtxMenu: (m: CtxMenuState) => void
+  onOpenRename: (m: RenameModalState) => void
   onRefresh: () => void
   onNotify: (msg: string) => void
   onError: (e: unknown) => void
@@ -1150,6 +1285,41 @@ function ProvidersPage({
         {providers.length === 0 && <div className="row"><span className="row-sub">No providers yet.</span></div>}
         {providers.map((p, idx) => {
           const enabled = p.keys.reduce((acc, k) => acc + k.models.filter((m) => m.enabled).length, 0)
+          const buildProvMenu = (): CtxMenuState['items'] => [
+            {
+              label: 'Rename',
+              onClick: () =>
+                onOpenRename({
+                  title: 'Rename Provider',
+                  name: p.name,
+                  onSubmit: async (nextName) => {
+                    await api.updateProvider(p.id, { name: nextName })
+                    onNotify(`Renamed to ${nextName}`)
+                    onRefresh()
+                  },
+                }),
+            },
+            {
+              label: 'Sync Models',
+              onClick: async () => {
+                try {
+                  await api.syncProvider(p.id)
+                  onNotify(`Synced models for ${p.name}`)
+                  onRefresh()
+                } catch (err) { onError(err) }
+              },
+            },
+            {
+              label: 'Delete',
+              onClick: async () => {
+                try {
+                  await api.deleteProvider(p.id)
+                  onNotify(`Deleted ${p.name}`)
+                  onRefresh()
+                } catch (err) { onError(err) }
+              },
+            },
+          ]
           return (
             <div
               key={p.id}
@@ -1159,6 +1329,10 @@ function ProvidersPage({
               onDragOver={(e) => { e.preventDefault(); setOverIdx(idx) }}
               onDragLeave={() => setOverIdx(null)}
               onDrop={() => handleDrop(idx)}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                onOpenCtxMenu({ x: e.clientX, y: e.clientY, items: buildProvMenu() })
+              }}
               onClick={() => onSelect(p.id)}
             >
               <div className="row-left">
@@ -1173,7 +1347,19 @@ function ProvidersPage({
                   </div>
                 </div>
               </div>
-              <span className="row-sub">›</span>
+              <div className="row-actions" onClick={(e) => e.stopPropagation()}>
+                <button
+                  className="btn ellipsis"
+                  aria-label="More actions"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    const pos = menuPosFromButton(e.currentTarget)
+                    onOpenCtxMenu({ ...pos, items: buildProvMenu() })
+                  }}
+                >
+                  ⋯
+                </button>
+              </div>
             </div>
           )
         })}
@@ -1187,6 +1373,8 @@ function ProviderDetailPage({
   allowKeys,
   onBack,
   onSelectKey,
+  onOpenCtxMenu,
+  onOpenRename,
   onRefresh,
   onNotify,
   onError,
@@ -1195,6 +1383,8 @@ function ProviderDetailPage({
   allowKeys: boolean
   onBack: () => void
   onSelectKey: (id: string) => void
+  onOpenCtxMenu: (m: CtxMenuState) => void
+  onOpenRename: (m: RenameModalState) => void
   onRefresh: () => void
   onNotify: (msg: string) => void
   onError: (e: unknown) => void
@@ -1268,7 +1458,16 @@ function ProviderDetailPage({
       <div className="header">
         <div className="breadcrumb">
           <button className="btn ghost" onClick={onBack}>‹ Providers</button>
-          <h1>{provider.name}</h1>
+          <InlineEditable
+            value={provider.name}
+            onSave={async (nextName) => {
+              try {
+                await api.updateProvider(provider.id, { name: nextName })
+                onNotify(`Renamed to ${nextName}`)
+                onRefresh()
+              } catch (e) { onError(e) }
+            }}
+          />
         </div>
         <div className="row-actions">
           <button className="btn" onClick={handleSync}>Sync Models</button>
@@ -1293,6 +1492,43 @@ function ProviderDetailPage({
         {provider.keys.length === 0 && <div className="row"><span className="row-sub">No keys yet.</span></div>}
         {provider.keys.map((k, idx) => {
           const enabled = k.models.filter((m) => m.enabled).length
+          const buildKeyMenu = (): CtxMenuState['items'] => [
+            {
+              label: 'Edit Name & Group',
+              onClick: () =>
+                onOpenRename({
+                  title: 'Edit Key',
+                  name: k.name,
+                  withGroup: true,
+                  group: k.group || '',
+                  onSubmit: async (nextName, nextGroup) => {
+                    await api.updateKey(k.id, { name: nextName, group: nextGroup ?? '' })
+                    onNotify(`Updated key ${nextName}`)
+                    onRefresh()
+                  },
+                }),
+            },
+            {
+              label: 'Sync Models',
+              onClick: async () => {
+                try {
+                  const res = await api.syncKey(k.id)
+                  onNotify(`Synced ${res.models} models for ${k.name}`)
+                  onRefresh()
+                } catch (err) { onError(err) }
+              },
+            },
+            {
+              label: 'Delete',
+              onClick: async () => {
+                try {
+                  await api.deleteKey(provider.id, k.id)
+                  onNotify(`Deleted key ${k.name}`)
+                  onRefresh()
+                } catch (err) { onError(err) }
+              },
+            },
+          ]
           return (
             <div
               key={k.id}
@@ -1302,6 +1538,10 @@ function ProviderDetailPage({
               onDragOver={(e) => { e.preventDefault(); setOverIdx(idx) }}
               onDragLeave={() => setOverIdx(null)}
               onDrop={() => handleDrop(idx)}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                onOpenCtxMenu({ x: e.clientX, y: e.clientY, items: buildKeyMenu() })
+              }}
               onClick={() => onSelectKey(k.id)}
             >
               <div className="row-left">
@@ -1314,7 +1554,19 @@ function ProviderDetailPage({
                   <div className="row-sub mono">sk-****{k.last4} · {enabled}/{k.models.length} enabled</div>
                 </div>
               </div>
-              <span className="row-sub">›</span>
+              <div className="row-actions" onClick={(e) => e.stopPropagation()}>
+                <button
+                  className="btn ellipsis"
+                  aria-label="More actions"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    const pos = menuPosFromButton(e.currentTarget)
+                    onOpenCtxMenu({ ...pos, items: buildKeyMenu() })
+                  }}
+                >
+                  ⋯
+                </button>
+              </div>
             </div>
           )
         })}
@@ -1399,8 +1651,28 @@ function KeyDetailPage({
       <div className="header">
         <div className="breadcrumb">
           <button className="btn ghost" onClick={onBack}>‹ {provider.name}</button>
-          <h1>{key.name}</h1>
-          {key.group && <span className="badge">{key.group}</span>}
+          <InlineEditable
+            value={key.name}
+            onSave={async (nextName) => {
+              try {
+                await api.updateKey(key.id, { name: nextName })
+                onNotify(`Renamed key to ${nextName}`)
+                onRefresh()
+              } catch (e) { onError(e) }
+            }}
+          />
+          <InlineEditable
+            variant="badge"
+            value={key.group || ''}
+            placeholder="+ group"
+            onSave={async (nextGroup) => {
+              try {
+                await api.updateKey(key.id, { group: nextGroup })
+                onNotify(nextGroup ? `Group set to ${nextGroup}` : 'Cleared group')
+                onRefresh()
+              } catch (e) { onError(e) }
+            }}
+          />
         </div>
         <button className="btn" onClick={syncModels} disabled={syncing}>
           {syncing ? 'Syncing...' : 'Sync Models'}
@@ -1599,6 +1871,58 @@ function ModelMetaModal({
           <div style={{ flex: 1 }} />
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
           <button type="submit" className="btn primary" disabled={saving || protocols.length === 0}>
+            {saving ? 'Saving...' : 'Save'}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+function RenameModal({
+  state,
+  onClose,
+  onError,
+}: {
+  state: RenameModalState
+  onClose: () => void
+  onError: (e: unknown) => void
+}) {
+  const [name, setName] = useState(state.name)
+  const [group, setGroup] = useState(state.group || '')
+  const [saving, setSaving] = useState(false)
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!name.trim()) return
+    setSaving(true)
+    try {
+      await state.onSubmit(name.trim(), state.withGroup ? group.trim() : undefined)
+      onClose()
+    } catch (err) {
+      onError(err)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <form className="modal" onSubmit={submit} onClick={(e) => e.stopPropagation()}>
+        <h2>{state.title}</h2>
+        <div className="field-group">
+          <div className="field-label"><span>Name</span></div>
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} required autoFocus />
+        </div>
+        {state.withGroup && (
+          <div className="field-group">
+            <div className="field-label"><span>Group (optional)</span></div>
+            <input className="input" value={group} placeholder="e.g. claude" onChange={(e) => setGroup(e.target.value)} />
+          </div>
+        )}
+        <div className="modal-footer">
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn primary" disabled={saving || !name.trim()}>
             {saving ? 'Saving...' : 'Save'}
           </button>
         </div>

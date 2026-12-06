@@ -229,15 +229,18 @@ func TestAgentOperationsAndModelBinding(t *testing.T) {
 		t.Fatalf("custom gateway key = %q", got)
 	}
 
-	// Hide scanned ok, hide manual fails
+	// Hide works for both scanned and manual agents
 	if err := d.SetAgentHidden(cc.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	if !d.FindAgent(cc.ID).Hidden {
 		t.Fatal("expected scanned agent hidden")
 	}
-	if err := d.SetAgentHidden(manual.ID, true); err == nil {
-		t.Fatal("expected hiding manual agent to fail")
+	if err := d.SetAgentHidden(manual.ID, true); err != nil {
+		t.Fatalf("expected hiding manual agent to succeed: %v", err)
+	}
+	if err := d.SetAgentHidden(manual.ID, false); err != nil {
+		t.Fatal(err)
 	}
 	// Enable unhides
 	if err := d.SetAgentManaged(cc.ID, true); err != nil {

@@ -160,6 +160,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ name, url }),
     }),
+  updateProvider: (id: string, body: { name?: string }) =>
+    req<ProviderItem>(`/0key/api/providers/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
   reorderProviders: (ids: string[]) =>
     req('/0key/api/providers/reorder', { method: 'PUT', body: JSON.stringify({ ids }) }),
   deleteProvider: (id: string) => req(`/0key/api/providers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
@@ -176,6 +181,11 @@ export const api = {
     }),
   deleteKey: (provId: string, keyId: string) =>
     req(`/0key/api/providers/${encodeURIComponent(provId)}/keys/${encodeURIComponent(keyId)}`, { method: 'DELETE' }),
+  updateKey: (keyId: string, body: { name?: string; group?: string }) =>
+    req<KeyItem>(`/0key/api/keys/${encodeURIComponent(keyId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
   syncKey: (keyId: string) =>
     req<{ key: KeyItem; models: number }>(`/0key/api/keys/${encodeURIComponent(keyId)}/sync`, { method: 'POST' }),
   testModel: (keyId: string, modelId: string, protocol?: string) =>

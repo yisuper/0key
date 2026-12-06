@@ -137,6 +137,52 @@ func (d *Data) AddProvider(name, url string) error {
 	return nil
 }
 
+// RenameProvider updates a provider's name while preserving its immutable ID.
+func (d *Data) RenameProvider(idOrName, newName string) error {
+	if err := checkName(newName); err != nil {
+		return err
+	}
+	p := d.FindProviderByID(idOrName)
+	if p == nil {
+		p = d.FindProvider(idOrName)
+	}
+	if p == nil {
+		return fmt.Errorf("provider %q not found", idOrName)
+	}
+	if p.Name == newName {
+		return nil
+	}
+	if existing := d.FindProvider(newName); existing != nil && existing.ID != p.ID {
+		return fmt.Errorf("provider %q already exists", newName)
+	}
+	p.Name = newName
+	return nil
+}
+
+// UpdateKey updates a key's name and/or group while preserving its immutable ID.
+func (d *Data) UpdateKey(keyID string, newName *string, newGroup *string) (*Key, error) {
+	p, k := d.FindKeyByID(keyID)
+	if p == nil || k == nil {
+		return nil, fmt.Errorf("key %q not found", keyID)
+	}
+	if newName != nil {
+		n := strings.TrimSpace(*newName)
+		if err := checkName(n); err != nil {
+			return nil, err
+		}
+		if n != k.Name {
+			if existing := p.FindKey(n); existing != nil && existing.ID != k.ID {
+				return nil, fmt.Errorf("key %s/%s already exists", p.Name, n)
+			}
+			k.Name = n
+		}
+	}
+	if newGroup != nil {
+		k.Group = strings.TrimSpace(*newGroup)
+	}
+	return k, nil
+}
+
 // RemoveProvider returns the secret refs of its keys, so the caller can delete them.
 func (d *Data) RemoveProvider(name string) ([]string, error) {
 	p := d.FindProvider(name)
@@ -298,14 +344,11 @@ func (d *Data) SetAgentManaged(idOrRef string, managed bool) error {
 	return nil
 }
 
-// SetAgentHidden hides or unhides a discovered agent.
+// SetAgentHidden hides or unhides an agent instance.
 func (d *Data) SetAgentHidden(idOrRef string, hidden bool) error {
 	a := d.FindAgent(idOrRef)
 	if a == nil {
 		return fmt.Errorf("agent %q not found", idOrRef)
-	}
-	if hidden && a.IsManual() {
-		return fmt.Errorf("manual agent %q cannot be hidden; use `agent rm` to remove it", a.Ref())
 	}
 	a.Hidden = hidden
 	if hidden {

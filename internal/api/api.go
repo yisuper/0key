@@ -88,6 +88,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /0key/api/providers", s.handleListProviders)
 	mux.HandleFunc("POST /0key/api/providers", s.handleAddProvider)
+	mux.HandleFunc("PATCH /0key/api/providers/{id}", s.handleUpdateProvider)
 	mux.HandleFunc("PUT /0key/api/providers/reorder", s.handleReorderProviders)
 	mux.HandleFunc("DELETE /0key/api/providers/{id}", s.handleDeleteProvider)
 	mux.HandleFunc("POST /0key/api/providers/{id}/sync", s.handleSyncProvider)
@@ -97,6 +98,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /0key/api/providers/{id}/keys", s.handleAddKey)
 	mux.HandleFunc("PUT /0key/api/providers/{id}/keys/reorder", s.handleReorderKeys)
 	mux.HandleFunc("DELETE /0key/api/providers/{id}/keys/{keyId}", s.handleDeleteKey)
+	mux.HandleFunc("PATCH /0key/api/keys/{keyId}", s.handleUpdateKey)
 	mux.HandleFunc("GET /0key/api/keys/{keyId}/secret", s.handleGetKeySecret)
 	mux.HandleFunc("PUT /0key/api/keys/{keyId}/secret", s.handleUpdateKeySecret)
 	mux.HandleFunc("PATCH /0key/api/keys/{keyId}/models", s.handleUpdateKeyModels)
@@ -470,6 +472,67 @@ func (s *Server) handleReorderAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	s.broadcast("state_changed", map[string]string{"scope": "agents"})
 	writeJSON(w, http.StatusOK, map[string]any{"agents": d.Agents})
+}
+
+func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Name *string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if body.Name != nil {
+		if err := d.RenameProvider(id, strings.TrimSpace(*body.Name)); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	if err := s.store.Save(d); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	p := findProviderAny(d, id)
+	s.broadcast("state_changed", map[string]string{"scope": "providers"})
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (s *Server) handleUpdateKey(w http.ResponseWriter, r *http.Request) {
+	keyID := r.PathValue("keyId")
+	var body struct {
+		Name  *string `json:"name"`
+		Group *string `json:"group"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	k, err := d.UpdateKey(keyID, body.Name, body.Group)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.store.Save(d); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "providers"})
+	writeJSON(w, http.StatusOK, k)
 }
 
 func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {

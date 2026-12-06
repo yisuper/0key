@@ -8,6 +8,7 @@ import {
   resolveLocale,
   useI18n,
   type LanguagePref,
+  type TranslateFn,
 } from './i18n'
 import iconClaudeCode from './assets/icons/claude-code.svg'
 import iconCodex from './assets/icons/codex.svg'
@@ -372,10 +373,11 @@ function InlineEditable({
     )
   }
 
+  const { t } = useI18n()
   return (
     <h1
       className="inline-editable"
-      data-tip="Click to rename"
+      data-tip={t('common.clickToRename')}
       onClick={() => setEditing(true)}
     >
       {value}
@@ -383,20 +385,163 @@ function InlineEditable({
   )
 }
 
-function uiDoctorFix(iss: DoctorIssue): string | undefined {
+function uiDoctorMessage(iss: DoctorIssue, t: TranslateFn): string {
+  const msg = iss.message
+  switch (iss.code) {
+    case 'gateway_stopped':
+      return t('doctor.msg.gateway_stopped')
+    case 'no_models':
+      return t('doctor.msg.no_models')
+    case 'config_path_missing': {
+      const m = msg.match(/^Config path (.+) does not exist$/)
+      return m ? t('doctor.msg.config_path_missing', { path: m[1] }) : msg
+    }
+    case 'claude_config_dir_relative': {
+      const m = msg.match(/^CLAUDE_CONFIG_DIR=(.+) is a relative path/)
+      return m ? t('doctor.msg.claude_config_dir_relative', { dir: m[1] }) : msg
+    }
+    case 'claude_config_dir_mismatch':
+    case 'codex_home_mismatch':
+    case 'opencode_config_dir_mismatch':
+    case 'pi_agent_dir_mismatch':
+    case 'dsh_home_mismatch': {
+      const m = msg.match(/^([A-Z0-9_]+)=(.+) points to a different directory than (.+)$/)
+      return m ? t('doctor.msg.env_dir_mismatch', { env: m[1], dir: m[2], target: m[3] }) : msg
+    }
+    case 'env_anthropic_model': {
+      const m = msg.match(/^Shell env ANTHROPIC_MODEL=(.+) overrides/)
+      return m ? t('doctor.msg.env_anthropic_model', { val: m[1] }) : msg
+    }
+    case 'claude_cloud_bypass': {
+      const m = msg.match(/^([A-Z0-9_]+) is enabled/)
+      return m ? t('doctor.msg.claude_cloud_bypass', { env: m[1] }) : msg
+    }
+    case 'claude_managed_settings': {
+      const m = msg.match(/^Enterprise managed settings found at (.+) \(highest priority\)$/)
+      return m ? t('doctor.msg.claude_managed_settings', { path: m[1] }) : msg
+    }
+    case 'claude_project_settings': {
+      const m = msg.match(/^Project config (.+) may override/)
+      return m ? t('doctor.msg.claude_project_settings', { path: m[1] }) : msg
+    }
+    case 'codex_home_invalid': {
+      const m = msg.match(/^CODEX_HOME=(.+) does not exist/)
+      return m ? t('doctor.msg.codex_home_invalid', { dir: m[1] }) : msg
+    }
+    case 'codex_managed_config': {
+      const m = msg.match(/^Managed Codex policy found at (.+)$/)
+      return m ? t('doctor.msg.codex_managed_config', { path: m[1] }) : msg
+    }
+    case 'codex_auth_conflict': {
+      const m = msg.match(/contains (.+) which is mutually exclusive/)
+      return m ? t('doctor.msg.codex_auth_conflict', { field: m[1] }) : msg
+    }
+    case 'opencode_config_overlay': {
+      const m = msg.match(/^OPENCODE_CONFIG=(.+) overlays/)
+      return m ? t('doctor.msg.opencode_config_overlay', { path: m[1] }) : msg
+    }
+    case 'opencode_config_content':
+      return t('doctor.msg.opencode_config_content')
+    case 'opencode_system_config': {
+      const m = msg.match(/^System-managed opencode config found in (.+)$/)
+      return m ? t('doctor.msg.opencode_system_config', { path: m[1] }) : msg
+    }
+    case 'opencode_ancestor_config': {
+      const m = msg.match(/^Ancestor project config (.+) may override/)
+      return m ? t('doctor.msg.opencode_ancestor_config', { path: m[1] }) : msg
+    }
+    case 'pi_auth_json_override': {
+      const m = msg.match(/^(.+) contains a stored "0key" credential/)
+      return m ? t('doctor.msg.pi_auth_json_override', { path: m[1] }) : msg
+    }
+    case 'pi_project_settings': {
+      const m = msg.match(/^Project (.+) sets defaultProvider/)
+      return m ? t('doctor.msg.pi_project_settings', { path: m[1] }) : msg
+    }
+    case 'dsh_global_patch_override': {
+      const m = msg.match(/^Global (.+) defines llm-pi-ai and overrides profile patch (.+)$/)
+      return m ? t('doctor.msg.dsh_global_patch_override', { global: m[1], patch: m[2] }) : msg
+    }
+    case 'dsh_creds_missing': {
+      const m = msg.match(/^(.+) is missing$/)
+      return m ? t('doctor.msg.dsh_creds_missing', { path: m[1] }) : msg
+    }
+    case 'dsh_creds_perm': {
+      const m = msg.match(/^(.+) has mode ([0-9]+);/)
+      return m ? t('doctor.msg.dsh_creds_perm', { path: m[1], mode: m[2] }) : msg
+    }
+    case 'dsh_creds_key_missing': {
+      const m = msg.match(/^(.+) is missing refs\.ZEROKEY_GATEWAY_KEY$/)
+      return m ? t('doctor.msg.dsh_creds_key_missing', { path: m[1] }) : msg
+    }
+    case 'dsh_legacy_settings': {
+      const m = msg.match(/^Unimported legacy (.+) still exists$/)
+      return m ? t('doctor.msg.dsh_legacy_settings', { path: m[1] }) : msg
+    }
+    default: {
+      if (iss.code.startsWith('env_')) {
+        const m = msg.match(/^Shell env ([A-Z0-9_]+) is set/)
+        if (m) return t('doctor.msg.env_conflict', { env: m[1] })
+      }
+      return msg
+    }
+  }
+}
+
+function uiDoctorFix(iss: DoctorIssue, t: TranslateFn): string | undefined {
+  if (iss.fix) {
+    const fileMatch = iss.fix.match(/^remove ([A-Z0-9_]+) from (.+) line (\d+)$/)
+    if (fileMatch) {
+      return t('doctor.fix.remove_env_from_file', { env: fileMatch[1], file: fileMatch[2], line: fileMatch[3] })
+    }
+  }
   switch (iss.code) {
     case 'no_models':
-      return 'Click Switch on a model below to assign it to this agent.'
+      return t('doctor.fix.no_models')
     case 'gateway_stopped':
-      return 'Start the local gateway, or enable Direct Config Mode in Settings.'
+      return t('doctor.fix.gateway_stopped')
     case 'config_path_missing':
-      return 'Update the Config File Path below, or clear it to manage the config manually.'
+      return t('doctor.fix.config_path_missing')
     case 'dsh_creds_missing':
     case 'dsh_creds_key_missing':
     case 'codex_auth_conflict':
-      return 'Toggle or update any model below to rewrite this agent’s configuration cleanly.'
-    default:
+      return t('doctor.fix.rewrite_config')
+    case 'claude_config_dir_relative':
+      return t('doctor.fix.claude_config_dir_relative')
+    case 'claude_managed_settings':
+      return t('doctor.fix.claude_managed_settings')
+    case 'claude_project_settings':
+      return t('doctor.fix.claude_project_settings')
+    case 'codex_home_invalid':
+      return t('doctor.fix.codex_home_invalid')
+    case 'codex_managed_config':
+      return t('doctor.fix.codex_managed_config')
+    case 'opencode_system_config':
+    case 'opencode_ancestor_config':
+      return t('doctor.fix.opencode_override')
+    case 'pi_auth_json_override': {
+      const m = iss.fix?.match(/^Remove the "0key" entry from (.+)$/)
+      return m ? t('doctor.fix.pi_auth_json_override', { path: m[1] }) : iss.fix
+    }
+    case 'pi_project_settings':
+      return t('doctor.fix.pi_project_settings')
+    case 'dsh_global_patch_override': {
+      const m = iss.fix?.match(/^Remove the llm-pi-ai entry from (.+)$/)
+      return m ? t('doctor.fix.dsh_global_patch_override', { global: m[1] }) : iss.fix
+    }
+    case 'dsh_creds_perm': {
+      const m = iss.fix?.match(/^Run `chmod 600 (.+)`$/)
+      return m ? t('doctor.fix.dsh_creds_perm', { path: m[1] }) : iss.fix
+    }
+    case 'dsh_legacy_settings':
+      return t('doctor.fix.dsh_legacy_settings')
+    default: {
+      const unsetMatch = iss.fix?.match(/^Unset ([A-Z0-9_]+)/)
+      if (unsetMatch) {
+        return t('doctor.fix.unset_env', { env: unsetMatch[1] })
+      }
       return iss.fix
+    }
   }
 }
 
@@ -1619,7 +1764,8 @@ function AgentDetailPage({
         return (
           <div className="banner">
             {visibleIssues.map((iss, i) => {
-              const fix = uiDoctorFix(iss)
+              const fix = uiDoctorFix(iss, t)
+              const msg = uiDoctorMessage(iss, t)
               return (
                 <div
                   key={iss.code + i}
@@ -1632,15 +1778,15 @@ function AgentDetailPage({
                   }}
                 >
                   <div style={{ minWidth: 0 }}>
-                    <strong>{iss.severity === 'error' ? '✗' : '⚠'} {iss.message}</strong>
-                    {fix && <div className="row-sub" style={{ whiteSpace: 'normal' }}>Fix: {fix}</div>}
+                    <strong>{iss.severity === 'error' ? '✗' : '⚠'} {msg}</strong>
+                    {fix && <div className="row-sub" style={{ whiteSpace: 'normal' }}>{t('doctor.fixPrefix', { fix })}</div>}
                   </div>
                   <button
                     type="button"
                     className="btn ellipsis"
                     style={{ width: 24, height: 24, fontSize: 14, flexShrink: 0 }}
-                    aria-label="Dismiss warning"
-                    data-tip="Dismiss"
+                    aria-label={t('agent.dismissWarning')}
+                    data-tip={t('agent.dismissWarning')}
                     onClick={() => setDismissingIssue(iss)}
                   >
                     ×
@@ -1858,14 +2004,14 @@ function AgentDetailPage({
       {dismissingIssue && (
         <div className="modal-backdrop" onClick={() => setDismissingIssue(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Hide Warning?</h2>
-            <p style={{ margin: 0 }}>{dismissingIssue.message}</p>
+            <h2>{t('doctor.hideWarningTitle')}</h2>
+            <p style={{ margin: 0 }}>{uiDoctorMessage(dismissingIssue, t)}</p>
             <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>
-              This only applies to this warning for <strong>{agent.name}</strong>. Other agents and warnings will not be affected.
+              {t('doctor.hideWarningDesc', { name: agent.name })}
             </p>
             <div className="modal-footer">
               <button type="button" className="btn" onClick={() => setDismissingIssue(null)}>
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -1876,7 +2022,7 @@ function AgentDetailPage({
                   setDismissingIssue(null)
                 }}
               >
-                Hide for Now
+                {t('doctor.hideForNow')}
               </button>
               <button
                 type="button"
@@ -1892,7 +2038,7 @@ function AgentDetailPage({
                   } catch (e) { onError(e) }
                 }}
               >
-                Don&apos;t Show Again
+                {t('agent.dontShowAgain')}
               </button>
             </div>
           </div>

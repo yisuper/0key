@@ -23,7 +23,7 @@ import {
 
 type NavTab = 'agents' | 'providers' | 'activity' | 'backup' | 'gateway' | 'settings'
 
-const AGENT_TYPES = ['claude-code', 'codex', 'opencode', 'pi', 'dsh']
+const AGENT_TYPES = ['claude-code', 'codex', 'opencode', 'pi', 'dsh', 'other']
 const ALL_PROTOCOLS = ['anthropic', 'responses', 'chat']
 const ICON_COLORS = ['#1d1d1f', '#0071e3', '#34c759', '#ff9500', '#ff3b30', '#af52de', '#5856d6', '#00a3a3']
 const NO_AUTO_CAP = {
@@ -166,6 +166,18 @@ const AGENT_ICONS: Record<string, string> = {
 function AgentIcon({ type }: { type: string }) {
   const src = AGENT_ICONS[type]
   if (!src) {
+    if (type === 'other') {
+      return (
+        <span className="model-icon" style={{ width: 24, height: 24 }} title="Other">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.5" />
+            <rect x="14" y="3" width="7" height="7" rx="1.5" />
+            <rect x="3" y="14" width="7" height="7" rx="1.5" />
+            <rect x="14" y="14" width="7" height="7" rx="1.5" />
+          </svg>
+        </span>
+      )
+    }
     return <span className="model-icon" style={{ width: 24, height: 24, fontSize: 11 }}>{type[0]?.toUpperCase() || 'A'}</span>
   }
   return <img className="agent-icon" src={src} alt={type} title={type} />
@@ -945,7 +957,11 @@ function AgentsPage({
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault()
     try {
-      await api.addAgent({ type: newType, name: newName.trim() || newType, config_path: newPath.trim() })
+      await api.addAgent({
+        type: newType,
+        name: newName.trim() || newType,
+        config_path: newType === 'other' ? '' : newPath.trim(),
+      })
       setAdding(false)
       setNewName('')
       setNewPath('')
@@ -1065,22 +1081,31 @@ function AgentsPage({
                     key={t}
                     type="button"
                     className={`agent-type-option ${newType === t ? 'selected' : ''}`}
-                    onClick={() => setNewType(t)}
+                    onClick={() => {
+                      setNewType(t)
+                      if (t === 'other') setNewPath('')
+                    }}
                   >
                     <AgentIcon type={t} />
-                    <span>{t}</span>
+                    <span>{t === 'other' ? 'Other' : t}</span>
                   </button>
                 ))}
               </div>
             </div>
             <div className="field-group">
               <div className="field-label"><span>Name</span></div>
-              <input {...NO_AUTO_CAP} className="input" placeholder={newType} value={newName} onChange={(e) => setNewName(e.target.value)} autoFocus />
+              <input {...NO_AUTO_CAP} className="input" placeholder={newType === 'other' ? 'e.g. my-tool' : newType} value={newName} onChange={(e) => setNewName(e.target.value)} autoFocus />
             </div>
-            <div className="field-group">
-              <div className="field-label"><span>Config File Path (optional)</span></div>
-              <input {...NO_AUTO_CAP} className="input mono" placeholder="Leave empty to manage config manually" value={newPath} onChange={(e) => setNewPath(e.target.value)} />
-            </div>
+            {newType === 'other' ? (
+              <div className="row-sub" style={{ whiteSpace: 'normal' }}>
+                Other agents have no managed config file. Configure your client manually using this agent&apos;s gateway key.
+              </div>
+            ) : (
+              <div className="field-group">
+                <div className="field-label"><span>Config File Path (optional)</span></div>
+                <input {...NO_AUTO_CAP} className="input mono" placeholder="Leave empty to manage config manually" value={newPath} onChange={(e) => setNewPath(e.target.value)} />
+              </div>
+            )}
             <div className="modal-footer">
               <button type="button" className="btn" onClick={() => setAdding(false)}>Cancel</button>
               <button type="submit" className="btn primary">Add</button>
@@ -1284,8 +1309,23 @@ function AgentDetailPage({
   })
   const hiddenModels = allCompatible.filter((m) => hiddenSet.has(m.uid))
 
+  const isOther = agent.type === 'other'
+  const allowedSet = new Set((agent.models || []).map((r) => `${r.key_id}/${r.model_id}`))
+
   const isDefault = (ref: ModelRef) =>
-    agent.default_model?.key_id === ref.key_id && agent.default_model?.model_id === ref.model_id
+    !isOther && agent.default_model?.key_id === ref.key_id && agent.default_model?.model_id === ref.model_id
+
+  const toggleAllowedModel = async (ref: ModelRef) => {
+    const uid = `${ref.key_id}/${ref.model_id}`
+    const cur = agent.models || []
+    const next = allowedSet.has(uid)
+      ? cur.filter((r) => `${r.key_id}/${r.model_id}` !== uid)
+      : [...cur, ref]
+    try {
+      await api.updateAgent(agent.id, { models: next })
+      onRefresh()
+    } catch (e) { onError(e) }
+  }
 
   const switchModel = async (ref: ModelRef) => {
     try {
@@ -1468,26 +1508,40 @@ function AgentDetailPage({
                 </div>
 
                 <div className="row-actions" onClick={(e) => e.stopPropagation()}>
-                  <div className="row-primary-slot">
-                    {active ? (
-                      <span className="in-use-indicator">
-                        <span className="dot ok" />
-                        In use
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="play-btn"
-                        aria-label={`Switch to ${m.model.id}`}
-                        data-tip="Switch"
-                        onClick={() => switchModel(m.ref)}
-                      >
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <polygon points="6 3 20 12 6 21 6 3" />
-                        </svg>
-                      </button>
-                    )}
-                  </div>
+                  {isOther ? (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={allowedSet.has(m.uid)}
+                      aria-label={`Allow ${m.model.id}`}
+                      data-tip={allowedSet.has(m.uid) ? 'Allowed' : 'Blocked'}
+                      className={`switch ${allowedSet.has(m.uid) ? 'on' : ''}`}
+                      onClick={() => toggleAllowedModel(m.ref)}
+                    >
+                      <span className="switch-thumb" />
+                    </button>
+                  ) : (
+                    <div className="row-primary-slot">
+                      {active ? (
+                        <span className="in-use-indicator">
+                          <span className="dot ok" />
+                          In use
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="play-btn"
+                          aria-label={`Switch to ${m.model.id}`}
+                          data-tip="Switch"
+                          onClick={() => switchModel(m.ref)}
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <polygon points="6 3 20 12 6 21 6 3" />
+                          </svg>
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <button
                     className="btn ellipsis"
                     aria-label="More actions"
@@ -1538,20 +1592,22 @@ function AgentDetailPage({
         </button>
         {showAdvanced && (
           <div className="card-form" style={{ marginTop: 8 }}>
-            <div className="field-group">
-              <h3 className="section-title" style={{ margin: 0 }}>Config File Path</h3>
-              <div className="form-row">
-                <input
-                  {...NO_AUTO_CAP}
-                  className="input mono"
-                  style={{ flex: 1 }}
-                  placeholder="Leave empty to manage config manually"
-                  value={configPath}
-                  onChange={(e) => setConfigPath(e.target.value)}
-                />
-                <button className="btn" onClick={saveConfigPath}>Save</button>
+            {!isOther && (
+              <div className="field-group">
+                <h3 className="section-title" style={{ margin: 0 }}>Config File Path</h3>
+                <div className="form-row">
+                  <input
+                    {...NO_AUTO_CAP}
+                    className="input mono"
+                    style={{ flex: 1 }}
+                    placeholder="Leave empty to manage config manually"
+                    value={configPath}
+                    onChange={(e) => setConfigPath(e.target.value)}
+                  />
+                  <button className="btn" onClick={saveConfigPath}>Save</button>
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="field-group">
               <h3 className="section-title" style={{ margin: 0 }}>Gateway Key</h3>

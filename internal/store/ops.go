@@ -561,6 +561,9 @@ func (d *Data) SetAgentDefaultModel(idOrRef string, ref ModelRef) error {
 	if a == nil {
 		return fmt.Errorf("agent %q not found", idOrRef)
 	}
+	if a.Type == AgentOther {
+		return fmt.Errorf("other agents do not support a default model")
+	}
 	if err := d.validateAgentModel(a, ref); err != nil {
 		return err
 	}

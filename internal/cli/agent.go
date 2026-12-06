@@ -301,19 +301,6 @@ func agentSetCmd() *cobra.Command {
 			if !nameChanged && !pathChanged && !gatewayKeyStdin {
 				return errors.New("specify at least one of --name, --config-path, or --gateway-key-stdin")
 			}
-			var validPath string
-			if pathChanged {
-				var err error
-				a := d.FindAgent(args[0])
-				var agentType store.AgentType
-				if a != nil {
-					agentType = a.Type
-				}
-				validPath, err = agents.ValidateConfigPathForAgent(agentType, configPath)
-				if err != nil {
-					return err
-				}
-			}
 			var customKey string
 			if gatewayKeyStdin {
 				var err error
@@ -326,6 +313,14 @@ func agentSetCmd() *cobra.Command {
 				a := d.FindAgent(args[0])
 				if a == nil {
 					return fmt.Errorf("agent %q not found", args[0])
+				}
+				var validPath string
+				if pathChanged {
+					var err error
+					validPath, err = agents.ValidateConfigPathForAgent(a.Type, configPath)
+					if err != nil {
+						return err
+					}
 				}
 				id := a.ID
 				if nameChanged {

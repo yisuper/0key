@@ -723,6 +723,10 @@ func (m Model) handleAgentDetailKey(k string) (tea.Model, tea.Cmd) {
 		}
 	case "enter", "d":
 		if a != nil && m.cursor < len(choices) {
+			if a.Type == store.AgentOther {
+				m.statusMsg = "Other agents do not support a default model (use Space to allow/disallow models)"
+				return m, nil
+			}
 			ch := choices[m.cursor]
 			if ch.Hidden {
 				m.statusMsg = "Restore this hidden model first (press h)"

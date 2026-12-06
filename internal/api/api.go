@@ -1536,6 +1536,9 @@ func (s *Server) handleAddAgent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if agt.Type == store.AgentOther {
+		agt.Managed = true
+	}
 	if body.GatewayKey != "" {
 		if err := s.store.SetGatewayKey(agt.GatewayKeyRef, body.GatewayKey); err != nil {
 			writeErr(w, http.StatusBadRequest, err)

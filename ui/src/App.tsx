@@ -1085,12 +1085,12 @@ function AgentDetailPage({
             const iconChar = (m.providerName[0] || 'M').toUpperCase()
             const buildRowMenu = (): CtxMenuState['items'] => [
               {
-                label: 'Edit',
-                onClick: () => onEditModel({ keyId: m.ref.key_id, providerName: m.providerName, keyName: m.keyName, model: m.model }),
-              },
-              {
                 label: 'Test',
                 onClick: () => testModel(m.ref.key_id, m.model),
+              },
+              {
+                label: 'Edit model metadata',
+                onClick: () => onEditModel({ keyId: m.ref.key_id, providerName: m.providerName, keyName: m.keyName, model: m.model }),
               },
               ...buildModelMetaMenuItems(m.ref.key_id, m.model),
               {
@@ -1123,7 +1123,6 @@ function AgentDetailPage({
                       >
                         {m.model.id}
                       </button>
-                      {active && <span className="badge ok">Active</span>}
                       {testingKey === m.uid && <span className="badge">Testing...</span>}
                     </div>
                     <div className="row-sub">
@@ -1134,13 +1133,24 @@ function AgentDetailPage({
                 </div>
 
                 <div className="row-actions" onClick={(e) => e.stopPropagation()}>
-                  <button
-                    className={`btn ${active ? '' : 'primary'}`}
-                    disabled={active}
-                    onClick={() => switchModel(m.ref)}
-                  >
-                    {active ? 'Active' : 'Switch'}
-                  </button>
+                  {active ? (
+                    <span className="in-use-indicator">
+                      <span className="dot ok" />
+                      In use
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="play-btn"
+                      aria-label={`Switch to ${m.model.id}`}
+                      title="Switch"
+                      onClick={() => switchModel(m.ref)}
+                    >
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                        <path d="M4 2.5v11l9.5-5.5L4 2.5z" />
+                      </svg>
+                    </button>
+                  )}
                   <button
                     className="btn ellipsis"
                     aria-label="More actions"
@@ -1752,7 +1762,7 @@ function KeyDetailPage({
         {filtered.map((m) => {
           const buildRowMenu = (): CtxMenuState['items'] => [
             {
-              label: 'Edit',
+              label: 'Edit model metadata',
               onClick: () => onEditModel({ keyId: key.id, providerName: provider.name, keyName: key.name, model: m }),
             },
             ...buildModelMetaMenuItems(key.id, m),

@@ -283,8 +283,16 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	oldPort := d.GatewayPort
+	if oldPort <= 0 {
+		oldPort = store.DefaultGatewayPort
+	}
+	portChanged := false
 	if body.GatewayPort != nil && *body.GatewayPort > 0 && *body.GatewayPort <= 65535 {
-		d.GatewayPort = *body.GatewayPort
+		if *body.GatewayPort != oldPort {
+			d.GatewayPort = *body.GatewayPort
+			portChanged = true
+		}
 	}
 	if body.GatewayDisabled != nil {
 		d.GatewayDisabled = *body.GatewayDisabled
@@ -296,12 +304,31 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	var restartErr string
+	if portChanged && !d.GatewayDisabled {
+		if err := gateway.RestartRunning(s.store, s.gw, oldPort, d.GatewayPort); err != nil {
+			restartErr = err.Error()
+		}
+		for i := range d.Agents {
+			a := &d.Agents[i]
+			if a.Managed && !a.Hidden && a.ConfigPath != "" {
+				_, _ = apply.Apply(s.store, d, a, apply.Options{
+					GatewayPort: d.GatewayPort,
+					Summary:     fmt.Sprintf("Updated gateway port to %d", d.GatewayPort),
+				})
+			}
+		}
+	}
 	s.broadcast("state_changed", map[string]string{"scope": "settings"})
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"gateway_port":      d.GatewayPort,
 		"gateway_disabled":  d.GatewayDisabled,
 		"show_gateway_page": d.ShowGatewayPage,
-	})
+	}
+	if restartErr != "" {
+		resp["restart_error"] = restartErr
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleListProviders(w http.ResponseWriter, _ *http.Request) {

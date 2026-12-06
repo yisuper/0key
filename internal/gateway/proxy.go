@@ -25,7 +25,9 @@ type Gateway struct {
 	activity   *ActivityLog
 	httpClient *http.Client
 	startedAt  time.Time
+	portMu     sync.RWMutex
 	port       int
+	restartCh  chan int
 
 	apiHandler http.Handler
 	uiHandler  http.Handler
@@ -81,6 +83,7 @@ func New(s *store.Store, opts Options) *Gateway {
 		httpClient: client,
 		startedAt:  time.Now(),
 		port:       port,
+		restartCh:  make(chan int, 1),
 		apiHandler: opts.APIHandler,
 		uiHandler:  opts.UIHandler,
 	}
@@ -93,7 +96,37 @@ func (g *Gateway) Activity() *ActivityLog { return g.activity }
 func (g *Gateway) StartedAt() time.Time { return g.startedAt }
 
 // Port returns the configured listening port.
-func (g *Gateway) Port() int { return g.port }
+func (g *Gateway) Port() int {
+	g.portMu.RLock()
+	defer g.portMu.RUnlock()
+	return g.port
+}
+
+// SetPort updates the gateway's listening port.
+func (g *Gateway) SetPort(p int) {
+	g.portMu.Lock()
+	g.port = p
+	g.portMu.Unlock()
+}
+
+// RequestPortChange signals ServeGateway to rebind onto newPort without exiting the process.
+func (g *Gateway) RequestPortChange(newPort int) bool {
+	if newPort <= 0 || newPort > 65535 || g.restartCh == nil {
+		return false
+	}
+	select {
+	case g.restartCh <- newPort:
+		return true
+	default:
+		// Replace any pending restart port with the latest requested port.
+		select {
+		case <-g.restartCh:
+		default:
+		}
+		g.restartCh <- newPort
+		return true
+	}
+}
 
 // SetAPIHandler mounts the /0key/api/ handler.
 func (g *Gateway) SetAPIHandler(h http.Handler) { g.apiHandler = h }
@@ -105,6 +138,7 @@ func (g *Gateway) SetUIHandler(h http.Handler) { g.uiHandler = h }
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /0key/health", g.handleHealth)
+	mux.HandleFunc("POST /0key/internal/restart", g.handleInternalRestart)
 	mux.HandleFunc("GET /0key/catalog/{agent}", g.handleCatalog)
 
 	// Standard LLM protocol endpoints (no /0key/ prefix).
@@ -144,6 +178,21 @@ type HealthInfo struct {
 	StartedAt time.Time `json:"started_at"`
 	UptimeSec int64     `json:"uptime_sec"`
 	Stats     Stats     `json:"stats"`
+}
+
+func (g *Gateway) handleInternalRestart(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Port int `json:"port"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Port <= 0 || body.Port > 65535 {
+		writeJSONError(w, http.StatusBadRequest, "valid port (1-65535) is required")
+		return
+	}
+	g.RequestPortChange(body.Port)
+	writeJSONResponse(w, http.StatusOK, map[string]any{
+		"restarting": true,
+		"port":       body.Port,
+	})
 }
 
 func (g *Gateway) handleHealth(w http.ResponseWriter, _ *http.Request) {

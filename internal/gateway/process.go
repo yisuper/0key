@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -112,40 +113,97 @@ func Serve(ctx context.Context, s *store.Store, opts Options) error {
 }
 
 // ServeGateway runs a pre-configured Gateway on 127.0.0.1:<port> until ctx is canceled.
+// If gw.RequestPortChange(newPort) is called (locally or via POST /0key/internal/restart),
+// ServeGateway gracefully shuts down the old listener and rebinds onto newPort in place.
 func ServeGateway(ctx context.Context, s *store.Store, gw *Gateway) error {
-	addr := fmt.Sprintf("127.0.0.1:%d", gw.Port())
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return fmt.Errorf("cannot listen on %s: %w", addr, err)
-	}
-
-	_ = WritePID(s, PIDInfo{
-		PID:       os.Getpid(),
-		Port:      gw.Port(),
-		StartedAt: gw.StartedAt(),
-	})
 	defer RemovePID(s)
 
-	srv := &http.Server{
-		Handler:           gw.Handler(),
-		ReadHeaderTimeout: 30 * time.Second,
-	}
-
-	errCh := make(chan error, 1)
-	go func() {
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
+	for {
+		port := gw.Port()
+		addr := fmt.Sprintf("127.0.0.1:%d", port)
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			return fmt.Errorf("cannot listen on %s: %w", addr, err)
 		}
-		close(errCh)
-	}()
 
-	select {
-	case <-ctx.Done():
-		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutCtx)
-		return nil
-	case err := <-errCh:
-		return err
+		_ = WritePID(s, PIDInfo{
+			PID:       os.Getpid(),
+			Port:      port,
+			StartedAt: gw.StartedAt(),
+		})
+
+		srv := &http.Server{
+			Handler:           gw.Handler(),
+			ReadHeaderTimeout: 30 * time.Second,
+		}
+
+		errCh := make(chan error, 1)
+		go func() {
+			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+			}
+			close(errCh)
+		}()
+
+		select {
+		case <-ctx.Done():
+			shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = srv.Shutdown(shutCtx)
+			cancel()
+			return nil
+		case newPort := <-gw.restartCh:
+			shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = srv.Shutdown(shutCtx)
+			cancel()
+			if newPort > 0 && newPort <= 65535 {
+				gw.SetPort(newPort)
+			}
+			// Loop around and immediately rebind onto the new port.
+		case err := <-errCh:
+			return err
+		}
 	}
+}
+
+// RestartRunning restarts the active local gateway onto newPort, whether it runs
+// in-process (localGW != nil) or in another process (via POST /0key/internal/restart).
+func RestartRunning(s *store.Store, localGW *Gateway, oldPort, newPort int) error {
+	if newPort <= 0 || newPort > 65535 || oldPort == newPort {
+		return nil
+	}
+	if localGW != nil {
+		localGW.RequestPortChange(newPort)
+	} else {
+		runningPort := oldPort
+		if pid, err := ReadPID(s); err == nil && pid.Port > 0 {
+			runningPort = pid.Port
+		}
+		if _, err := CheckHealth(runningPort); err != nil {
+			// No running gateway to restart.
+			return nil
+		}
+		client := &http.Client{Timeout: 2 * time.Second}
+		payload := fmt.Sprintf(`{"port":%d}`, newPort)
+		resp, err := client.Post(
+			fmt.Sprintf("http://127.0.0.1:%d/0key/internal/restart", runningPort),
+			"application/json",
+			strings.NewReader(payload),
+		)
+		if err != nil {
+			return fmt.Errorf("request gateway restart on :%d: %w", runningPort, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("gateway restart returned status %d", resp.StatusCode)
+		}
+	}
+
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := CheckHealth(newPort); err == nil {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return fmt.Errorf("gateway did not come back up on 127.0.0.1:%d", newPort)
 }

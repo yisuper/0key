@@ -224,6 +224,26 @@ export const en = {
   'history.title': 'History · {name}',
   'history.loading': 'Loading history...',
   'history.empty': 'No config history for {name} yet.',
+
+  'common.moreActions': 'More actions',
+  'common.clickToReveal': 'Click to reveal',
+  'common.clickToHide': 'Click to hide',
+  'agent.configPathPlaceholder': 'Leave empty to manage config manually',
+  'agent.notGeneratedYet': 'Not generated yet',
+  'agent.dismissedWarnings': 'Dismissed Warnings',
+  'agent.resetDismissedWarnings': 'Reset Dismissed Warnings ({count})',
+  'provider.editNameGroup': 'Edit Name & Group',
+  'provider.editKeyTitle': 'Edit Key',
+  'provider.enableKey': 'Enable Key',
+  'provider.disableKey': 'Disable Key',
+  'key.selectAll': 'Select All',
+  'key.selectNone': 'Select None',
+  'key.testingModels': 'Testing Models...',
+  'key.testResultsTitle': 'Model Test Results',
+  'key.pending': 'Pending',
+  'key.unavailable': '✗ Unavailable',
+  'key.disabling': 'Disabling...',
+  'key.disableUnavailable': 'Disable Unavailable ({count})',
 } as const
 
 export type MessageKey = keyof typeof en

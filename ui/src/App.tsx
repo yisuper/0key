@@ -697,7 +697,7 @@ export default function App() {
 
   const buildModelMetaMenuItems = (keyId: string, model: ModelItem): CtxMenuState['items'] => [
     {
-      label: 'Copy model metadata',
+      label: t('agent.copyModelMeta'),
       onClick: () => {
         setCopiedModelMeta({
           fromName: model.id,
@@ -711,7 +711,7 @@ export default function App() {
       },
     },
     {
-      label: copiedModelMeta ? `Paste metadata (from ${copiedModelMeta.fromName})` : 'Paste model metadata',
+      label: copiedModelMeta ? t('agent.pasteModelMetaFrom', { name: copiedModelMeta.fromName }) : t('agent.pasteModelMeta'),
       disabled: !copiedModelMeta,
       onClick: async () => {
         if (!copiedModelMeta) return
@@ -1278,17 +1278,17 @@ function AgentsPage({
             </div>
             {newType === 'other' ? (
               <div className="row-sub" style={{ whiteSpace: 'normal' }}>
-                Other agents have no managed config file. Configure your client manually using this agent&apos;s gateway key.
+                {t('agents.configPathManualHint')}
               </div>
             ) : (
               <div className="field-group">
-                <div className="field-label"><span>Config File Path (optional)</span></div>
-                <input {...NO_AUTO_CAP} className="input mono" placeholder="Leave empty to manage config manually" value={newPath} onChange={(e) => setNewPath(e.target.value)} />
+                <div className="field-label"><span>{t('agents.configPath')}</span></div>
+                <input {...NO_AUTO_CAP} className="input mono" placeholder={t('agent.configPathPlaceholder')} value={newPath} onChange={(e) => setNewPath(e.target.value)} />
               </div>
             )}
             <div className="modal-footer">
-              <button type="button" className="btn" onClick={() => setAdding(false)}>Cancel</button>
-              <button type="submit" className="btn primary">Add</button>
+              <button type="button" className="btn" onClick={() => setAdding(false)}>{t('common.cancel')}</button>
+              <button type="submit" className="btn primary">{t('common.add')}</button>
             </div>
           </form>
         </div>
@@ -1296,7 +1296,7 @@ function AgentsPage({
 
       <div className="row-list">
         {visible.length === 0 && (
-          <div className="row"><span className="row-sub">No agents yet. Click Scan or + Add.</span></div>
+          <div className="row"><span className="row-sub">{t('agents.noVisible')}</span></div>
         )}
         {visible.map((a, idx) => (
           <div
@@ -1311,7 +1311,7 @@ function AgentsPage({
             onClick={() => onSelect(a.id)}
           >
             <div className="row-left">
-              <span className="drag-handle" data-tip="Drag to reorder" onClick={(e) => e.stopPropagation()}>⋮⋮</span>
+              <span className="drag-handle" data-tip={t('common.dragToReorder')} onClick={(e) => e.stopPropagation()}>⋮⋮</span>
               <AgentIcon type={a.type} />
               <div className="row-main">
                 <div className="row-title">
@@ -1342,7 +1342,8 @@ function AgentsPage({
                   type="button"
                   role="switch"
                   aria-checked={a.managed}
-                  aria-label={a.managed ? `Disable ${a.name}` : `Manage ${a.name}`}
+                  aria-label={a.managed ? t('agents.managed') : t('agents.unmanaged')}
+                  data-tip={a.managed ? t('agents.managed') : t('agents.unmanaged')}
                   className={`switch ${a.managed ? 'on' : ''}`}
                   onClick={() => toggleManaged(a)}
                 >
@@ -1351,7 +1352,7 @@ function AgentsPage({
               </div>
               <button
                 className="btn ellipsis"
-                aria-label="More actions"
+                aria-label={t('common.moreActions')}
                 onClick={(e) => {
                   e.stopPropagation()
                   const pos = menuPosFromButton(e.currentTarget)
@@ -1368,7 +1369,7 @@ function AgentsPage({
       {hidden.length > 0 && (
         <div className="section">
           <button className="btn ghost" onClick={() => setShowHidden(!showHidden)}>
-            {showHidden ? '▾' : '▸'} Hidden ({hidden.length})
+            {showHidden ? '▾' : '▸'} {t('agents.hiddenSection', { count: hidden.length })}
           </button>
           {showHidden && (
             <div className="row-list" style={{ marginTop: 8 }}>
@@ -1380,7 +1381,7 @@ function AgentsPage({
                       <div className="row-title">{formatAgentDisplayName(a)}</div>
                     </div>
                   </div>
-                  <button className="btn" onClick={() => toggleHidden(a)}>Restore</button>
+                  <button className="btn" onClick={() => toggleHidden(a)}>{t('common.restore')}</button>
                 </div>
               ))}
             </div>
@@ -1667,16 +1668,16 @@ function AgentDetailPage({
             const active = isDefault(m.ref)
             const buildRowMenu = (): CtxMenuState['items'] => [
               {
-                label: 'Test',
+                label: t('common.test'),
                 onClick: () => testModel(m.ref.key_id, m.model),
               },
               {
-                label: 'Edit model metadata',
+                label: t('agent.editModelMeta'),
                 onClick: () => onEditModel({ keyId: m.ref.key_id, providerName: m.providerName, keyName: m.keyName, model: m.model }),
               },
               ...buildModelMetaMenuItems(m.ref.key_id, m.model),
               {
-                label: 'Hide',
+                label: t('common.hide'),
                 onClick: () => toggleHideModel(m.ref, true),
               },
             ]
@@ -1720,8 +1721,8 @@ function AgentDetailPage({
                       type="button"
                       role="switch"
                       aria-checked={!hiddenSet.has(m.uid)}
-                      aria-label={`Allow ${m.model.id}`}
-                      data-tip={!hiddenSet.has(m.uid) ? 'Allowed' : 'Disabled'}
+                      aria-label={!hiddenSet.has(m.uid) ? t('agent.allowed') : t('agent.disabled')}
+                      data-tip={!hiddenSet.has(m.uid) ? t('agent.allowed') : t('agent.disabled')}
                       className={`switch ${!hiddenSet.has(m.uid) ? 'on' : ''}`}
                       onClick={() => toggleAllowedModel(m.ref)}
                     >
@@ -1732,14 +1733,14 @@ function AgentDetailPage({
                       {active ? (
                         <span className="in-use-indicator">
                           <span className="dot ok" />
-                          In use
+                          {t('agent.inUse')}
                         </span>
                       ) : (
                         <button
                           type="button"
                           className="play-btn"
-                          aria-label={`Switch to ${m.model.id}`}
-                          data-tip="Switch"
+                          aria-label={t('agent.switchTo')}
+                          data-tip={t('agent.switchTo')}
                           onClick={() => switchModel(m.ref)}
                         >
                           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1751,7 +1752,7 @@ function AgentDetailPage({
                   )}
                   <button
                     className="btn ellipsis"
-                    aria-label="More actions"
+                    aria-label={t('common.moreActions')}
                     onClick={(e) => {
                       e.stopPropagation()
                       const pos = menuPosFromButton(e.currentTarget)
@@ -1769,7 +1770,7 @@ function AgentDetailPage({
         {hiddenModels.length > 0 && (
           <div style={{ marginTop: 10 }}>
             <button className="btn ghost" onClick={() => setShowHiddenModels(!showHiddenModels)}>
-              {showHiddenModels ? '▾' : '▸'} Hidden ({hiddenModels.length})
+              {showHiddenModels ? '▾' : '▸'} {t('agent.hiddenModels', { count: hiddenModels.length })}
             </button>
             {showHiddenModels && (
               <div className="row-list" style={{ marginTop: 6 }}>
@@ -1779,7 +1780,7 @@ function AgentDetailPage({
                       <div className="row-title mono">{m.providerName}/{m.model.id}</div>
                       <div className="row-sub">{m.keyName}</div>
                     </div>
-                    <button className="btn" onClick={() => toggleHideModel(m.ref, false)}>Restore</button>
+                    <button className="btn" onClick={() => toggleHideModel(m.ref, false)}>{t('common.restore')}</button>
                   </div>
                 ))}
               </div>
@@ -1791,48 +1792,48 @@ function AgentDetailPage({
       <div className="section">
         <div style={{ marginBottom: 12 }}>
           <button className="btn" onClick={() => onOpenHistory(agent)}>
-            History
+            {t('common.history')}
           </button>
         </div>
         <button className="btn ghost" onClick={() => setShowAdvanced(!showAdvanced)}>
-          {showAdvanced ? '▾' : '▸'} Advanced
+          {showAdvanced ? '▾' : '▸'} {t('agent.advanced')}
         </button>
         {showAdvanced && (
           <div className="card-form" style={{ marginTop: 8 }}>
             {!isOther && (
               <div className="field-group">
-                <h3 className="section-title" style={{ margin: 0 }}>Config File Path</h3>
+                <h3 className="section-title" style={{ margin: 0 }}>{t('agent.configPathLabel')}</h3>
                 <div className="form-row">
                   <input
                     {...NO_AUTO_CAP}
                     className="input mono"
                     style={{ flex: 1 }}
-                    placeholder="Leave empty to manage config manually"
+                    placeholder={t('agent.configPathPlaceholder')}
                     value={configPath}
                     onChange={(e) => setConfigPath(e.target.value)}
                   />
-                  <button className="btn" onClick={saveConfigPath}>Save</button>
+                  <button className="btn" onClick={saveConfigPath}>{t('common.save')}</button>
                 </div>
               </div>
             )}
 
             <div className="field-group">
-              <h3 className="section-title" style={{ margin: 0 }}>Gateway Key</h3>
+              <h3 className="section-title" style={{ margin: 0 }}>{t('agent.gatewayKey')}</h3>
               <div className="form-row">
                 <span
                   className="mono inline-editable"
-                  data-tip={revealedKey ? 'Click to hide' : 'Click to reveal'}
+                  data-tip={revealedKey ? t('common.clickToHide') : t('common.clickToReveal')}
                   onClick={toggleGatewayKeyReveal}
                 >
-                  {revealedKey || agent.gateway_key_masked || 'Not generated yet'}
+                  {revealedKey || agent.gateway_key_masked || t('agent.notGeneratedYet')}
                 </span>
-                <button className="btn" onClick={rotateKey}>Rotate</button>
+                <button className="btn" onClick={rotateKey}>{t('agent.rotateKey')}</button>
               </div>
             </div>
 
             {(agent.dismissed_warnings?.length || 0) > 0 && (
               <div className="field-group">
-                <h3 className="section-title" style={{ margin: 0 }}>Dismissed Warnings</h3>
+                <h3 className="section-title" style={{ margin: 0 }}>{t('agent.dismissedWarnings')}</h3>
                 <div className="form-row">
                   <button
                     type="button"
@@ -1845,7 +1846,7 @@ function AgentDetailPage({
                       } catch (e) { onError(e) }
                     }}
                   >
-                    Reset Dismissed Warnings ({agent.dismissed_warnings!.length})
+                    {t('agent.resetDismissedWarnings', { count: agent.dismissed_warnings!.length })}
                   </button>
                 </div>
               </div>
@@ -2192,7 +2193,7 @@ function ProvidersPage({
         </div>
       )}
       <div className="row-list">
-        {enabledProviders.length === 0 && <div className="row"><span className="row-sub">No enabled providers.</span></div>}
+        {enabledProviders.length === 0 && <div className="row"><span className="row-sub">{t('providers.noEnabled')}</span></div>}
         {enabledProviders.map((p, idx) => {
           const enabled = p.keys.reduce((acc, k) => acc + k.models.filter((m) => m.enabled).length, 0)
           return (
@@ -2211,7 +2212,7 @@ function ProvidersPage({
               onClick={() => onSelect(p.id)}
             >
               <div className="row-left">
-                <span className="drag-handle" data-tip="Drag to reorder" onClick={(e) => e.stopPropagation()}>⋮⋮</span>
+                <span className="drag-handle" data-tip={t('common.dragToReorder')} onClick={(e) => e.stopPropagation()}>⋮⋮</span>
                 <ProviderIconBadge provider={p} size={28} />
                 <div className="row-main">
                   <div className="row-title">
@@ -2235,7 +2236,7 @@ function ProvidersPage({
               <div className="row-actions" onClick={(e) => e.stopPropagation()}>
                 <button
                   className="btn ellipsis"
-                  aria-label="More actions"
+                  aria-label={t('common.moreActions')}
                   onClick={(e) => {
                     e.stopPropagation()
                     const pos = menuPosFromButton(e.currentTarget)
@@ -2253,7 +2254,7 @@ function ProvidersPage({
       {disabledProviders.length > 0 && (
         <div className="section">
           <button className="btn ghost" onClick={() => setShowDisabled(!showDisabled)}>
-            {showDisabled ? '▾' : '▸'} Disabled ({disabledProviders.length})
+            {showDisabled ? '▾' : '▸'} {t('providers.disabledSection', { count: disabledProviders.length })}
           </button>
           {showDisabled && (
             <div className="row-list" style={{ marginTop: 8 }}>
@@ -2288,7 +2289,7 @@ function ProvidersPage({
                     <button className="btn" onClick={() => toggleProviderDisabled(p)}>Enable</button>
                     <button
                       className="btn ellipsis"
-                      aria-label="More actions"
+                      aria-label={t('common.moreActions')}
                       onClick={(e) => {
                         e.stopPropagation()
                         const pos = menuPosFromButton(e.currentTarget)
@@ -2387,10 +2388,10 @@ function ProviderDetailPage({
 
   const buildKeyMenu = (k: ProviderItem['keys'][number]): CtxMenuState['items'] => [
     {
-      label: 'Edit Name & Group',
+      label: t('provider.editNameGroup'),
       onClick: () =>
         onOpenRename({
-          title: 'Edit Key',
+          title: t('provider.editKeyTitle'),
           name: k.name,
           withGroup: true,
           group: k.group || '',
@@ -2401,11 +2402,11 @@ function ProviderDetailPage({
         }),
     },
     {
-      label: k.disabled ? 'Enable Key' : 'Disable Key',
+      label: k.disabled ? t('provider.enableKey') : t('provider.disableKey'),
       onClick: () => toggleKeyDisabled(k),
     },
     {
-      label: 'Delete Key',
+      label: t('key.deleteKey'),
       onClick: async () => {
         try {
           await api.deleteKey(provider.id, k.id)
@@ -2525,29 +2526,29 @@ function ProviderDetailPage({
       {adding && (
         <div className="modal-backdrop" onClick={() => setAdding(false)}>
           <form className="modal" onSubmit={handleAddKey} onClick={(e) => e.stopPropagation()}>
-            <h2>Add Key</h2>
+            <h2>{t('provider.addKeyTitle')}</h2>
             <div className="field-group">
-              <div className="field-label"><span>Key Name</span></div>
+              <div className="field-label"><span>{t('provider.keyName')}</span></div>
               <input {...NO_AUTO_CAP} className="input" placeholder="e.g. claude" value={name} onChange={(e) => setName(e.target.value)} required autoFocus />
             </div>
             <div className="field-group">
-              <div className="field-label"><span>Group (optional)</span></div>
+              <div className="field-label"><span>{t('provider.groupOptional')}</span></div>
               <input {...NO_AUTO_CAP} className="input" placeholder="e.g. claude" value={group} onChange={(e) => setGroup(e.target.value)} />
             </div>
             <div className="field-group">
-              <div className="field-label"><span>API Key</span></div>
+              <div className="field-label"><span>{t('provider.apiKey')}</span></div>
               <input {...NO_AUTO_CAP} className="input mono" type="password" placeholder="sk-..." value={secret} onChange={(e) => setSecret(e.target.value)} required />
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn" onClick={() => setAdding(false)}>Cancel</button>
-              <button type="submit" className="btn primary" disabled={saving}>{saving ? 'Saving...' : 'Save'}</button>
+              <button type="button" className="btn" onClick={() => setAdding(false)}>{t('common.cancel')}</button>
+              <button type="submit" className="btn primary" disabled={saving}>{saving ? t('common.saving') : t('common.save')}</button>
             </div>
           </form>
         </div>
       )}
 
       <div className="row-list">
-        {enabledKeys.length === 0 && <div className="row"><span className="row-sub">No enabled keys.</span></div>}
+        {enabledKeys.length === 0 && <div className="row"><span className="row-sub">{t('provider.noKeys')}</span></div>}
         {enabledKeys.map((k, idx) => {
           const enabled = k.models.filter((m) => m.enabled).length
           return (
@@ -2566,7 +2567,7 @@ function ProviderDetailPage({
               onClick={() => onSelectKey(k.id)}
             >
               <div className="row-left">
-                <span className="drag-handle" data-tip="Drag to reorder" onClick={(e) => e.stopPropagation()}>⋮⋮</span>
+                <span className="drag-handle" data-tip={t('common.dragToReorder')} onClick={(e) => e.stopPropagation()}>⋮⋮</span>
                 <div className="row-main">
                   <div className="row-title">
                     <span>{k.name}</span>
@@ -2578,7 +2579,7 @@ function ProviderDetailPage({
               <div className="row-actions" onClick={(e) => e.stopPropagation()}>
                 <button
                   className="btn ellipsis"
-                  aria-label="More actions"
+                  aria-label={t('common.moreActions')}
                   onClick={(e) => {
                     e.stopPropagation()
                     const pos = menuPosFromButton(e.currentTarget)
@@ -2596,7 +2597,7 @@ function ProviderDetailPage({
       {disabledKeys.length > 0 && (
         <div className="section">
           <button className="btn ghost" onClick={() => setShowDisabledKeys(!showDisabledKeys)}>
-            {showDisabledKeys ? '▾' : '▸'} Disabled ({disabledKeys.length})
+            {showDisabledKeys ? '▾' : '▸'} {t('providers.disabledSection', { count: disabledKeys.length })}
           </button>
           {showDisabledKeys && (
             <div className="row-list" style={{ marginTop: 8 }}>
@@ -2618,10 +2619,10 @@ function ProviderDetailPage({
                     <div className="row-sub mono">sk-****{k.last4}</div>
                   </div>
                   <div className="row-actions" onClick={(e) => e.stopPropagation()}>
-                    <button className="btn" onClick={() => toggleKeyDisabled(k)}>Enable</button>
+                    <button className="btn" onClick={() => toggleKeyDisabled(k)}>{t('common.enable')}</button>
                     <button
                       className="btn ellipsis"
-                      aria-label="More actions"
+                      aria-label={t('common.moreActions')}
                       onClick={(e) => {
                         e.stopPropagation()
                         const pos = menuPosFromButton(e.currentTarget)
@@ -2639,22 +2640,21 @@ function ProviderDetailPage({
       )}
 
       <div className="section">
-        <button className="btn danger" onClick={handleDelete}>Delete Provider</button>
+        <button className="btn danger" onClick={handleDelete}>{t('providers.deleteProvider')}</button>
       </div>
 
       {testPromptKey && (
         <div className="modal-backdrop" onClick={() => setTestPromptKey(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Test Models?</h2>
+            <h2>{t('testPrompt.title')}</h2>
             <p style={{ margin: 0 }}>
-              Synced {testPromptKey.modelCount} {testPromptKey.modelCount === 1 ? 'model' : 'models'} for <strong>{testPromptKey.name}</strong>.
-              We recommend testing availability now so unavailable models can be disabled.
+              {t('testPrompt.bodySynced', { target: testPromptKey.name, total: testPromptKey.modelCount })}
             </p>
             <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>
-              Note: Testing sends a minimal request to each model and consumes a very small amount of tokens.
+              {t('testPrompt.note')}
             </p>
             <div className="modal-footer">
-              <button type="button" className="btn" onClick={() => setTestPromptKey(null)}>Later</button>
+              <button type="button" className="btn" onClick={() => setTestPromptKey(null)}>{t('common.later')}</button>
               <button
                 type="button"
                 className="btn primary"
@@ -2664,7 +2664,7 @@ function ProviderDetailPage({
                   onSelectKeyAndTest(id)
                 }}
               >
-                Test All
+                {t('common.testAll')}
               </button>
             </div>
           </div>
@@ -2915,7 +2915,7 @@ function KeyDetailPage({
       <div className="form-row" style={{ marginBottom: 20 }}>
         <span
           className="mono inline-editable"
-          data-tip={secret ? 'Click to hide' : 'Click to reveal'}
+          data-tip={secret ? t('common.clickToHide') : t('common.clickToReveal')}
           onClick={toggleReveal}
         >
           {secret || `sk-************${key.last4}`}
@@ -2924,14 +2924,14 @@ function KeyDetailPage({
 
       <div className="header" style={{ marginBottom: 10 }}>
         <div className="form-row">
-          <button className="btn" onClick={() => bulk(true)}>Select All</button>
-          <button className="btn" onClick={() => bulk(false)}>Select None</button>
+          <button className="btn" onClick={() => bulk(true)}>{t('key.selectAll')}</button>
+          <button className="btn" onClick={() => bulk(false)}>{t('key.selectNone')}</button>
         </div>
         <div className="row-actions">
           <button className="btn" onClick={() => runTestAll()} disabled={testingAll || filtered.length === 0}>
-            {testingAll ? 'Testing...' : 'Test All'}
+            {testingAll ? t('common.testing') : t('common.testAll')}
           </button>
-          <input {...NO_AUTO_CAP} className="input" placeholder="Search models..." value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input {...NO_AUTO_CAP} className="input" placeholder={t('key.searchModels')} value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
       </div>
 
@@ -2939,11 +2939,11 @@ function KeyDetailPage({
         {filtered.map((m) => {
           const buildRowMenu = (): CtxMenuState['items'] => [
             {
-              label: 'Test',
+              label: t('common.test'),
               onClick: () => testSingleModel(m),
             },
             {
-              label: 'Edit model metadata',
+              label: t('agent.editModelMeta'),
               onClick: () => onEditModel({ keyId: key.id, providerName: provider.name, keyName: key.name, model: m }),
             },
             ...buildModelMetaMenuItems(key.id, m),
@@ -2965,12 +2965,12 @@ function KeyDetailPage({
                 >
                   {m.id}
                 </button>
-                {testingModelId === m.id && <span className="badge">Testing...</span>}
+                {testingModelId === m.id && <span className="badge">{t('common.testing')}</span>}
               </div>
               <div className="row-actions">
                 <button
                   className="btn ellipsis"
-                  aria-label="More actions"
+                  aria-label={t('common.moreActions')}
                   onClick={(e) => {
                     e.stopPropagation()
                     const pos = menuPosFromButton(e.currentTarget)
@@ -2988,14 +2988,14 @@ function KeyDetailPage({
       {testAllResults && (
         <div className="modal-backdrop" onClick={() => !testingAll && setTestAllResults(null)}>
           <div className="modal" style={{ maxWidth: 620, maxHeight: '80vh', display: 'flex', flexDirection: 'column' }} onClick={(e) => e.stopPropagation()}>
-            <h2>{testingAll ? 'Testing Models...' : 'Model Test Results'}</h2>
+            <h2>{testingAll ? t('key.testingModels') : t('key.testResultsTitle')}</h2>
             <div style={{ overflowY: 'auto', flex: 1 }}>
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Model</th>
-                    <th>Status</th>
-                    <th>Latency</th>
+                    <th>{t('activity.colModel')}</th>
+                    <th>{t('activity.colStatus')}</th>
+                    <th>{t('activity.colLatency')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -3003,12 +3003,12 @@ function KeyDetailPage({
                     <tr key={r.modelId}>
                       <td className="mono">{r.modelId}</td>
                       <td title={r.error || undefined}>
-                        {r.status === 'pending' && <span className="row-sub">Pending</span>}
-                        {r.status === 'testing' && <span className="row-sub">Testing...</span>}
-                        {r.status === 'ok' && <span style={{ color: 'var(--ok)' }}>✓ Available</span>}
+                        {r.status === 'pending' && <span className="row-sub">{t('key.pending')}</span>}
+                        {r.status === 'testing' && <span className="row-sub">{t('common.testing')}</span>}
+                        {r.status === 'ok' && <span style={{ color: 'var(--ok)' }}>{t('key.available')}</span>}
                         {r.status === 'fail' && (
                           <span style={{ color: 'var(--danger)' }}>
-                            ✗ Unavailable{r.statusCode ? ` (${r.statusCode})` : ''}
+                            {t('key.unavailable')}{r.statusCode ? ` (${r.statusCode})` : ''}
                           </span>
                         )}
                       </td>
@@ -3026,7 +3026,7 @@ function KeyDetailPage({
                   disabled={disablingFailed}
                   onClick={disableUnavailable}
                 >
-                  {disablingFailed ? 'Disabling...' : `Disable Unavailable (${failedEnabledIds.length})`}
+                  {disablingFailed ? t('key.disabling') : t('key.disableUnavailable', { count: failedEnabledIds.length })}
                 </button>
               )}
               <div style={{ flex: 1 }} />
@@ -3927,26 +3927,26 @@ function BackupPage({
             </div>
             <div className="row">
               <div className="row-main">
-                <div className="row-title">Snapshot Retention</div>
-                <div className="row-sub">The earliest pre-takeover backup for each agent is always preserved</div>
+                <div className="row-title">{t('backup.retention')}</div>
+                <div className="row-sub">{t('backup.retentionSub')}</div>
               </div>
               <select
                 className="input"
-                aria-label="Retain agent snapshots"
+                aria-label={t('backup.retention')}
                 value={String(cfg.agent_backup_retain_count)}
                 onChange={(e) => updateSettings({ agent_backup_retain_count: Number(e.target.value) })}
               >
-                <option value="10">Keep 10</option>
-                <option value="20">Keep 20</option>
-                <option value="50">Keep 50</option>
-                <option value="100">Keep 100</option>
-                <option value="0">Keep all</option>
+                <option value="10">{t('backup.keepN', { n: 10 })}</option>
+                <option value="20">{t('backup.keepN', { n: 20 })}</option>
+                <option value="50">{t('backup.keepN', { n: 50 })}</option>
+                <option value="100">{t('backup.keepN', { n: 100 })}</option>
+                <option value="0">{t('backup.keepAll')}</option>
               </select>
             </div>
           </div>
         )}
         <p className="row-sub" style={{ marginTop: 8, whiteSpace: 'normal' }}>
-          To view, restore, or delete config history for an agent, open Agents → ⋯ → History, or click History on the agent&apos;s detail page.
+          {t('backup.historyHint')}
         </p>
       </div>
 
@@ -3954,28 +3954,28 @@ function BackupPage({
         <div className="modal-backdrop" onClick={() => setShowBrowse(false)}>
           <div className="modal" style={{ maxWidth: 660 }} onClick={(e) => e.stopPropagation()}>
             <div className="header" style={{ marginBottom: 0 }}>
-              <h2 style={{ margin: 0 }}>0key Config Backups</h2>
+              <h2 style={{ margin: 0 }}>{t('backup.browseTitle')}</h2>
               <div className="row-actions">
                 <button type="button" className="btn" disabled={busy} onClick={doCreateAppBackup}>
-                  Backup Now
+                  {t('backup.backupNow')}
                 </button>
                 <button type="button" className="btn ghost" onClick={() => setShowBrowse(false)}>
-                  Close
+                  {t('common.close')}
                 </button>
               </div>
             </div>
             <div className="row-list" style={{ maxHeight: 440, overflowY: 'auto' }}>
               {appBackups.length === 0 && (
                 <div className="row">
-                  <span className="row-sub">No 0key config backups yet.</span>
+                  <span className="row-sub">{t('backup.noBackups')}</span>
                 </div>
               )}
               {appBackups.map((b) => (
                 <div key={b.id} className="row">
                   <div className="row-main">
-                    <div className="row-title">{b.summary || 'Manual backup'}</div>
+                    <div className="row-title">{b.summary || t('backup.backupNow')}</div>
                     <div className="row-sub">
-                      {new Date(b.timestamp).toLocaleString()} · {b.providers} provider{b.providers === 1 ? '' : 's'} · {b.keys} key{b.keys === 1 ? '' : 's'} · {b.models} model{b.models === 1 ? '' : 's'} · {b.agents} agent{b.agents === 1 ? '' : 's'}
+                      {new Date(b.timestamp).toLocaleString()} · {b.providers} {t('nav.providers')} · {b.keys} key · {b.models} {t('key.models')} · {b.agents} {t('nav.agents')}
                     </div>
                   </div>
                   <div className="row-actions">
@@ -3985,10 +3985,10 @@ function BackupPage({
                       disabled={busy}
                       onClick={() => doRestoreAppBackup(b.id)}
                     >
-                      Restore
+                      {t('common.restore')}
                     </button>
                     <button type="button" className="btn danger" disabled={busy} onClick={() => doDeleteAppBackup(b.id)}>
-                      Delete
+                      {t('common.delete')}
                     </button>
                   </div>
                 </div>
@@ -4007,7 +4007,7 @@ function BackupPage({
             </p>
             <div className="modal-footer">
               <button type="button" className="btn" disabled={busy} onClick={() => setConfirmAction(null)}>
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -4197,12 +4197,12 @@ function AgentHistoryModal({
           <div className="row-list" style={{ maxHeight: 420, overflowY: 'auto' }}>
             {loading && (
               <div className="row">
-                <span className="row-sub">Loading history...</span>
+                <span className="row-sub">{t('history.loading')}</span>
               </div>
             )}
             {!loading && entries.length === 0 && (
               <div className="row">
-                <span className="row-sub">No config history for {agent.name} yet.</span>
+                <span className="row-sub">{t('history.empty', { name: agent.name })}</span>
               </div>
             )}
             {!loading && entries.map((h) => (

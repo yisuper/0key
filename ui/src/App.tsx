@@ -223,6 +223,13 @@ export default function App() {
         })
         return
       }
+      if (err.code === 'model_in_use') {
+        setAlertModal({
+          title: 'Model In Use',
+          message: err.message,
+        })
+        return
+      }
       notify(err.message)
       return
     }

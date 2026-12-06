@@ -92,7 +92,23 @@ func TestAPIKeyAccessGuardAndCRUD(t *testing.T) {
 		t.Fatalf("get key secret failed: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// 3. Status reports capabilities accurately.
+	// 3. Disabling a model currently set as an agent's default model must return 409 model_in_use.
+	d, _ := st.Load()
+	p0 := d.FindProviderByID(prov.ID)
+	k0 := p0.FindKeyByID(key.ID)
+	k0.Models = []store.Model{{ID: "claude-sonnet-5-5", Protocols: []store.Protocol{store.ProtoAnthropic}, Enabled: true}}
+	agt, _ := d.AddAgent("cc", store.AgentClaudeCode, "", "", store.AgentSourceManual)
+	_ = d.SetAgentDefaultModel(agt.ID, store.ModelRef{KeyID: key.ID, ModelID: "claude-sonnet-5-5"})
+	_ = st.Save(d)
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest("PATCH", "/0key/api/keys/"+key.ID+"/models", strings.NewReader(`{"disable":["claude-sonnet-5-5"]}`))
+	fh.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "model_in_use") {
+		t.Fatalf("expected 409 model_in_use, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 4. Status reports capabilities accurately.
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest("GET", "/0key/api/status", nil)
 	h.ServeHTTP(rec, req)

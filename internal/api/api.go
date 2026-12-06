@@ -1123,6 +1123,24 @@ func (s *Server) handleUpdateKeyModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, fmt.Errorf("key %q not found", keyID))
 		return
 	}
+	if len(body.Disable) > 0 {
+		for _, mid := range body.Disable {
+			var usedBy []string
+			for _, a := range d.Agents {
+				if a.DefaultModel != nil && a.DefaultModel.KeyID == k.ID && a.DefaultModel.ModelID == mid {
+					usedBy = append(usedBy, a.Ref())
+				}
+			}
+			if len(usedBy) > 0 {
+				writeJSON(w, http.StatusConflict, map[string]any{
+					"error":  fmt.Sprintf("Cannot disable %q because it is the default model for %s. Switch to another model first.", mid, strings.Join(usedBy, ", ")),
+					"code":   "model_in_use",
+					"agents": usedBy,
+				})
+				return
+			}
+		}
+	}
 	if err := k.SetModelsEnabled(body.Enable, true); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -1380,7 +1398,19 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if body.HiddenModels != nil {
-		d.FindAgentByID(a.ID).HiddenModels = *body.HiddenModels
+		cur := d.FindAgentByID(a.ID)
+		if cur.DefaultModel != nil {
+			for _, h := range *body.HiddenModels {
+				if h == *cur.DefaultModel {
+					writeJSON(w, http.StatusConflict, map[string]any{
+						"error": fmt.Sprintf("Cannot hide %q because it is the default model for %s. Switch to another model first.", h.ModelID, cur.Ref()),
+						"code":  "model_in_use",
+					})
+					return
+				}
+			}
+		}
+		cur.HiddenModels = *body.HiddenModels
 	}
 	if body.ClearDefault {
 		d.FindAgentByID(a.ID).DefaultModel = nil

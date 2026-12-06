@@ -681,6 +681,7 @@ function AgentDetailPage({
   const [revealedKey, setRevealedKey] = useState<string | null>(null)
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null)
   const [showHiddenModels, setShowHiddenModels] = useState(false)
+  const [showAdvanced, setShowAdvanced] = useState(false)
   const [dragIdx, setDragIdx] = useState<number | null>(null)
   const [overIdx, setOverIdx] = useState<number | null>(null)
   const [testingKey, setTestingKey] = useState<string | null>(null)
@@ -975,27 +976,36 @@ function AgentDetailPage({
       </div>
 
       <div className="section">
-        <h3 className="section-title">Config File Path</h3>
-        <div className="form-row">
-          <input
-            className="input mono"
-            style={{ flex: 1 }}
-            placeholder="Leave empty to manage config manually"
-            value={configPath}
-            onChange={(e) => setConfigPath(e.target.value)}
-          />
-          <button className="btn" onClick={saveConfigPath}>Save</button>
-        </div>
-      </div>
+        <button className="btn ghost" onClick={() => setShowAdvanced(!showAdvanced)}>
+          {showAdvanced ? '▾' : '▸'} Advanced
+        </button>
+        {showAdvanced && (
+          <div className="card-form" style={{ marginTop: 8 }}>
+            <div className="field-group">
+              <h3 className="section-title" style={{ margin: 0 }}>Config File Path</h3>
+              <div className="form-row">
+                <input
+                  className="input mono"
+                  style={{ flex: 1 }}
+                  placeholder="Leave empty to manage config manually"
+                  value={configPath}
+                  onChange={(e) => setConfigPath(e.target.value)}
+                />
+                <button className="btn" onClick={saveConfigPath}>Save</button>
+              </div>
+            </div>
 
-      <div className="section">
-        <h3 className="section-title">Gateway Key</h3>
-        <div className="form-row">
-          <span className="mono">{revealedKey || agent.gateway_key_masked || 'Not generated yet'}</span>
-          <button className="btn" onClick={revealGatewayKey}>Reveal</button>
-          <button className="btn" onClick={rotateKey}>Rotate</button>
-          {!allowKeys && <span className="row-sub">Key read/write disabled in default WebUI</span>}
-        </div>
+            <div className="field-group">
+              <h3 className="section-title" style={{ margin: 0 }}>Gateway Key</h3>
+              <div className="form-row">
+                <span className="mono">{revealedKey || agent.gateway_key_masked || 'Not generated yet'}</span>
+                <button className="btn" onClick={revealGatewayKey}>Reveal</button>
+                <button className="btn" onClick={rotateKey}>Rotate</button>
+                {!allowKeys && <span className="row-sub">Key read/write disabled in default WebUI</span>}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

@@ -276,6 +276,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		"capabilities": map[string]any{
 			"is_desktop":       s.host.IsDesktop(),
 			"allow_key_access": s.allowKeyAccess,
+			"owns_gateway":     s.gw != nil,
 		},
 	})
 }

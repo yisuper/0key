@@ -62,16 +62,20 @@ func Run(s *store.Store) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// Single-gateway model: if no gateway is healthy on port, run one in-process.
+	// Single-gateway model: if no gateway is healthy on port (and not in direct mode),
+	// run one in-process. Secondary instances do not own the gateway or create a tray.
 	var localGW *gateway.Gateway
-	if _, err := gateway.CheckHealth(port); err != nil {
-		localGW = gateway.New(s, gateway.Options{Port: port})
-		apiForGW := api.New(api.Options{Store: s, Gateway: localGW, AllowKeyAccess: false})
-		localGW.SetAPIHandler(apiForGW.Handler())
-		go func() {
-			_ = gateway.ServeGateway(ctx, s, localGW)
-		}()
+	if !d.GatewayDisabled {
+		if _, err := gateway.CheckHealth(port); err != nil {
+			localGW = gateway.New(s, gateway.Options{Port: port})
+			apiForGW := api.New(api.Options{Store: s, Gateway: localGW, AllowKeyAccess: false})
+			localGW.SetAPIHandler(apiForGW.Handler())
+			go func() {
+				_ = gateway.ServeGateway(ctx, s, localGW)
+			}()
+		}
 	}
+	ownsGateway := localGW != nil
 
 	var allowQuit atomic.Bool
 	host := &desktopHost{allowQuit: &allowQuit}
@@ -96,10 +100,11 @@ func Run(s *store.Store) error {
 			Handler: mux,
 		},
 		ShouldQuit: func() bool {
-			if allowQuit.Load() {
+			if allowQuit.Load() || !ownsGateway {
 				return true
 			}
-			// Only intercept quit in gateway mode when at least one managed agent exists.
+			// Only intercept quit in gateway mode when this instance owns the gateway
+			// and at least one managed agent exists.
 			if cur, err := s.Load(); err == nil && !cur.GatewayDisabled {
 				hasManaged := false
 				for _, a := range cur.Agents {
@@ -132,20 +137,25 @@ func Run(s *store.Store) error {
 	})
 	host.win = win
 
-	// Closing the window hides it to the system tray instead of killing the gateway.
-	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-		if allowQuit.Load() {
-			return
-		}
-		win.Hide()
-		e.Cancel()
-	})
+	// Only hide to tray on window close when this instance owns the gateway and is in gateway mode.
+	if ownsGateway {
+		win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+			if allowQuit.Load() {
+				return
+			}
+			if cur, err := s.Load(); err == nil && cur.GatewayDisabled {
+				return
+			}
+			win.Hide()
+			e.Cancel()
+		})
 
-	// SystemTray with quick model switching per managed agent.
-	tray := app.SystemTray.New()
-	tray.SetLabel("0key")
-	tray.SetTooltip("agent-0key")
-	tray.SetMenu(buildTrayMenu(app, win, s))
+		// SystemTray with quick model switching per managed agent (primary instance only).
+		tray := app.SystemTray.New()
+		tray.SetLabel("0key")
+		tray.SetTooltip("agent-0key")
+		tray.SetMenu(buildTrayMenu(app, win, s))
+	}
 
 	return app.Run()
 }

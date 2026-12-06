@@ -449,12 +449,16 @@ export default function App() {
     return () => es.close()
   }, [needsAuth, loadAll, notify])
 
-  // Also intercept Alt+Q inside the desktop WebView.
+  // Also intercept Alt+Q / Cmd+Q inside the desktop WebView.
   useEffect(() => {
     if (!status?.capabilities.is_desktop) return
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.altKey || e.metaKey) && e.key.toLowerCase() === 'q') {
-        if (!status.settings.gateway_disabled && agents.some((a) => a.managed && !a.hidden)) {
+        if (
+          status.capabilities.owns_gateway &&
+          !status.settings.gateway_disabled &&
+          agents.some((a) => a.managed && !a.hidden)
+        ) {
           e.preventDefault()
           setQuitStep(1)
         }

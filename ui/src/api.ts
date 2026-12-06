@@ -156,6 +156,7 @@ export interface StatusResponse {
   capabilities: {
     is_desktop: boolean
     allow_key_access: boolean
+    owns_gateway?: boolean
   }
 }
 

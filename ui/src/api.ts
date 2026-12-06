@@ -157,7 +157,12 @@ export interface StatusResponse {
     lite_mode_idle_mins?: number
     appearance?: 'auto' | 'light' | 'dark'
     language?: string
+    proxy_enabled?: boolean
     proxy_url?: string
+    proxy_username?: string
+    proxy_has_password?: boolean
+    system_proxy_prompt_muted?: boolean
+    system_proxy?: { url: string; username?: string; source: string } | null
     launch_at_login?: boolean
     catalog_synced_at?: string
   }
@@ -197,7 +202,9 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   login: (key: string) => req<{ ok: boolean }>('/0key/auth/login', { method: 'POST', body: JSON.stringify({ key }) }),
   status: () => req<StatusResponse>('/0key/api/status'),
-  updateSettings: (body: Partial<StatusResponse['settings']>) =>
+  detectSystemProxy: () =>
+    req<{ detected: boolean; url?: string; username?: string; source?: string }>('/0key/api/proxy/system'),
+  updateSettings: (body: Partial<StatusResponse['settings']> & { proxy_password?: string }) =>
     req('/0key/api/settings', { method: 'PATCH', body: JSON.stringify(body) }),
   syncCatalog: () =>
     req<{ catalog_size: number; updated_models: number; synced_at: string }>('/0key/api/catalog/sync', { method: 'POST' }),

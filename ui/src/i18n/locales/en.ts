@@ -314,6 +314,20 @@ export const en = {
   'settings.proxySub': 'HTTP(S) or SOCKS5 proxy for all outbound LLM and models.dev requests',
   'settings.launchAtLogin': 'Launch at Login',
   'settings.launchAtLoginSub': 'Automatically start 0key when you sign in to your computer',
+  'settings.proxyConfigure': 'Configure',
+  'settings.proxyModalTitle': 'Configure Network Proxy',
+  'settings.proxyImportSystem': 'Import from System Proxy',
+  'settings.proxyImportSuccess': 'Imported from {source}: {url}',
+  'settings.proxyImportNone': 'No active system proxy detected.',
+  'settings.proxyUrlLabel': 'Proxy URL',
+  'settings.proxyUsername': 'Username (optional)',
+  'settings.proxyPassword': 'Password (optional)',
+  'settings.proxyPasswordSaved': 'Saved (leave unchanged to keep)',
+  'settings.sysProxyPromptTitle': 'System Proxy Detected',
+  'settings.sysProxyPromptBody': 'A system network proxy ({url}) was detected. Would you like to apply it to 0key?',
+  'settings.sysProxyApply': 'Apply Proxy',
+  'settings.sysProxyNotNow': 'Not Now',
+  'settings.sysProxyDontRemind': "Don't Remind Again",
 } as const
 
 export type MessageKey = keyof typeof en

@@ -597,6 +597,19 @@ export default function App() {
   }, [status?.settings.language])
 
   useEffect(() => {
+    if (!status || sysProxyCheckedRef.current) return
+    sysProxyCheckedRef.current = true
+    const sp = status.settings.system_proxy
+    if (
+      sp?.url &&
+      !status.settings.system_proxy_prompt_muted &&
+      (!status.settings.proxy_enabled || status.settings.proxy_url !== sp.url)
+    ) {
+      setSysProxyPrompt(sp)
+    }
+  }, [status])
+
+  useEffect(() => {
     document.documentElement.lang = resolvedLocale
   }, [resolvedLocale])
 
@@ -645,6 +658,8 @@ export default function App() {
   const [alertModal, setAlertModal] = useState<{ title: string; message: string; action?: string; detail?: string } | null>(null)
   const [quitStep, setQuitStep] = useState<0 | 1 | 2>(0)
   const [quitting, setQuitting] = useState(false)
+  const [sysProxyPrompt, setSysProxyPrompt] = useState<{ url: string; username?: string; source: string } | null>(null)
+  const sysProxyCheckedRef = useRef(false)
   const [toast, setToast] = useState<{ text: string; backupId?: string } | null>(null)
 
   const homeDirRef = useRef<string | undefined>(undefined)
@@ -1191,6 +1206,54 @@ export default function App() {
           onNotify={notify}
           onError={handleErr}
         />
+      )}
+
+      {sysProxyPrompt && (
+        <div className="modal-backdrop" onClick={() => setSysProxyPrompt(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>{t('settings.sysProxyPromptTitle')}</h2>
+            <p style={{ margin: 0 }}>
+              {t('settings.sysProxyPromptBody', { url: sysProxyPrompt.url })}
+            </p>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={async () => {
+                  setSysProxyPrompt(null)
+                  try {
+                    await api.updateSettings({ system_proxy_prompt_muted: true })
+                    loadAll()
+                  } catch (e) { handleErr(e) }
+                }}
+              >
+                {t('settings.sysProxyDontRemind')}
+              </button>
+              <div style={{ flex: 1 }} />
+              <button type="button" className="btn" onClick={() => setSysProxyPrompt(null)}>
+                {t('settings.sysProxyNotNow')}
+              </button>
+              <button
+                type="button"
+                className="btn primary"
+                onClick={async () => {
+                  const sp = sysProxyPrompt
+                  setSysProxyPrompt(null)
+                  try {
+                    await api.updateSettings({
+                      proxy_enabled: true,
+                      proxy_url: sp.url,
+                      ...(sp.username ? { proxy_username: sp.username } : {}),
+                    })
+                    loadAll()
+                  } catch (e) { handleErr(e) }
+                }}
+              >
+                {t('settings.sysProxyApply')}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {toast && (
@@ -3719,12 +3782,62 @@ function SettingsPage({
 }) {
   const { t } = useI18n()
   const [port, setPort] = useState(String(status.settings.gateway_port))
+  const [proxyModalOpen, setProxyModalOpen] = useState(false)
   const [proxyUrl, setProxyUrl] = useState(status.settings.proxy_url || '')
+  const [proxyUser, setProxyUser] = useState(status.settings.proxy_username || '')
+  const [proxyPass, setProxyPass] = useState('')
+  const [proxyPassTouched, setProxyPassTouched] = useState(false)
+  const [proxyImportNote, setProxyImportNote] = useState('')
+  const [proxySaving, setProxySaving] = useState(false)
   const [syncingCatalog, setSyncingCatalog] = useState(false)
 
-  useEffect(() => {
+  const openProxyModal = () => {
     setProxyUrl(status.settings.proxy_url || '')
-  }, [status.settings.proxy_url])
+    setProxyUser(status.settings.proxy_username || '')
+    setProxyPass('')
+    setProxyPassTouched(false)
+    setProxyImportNote('')
+    setProxyModalOpen(true)
+  }
+
+  const handleImportSystemProxy = async () => {
+    setProxyImportNote('')
+    try {
+      const res = await api.detectSystemProxy()
+      if (!res.detected || !res.url) {
+        setProxyImportNote(t('settings.proxyImportNone'))
+        return
+      }
+      setProxyUrl(res.url)
+      if (res.username) setProxyUser(res.username)
+      setProxyImportNote(t('settings.proxyImportSuccess', { source: res.source || 'System', url: res.url }))
+    } catch (e) {
+      onError(e)
+    }
+  }
+
+  const saveProxyModal = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setProxySaving(true)
+    try {
+      const trimmedUrl = proxyUrl.trim()
+      const patch: Partial<StatusResponse['settings']> & { proxy_password?: string } = {
+        proxy_url: trimmedUrl,
+        proxy_username: proxyUser.trim(),
+        proxy_enabled: trimmedUrl !== '',
+      }
+      if (proxyPassTouched) {
+        patch.proxy_password = proxyPass
+      }
+      await api.updateSettings(patch)
+      setProxyModalOpen(false)
+      onRefresh()
+    } catch (err) {
+      onError(err)
+    } finally {
+      setProxySaving(false)
+    }
+  }
 
   const update = async (patch: Partial<StatusResponse['settings']>) => {
     try {
@@ -3820,18 +3933,32 @@ function SettingsPage({
         <div className="row">
           <div className="row-main">
             <div className="row-title">{t('settings.proxy')}</div>
-            <div className="row-sub">{t('settings.proxySub')}</div>
+            <div className="row-sub">
+              {status.settings.proxy_url
+                ? `${status.settings.proxy_url}${status.settings.proxy_username ? ` (${status.settings.proxy_username})` : ''}`
+                : t('settings.proxySub')}
+            </div>
           </div>
           <div className="row-actions">
-            <input
-              {...NO_AUTO_CAP}
-              className="input mono"
-              style={{ width: 220 }}
-              placeholder="http://127.0.0.1:7890"
-              value={proxyUrl}
-              onChange={(e) => setProxyUrl(e.target.value)}
-            />
-            <button className="btn" onClick={() => update({ proxy_url: proxyUrl.trim() })}>{t('common.save')}</button>
+            <button type="button" className="btn" onClick={openProxyModal}>
+              {t('settings.proxyConfigure')}
+            </button>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(status.settings.proxy_enabled)}
+              aria-label={t('settings.proxy')}
+              className={`switch ${status.settings.proxy_enabled ? 'on' : ''}`}
+              onClick={() => {
+                if (!status.settings.proxy_enabled && !status.settings.proxy_url) {
+                  openProxyModal()
+                  return
+                }
+                update({ proxy_enabled: !status.settings.proxy_enabled })
+              }}
+            >
+              <span className="switch-thumb" />
+            </button>
           </div>
         </div>
         <div className="row">
@@ -3906,6 +4033,64 @@ function SettingsPage({
           </div>
         )}
       </div>
+
+      {proxyModalOpen && (
+        <div className="modal-backdrop" onClick={() => !proxySaving && setProxyModalOpen(false)}>
+          <form className="modal" onSubmit={saveProxyModal} onClick={(e) => e.stopPropagation()}>
+            <div className="header" style={{ marginBottom: 0 }}>
+              <h2 style={{ margin: 0 }}>{t('settings.proxyModalTitle')}</h2>
+              <button type="button" className="btn" disabled={proxySaving} onClick={handleImportSystemProxy}>
+                {t('settings.proxyImportSystem')}
+              </button>
+            </div>
+            {proxyImportNote && (
+              <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>{proxyImportNote}</p>
+            )}
+            <div className="field-group">
+              <div className="field-label"><span>{t('settings.proxyUrlLabel')}</span></div>
+              <input
+                {...NO_AUTO_CAP}
+                className="input mono"
+                placeholder="http://127.0.0.1:7890 / socks5://127.0.0.1:1080"
+                value={proxyUrl}
+                onChange={(e) => setProxyUrl(e.target.value)}
+                autoFocus
+              />
+            </div>
+            <div className="field-group">
+              <div className="field-label"><span>{t('settings.proxyUsername')}</span></div>
+              <input
+                {...NO_AUTO_CAP}
+                className="input"
+                value={proxyUser}
+                onChange={(e) => setProxyUser(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <div className="field-label"><span>{t('settings.proxyPassword')}</span></div>
+              <input
+                {...NO_AUTO_CAP}
+                className="input"
+                type="password"
+                placeholder={status.settings.proxy_has_password ? t('settings.proxyPasswordSaved') : ''}
+                value={proxyPass}
+                onChange={(e) => {
+                  setProxyPass(e.target.value)
+                  setProxyPassTouched(true)
+                }}
+              />
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn" disabled={proxySaving} onClick={() => setProxyModalOpen(false)}>
+                {t('common.cancel')}
+              </button>
+              <button type="submit" className="btn primary" disabled={proxySaving}>
+                {proxySaving ? t('common.saving') : t('common.save')}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   )
 }

@@ -718,7 +718,7 @@ function AgentsPage({
     ]
     if (a.source === 'manual') {
       items.push({
-        label: 'Delete',
+        label: 'Delete Agent',
         onClick: async () => {
           try {
             await api.deleteAgent(a.id)
@@ -1310,7 +1310,7 @@ function ProvidersPage({
               },
             },
             {
-              label: 'Delete',
+              label: 'Delete Provider',
               onClick: async () => {
                 try {
                   await api.deleteProvider(p.id)
@@ -1519,7 +1519,7 @@ function ProviderDetailPage({
               },
             },
             {
-              label: 'Delete',
+              label: 'Delete Key',
               onClick: async () => {
                 try {
                   await api.deleteKey(provider.id, k.id)

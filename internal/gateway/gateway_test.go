@@ -285,3 +285,74 @@ func TestGatewayBlocksDisabledModelKeyAndProvider(t *testing.T) {
 		t.Fatalf("expected 403 for disabled provider, got %d", code)
 	}
 }
+
+func TestGatewayOtherAgentAllowsAllByDefaultExceptBlocked(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"ok","choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2}}`))
+	}))
+	defer upstream.Close()
+
+	s, gw, _ := setupTestGateway(t, upstream.URL)
+	d, _ := s.Load()
+	k := d.FindProvider("acme").FindKey("main")
+
+	other, err := d.AddAgent("custom-app", store.AgentOther, "", "", store.AgentSourceManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.Managed = true
+	otherToken, err := s.EnsureGatewayKey(other.GatewayKeyRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Save(d)
+	gw.snapMu.Lock()
+	gw.data = nil
+	gw.snapMu.Unlock()
+
+	ts := httptest.NewServer(gw.Handler())
+	defer ts.Close()
+
+	call := func(model string) int {
+		req, _ := http.NewRequest("POST", ts.URL+"/v1/chat/completions", strings.NewReader(`{"model":"`+model+`"}`))
+		req.Header.Set("Authorization", "Bearer "+otherToken)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	// 1. Existing model is allowed by default.
+	if code := call("deepseek-chat"); code != http.StatusOK {
+		t.Fatalf("expected 200 for existing model on other agent, got %d", code)
+	}
+
+	// 2. Newly added model is automatically allowed too.
+	d, _ = s.Load()
+	d.FindProvider("acme").FindKey("main").Models = append(d.FindProvider("acme").FindKey("main").Models, store.Model{
+		ID:        "new-chat-model",
+		Protocols: []store.Protocol{store.ProtoChat},
+		Enabled:   true,
+	})
+	_ = s.Save(d)
+	gw.snapMu.Lock()
+	gw.data = nil
+	gw.snapMu.Unlock()
+	if code := call("new-chat-model"); code != http.StatusOK {
+		t.Fatalf("expected 200 for newly added model on other agent, got %d", code)
+	}
+
+	// 3. Explicitly disabled model (in HiddenModels) is rejected with 403.
+	d, _ = s.Load()
+	d.FindAgentByID(other.ID).HiddenModels = []store.ModelRef{{KeyID: k.ID, ModelID: "deepseek-chat"}}
+	_ = s.Save(d)
+	gw.snapMu.Lock()
+	gw.data = nil
+	gw.snapMu.Unlock()
+	if code := call("deepseek-chat"); code != http.StatusForbidden {
+		t.Fatalf("expected 403 for disabled model on other agent, got %d", code)
+	}
+}

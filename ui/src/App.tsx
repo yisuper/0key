@@ -1302,31 +1302,23 @@ function AgentDetailPage({
 
   if (!agent) return null
 
+  const isOther = agent.type === 'other'
   const hiddenSet = new Set((agent.hidden_models || []).map((r) => `${r.key_id}/${r.model_id}`))
   const q = search.trim().toLowerCase()
   const visibleModels = allCompatible.filter((m) => {
-    if (hiddenSet.has(m.uid)) return false
+    if (!isOther && hiddenSet.has(m.uid)) return false
     if (q && !`${m.providerName}/${m.keyName}/${m.keyGroup || ''}/${m.model.id}`.toLowerCase().includes(q)) return false
     return true
   })
-  const hiddenModels = allCompatible.filter((m) => hiddenSet.has(m.uid))
-
-  const isOther = agent.type === 'other'
-  const allowedSet = new Set((agent.models || []).map((r) => `${r.key_id}/${r.model_id}`))
+  const hiddenModels = isOther ? [] : allCompatible.filter((m) => hiddenSet.has(m.uid))
 
   const isDefault = (ref: ModelRef) =>
     !isOther && agent.default_model?.key_id === ref.key_id && agent.default_model?.model_id === ref.model_id
 
   const toggleAllowedModel = async (ref: ModelRef) => {
     const uid = `${ref.key_id}/${ref.model_id}`
-    const cur = agent.models || []
-    const next = allowedSet.has(uid)
-      ? cur.filter((r) => `${r.key_id}/${r.model_id}` !== uid)
-      : [...cur, ref]
-    try {
-      await api.updateAgent(agent.id, { models: next })
-      onRefresh()
-    } catch (e) { onError(e) }
+    const currentlyAllowed = !hiddenSet.has(uid)
+    await toggleHideModel(ref, currentlyAllowed)
   }
 
   const switchModel = async (ref: ModelRef) => {
@@ -1539,10 +1531,10 @@ function AgentDetailPage({
                     <button
                       type="button"
                       role="switch"
-                      aria-checked={allowedSet.has(m.uid)}
+                      aria-checked={!hiddenSet.has(m.uid)}
                       aria-label={`Allow ${m.model.id}`}
-                      data-tip={allowedSet.has(m.uid) ? 'Allowed' : 'Blocked'}
-                      className={`switch ${allowedSet.has(m.uid) ? 'on' : ''}`}
+                      data-tip={!hiddenSet.has(m.uid) ? 'Allowed' : 'Disabled'}
+                      className={`switch ${!hiddenSet.has(m.uid) ? 'on' : ''}`}
                       onClick={() => toggleAllowedModel(m.ref)}
                     >
                       <span className="switch-thumb" />

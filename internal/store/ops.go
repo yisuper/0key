@@ -469,7 +469,7 @@ func (d *Data) EffectiveAgentModelRefs(agent *AgentConfig) []ModelRef {
 	for _, h := range agent.HiddenModels {
 		hidden[h] = true
 	}
-	if !agent.Type.IsMultiModelAgent() {
+	if !agent.Type.IsMultiModelAgent() && agent.Type != AgentOther {
 		out := make([]ModelRef, 0, len(agent.Models))
 		for _, ref := range agent.Models {
 			if !hidden[ref] {

@@ -645,7 +645,7 @@ func (m Model) agentModelChoices(a *store.AgentConfig) []agentModelChoice {
 				}
 				ref := store.ModelRef{KeyID: k.ID, ModelID: mod.ID}
 				isHidden := hidSet[ref]
-				if isHidden && !m.showHidden {
+				if isHidden && !m.showHidden && a.Type != store.AgentOther {
 					continue
 				}
 				label := p.Name + "/" + mod.ID
@@ -653,13 +653,17 @@ func (m Model) agentModelChoices(a *store.AgentConfig) []agentModelChoice {
 					continue
 				}
 				isDef := a.DefaultModel != nil && *a.DefaultModel == ref
+				selected := selSet[ref] || a.Type.IsMultiModelAgent()
+				if a.Type == store.AgentOther {
+					selected = !isHidden
+				}
 				out = append(out, agentModelChoice{
 					Ref:       ref,
 					Label:     label,
 					KeyName:   k.Name,
 					Context:   mod.ContextWindow,
 					Protocols: mod.Protocols,
-					Selected:  selSet[ref] || a.Type.IsMultiModelAgent(),
+					Selected:  selected,
 					Hidden:    isHidden,
 					IsDefault: isDef,
 				})
@@ -713,6 +717,15 @@ func (m Model) handleAgentDetailKey(k string) (tea.Model, tea.Cmd) {
 	case " ":
 		if a != nil && m.cursor < len(choices) && !a.Type.IsMultiModelAgent() {
 			ch := choices[m.cursor]
+			if a.Type == store.AgentOther {
+				if ch.Hidden {
+					a.HiddenModels = slices.DeleteFunc(a.HiddenModels, func(r store.ModelRef) bool { return r == ch.Ref })
+				} else {
+					a.HiddenModels = append(a.HiddenModels, ch.Ref)
+				}
+				_ = m.store.Save(m.data)
+				return m, nil
+			}
 			if ch.Selected {
 				_ = m.data.RemoveAgentModel(a.ID, ch.Ref)
 			} else {

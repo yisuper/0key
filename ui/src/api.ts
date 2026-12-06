@@ -204,6 +204,18 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ name, url }),
     }),
+  importProvider: (body: { text?: string; url?: string; key?: string; name?: string; key_name?: string; group?: string }) =>
+    req<{
+      provider: ProviderItem
+      key: KeyItem
+      provider_merged: boolean
+      key_merged: boolean
+      models_added: number
+      models_total: number
+    }>('/0key/api/providers/import', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   updateProvider: (
     id: string,
     body: { name?: string; disabled?: boolean; icon?: ProviderIcon; clear_icon?: boolean; fetch_favicon?: boolean },

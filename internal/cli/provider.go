@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -121,31 +120,36 @@ func providerCmd() *cobra.Command {
 	testCmd.Flags().StringVar(&probeModel, "model", "", "probe only this specific model across its configured protocols")
 
 	var fromClipboard, fromStdin bool
-	var importName, importKeyName, importGroup string
+	var importText, importName, importKeyName, importGroup string
 	importCmd := &cobra.Command{
-		Use:   "import [--from-clipboard | --stdin]",
-		Short: "Import a provider key from clipboard or stdin JSON (e.g. New API connection JSON)",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if !fromClipboard && !fromStdin {
-				return errors.New("pass --from-clipboard or --stdin")
-			}
-			var raw []byte
-			var err error
-			if fromClipboard {
-				raw, err = readClipboard()
+		Use:   "import [json-text] [--text <json> | --from-clipboard | --stdin]",
+		Short: "Import (or merge) a provider, key, and models from JSON text, clipboard, or stdin",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var raw string
+			switch {
+			case len(args) == 1:
+				raw = args[0]
+			case strings.TrimSpace(importText) != "":
+				raw = importText
+			case fromClipboard:
+				b, err := readClipboard()
 				if err != nil {
 					return err
 				}
-			} else {
-				raw, err = io.ReadAll(os.Stdin)
+				raw = string(b)
+			case fromStdin:
+				b, err := io.ReadAll(os.Stdin)
 				if err != nil {
 					return err
 				}
+				raw = string(b)
+			default:
+				return errors.New("pass JSON text as an argument, --text, --stdin, or --from-clipboard")
 			}
-			var payload api.ImportPayload
-			if err := json.Unmarshal([]byte(strings.TrimSpace(string(raw))), &payload); err != nil {
-				return fmt.Errorf("invalid import JSON: %w", err)
+			payload, err := api.ParseImportText(raw)
+			if err != nil {
+				return err
 			}
 			if importName != "" {
 				payload.Name = importName
@@ -160,17 +164,23 @@ func providerCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			p, k, err := api.ImportKey(cmd.Context(), s, payload)
+			res, err := api.ImportKeyWithResult(cmd.Context(), s, payload)
 			if err != nil {
 				return err
 			}
 			if jsonOutput {
-				return printJSON(map[string]any{"provider": p, "key": k})
+				return printJSON(res)
 			}
-			fmt.Printf("imported %s/%s (%d models)\n", p.Name, k.Name, len(k.Models))
+			action := "imported"
+			if res.KeyMerged {
+				action = "merged"
+			}
+			fmt.Printf("%s %s/%s (%d models, %d new)\n", action, res.Provider.Name, res.Key.Name, res.ModelsTotal, res.ModelsAdded)
+			fmt.Printf("tip: run `0key provider test %s --probe` to test model availability\n", res.Provider.Name)
 			return nil
 		},
 	}
+	importCmd.Flags().StringVar(&importText, "text", "", "import JSON text (e.g. New API connection JSON)")
 	importCmd.Flags().BoolVar(&fromClipboard, "from-clipboard", false, "read import JSON from system clipboard")
 	importCmd.Flags().BoolVar(&fromStdin, "stdin", false, "read import JSON from stdin")
 	importCmd.Flags().StringVar(&importName, "name", "", "override provider name")

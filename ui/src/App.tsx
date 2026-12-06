@@ -108,6 +108,40 @@ function displayURL(raw: string): string {
   return raw.replace(/^https?:\/\//i, '').replace(/\/+$/, '')
 }
 
+function parseImportText(raw: string): { url: string; key: string; name?: string; key_name?: string; group?: string } | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const tryParse = (s: string) => {
+    try {
+      const obj = JSON.parse(s)
+      if (obj && typeof obj === 'object' && typeof obj.url === 'string' && typeof obj.key === 'string') {
+        const url = obj.url.trim()
+        const key = obj.key.trim()
+        if (url && key) {
+          return {
+            url,
+            key,
+            name: typeof obj.name === 'string' ? obj.name.trim() : undefined,
+            key_name: typeof obj.key_name === 'string' ? obj.key_name.trim() : undefined,
+            group: typeof obj.group === 'string' ? obj.group.trim() : undefined,
+          }
+        }
+      }
+    } catch {
+      return null
+    }
+    return null
+  }
+  const direct = tryParse(trimmed)
+  if (direct) return direct
+  const start = trimmed.indexOf('{')
+  const end = trimmed.lastIndexOf('}')
+  if (start >= 0 && end > start) {
+    return tryParse(trimmed.slice(start, end + 1))
+  }
+  return null
+}
+
 function shortenHome(text: string, homeDir?: string): string {
   if (!text || !homeDir) return text
   const cleanHome = homeDir.replace(/[/\\]+$/, '')
@@ -663,6 +697,11 @@ export default function App() {
             providers={providers}
             allowKeys={allowKeys}
             onSelect={setSelProvId}
+            onSelectKeyAndTest={(pid, kid) => {
+              setSelProvId(pid)
+              setAutoTestKeyId(kid)
+              setSelKeyId(kid)
+            }}
             onOpenCtxMenu={setCtxMenu}
             onOpenRename={setRenameModal}
             onEditIcon={setEditingProvIcon}
@@ -1734,6 +1773,7 @@ function ProvidersPage({
   providers,
   allowKeys,
   onSelect,
+  onSelectKeyAndTest,
   onOpenCtxMenu,
   onOpenRename,
   onEditIcon,
@@ -1744,6 +1784,7 @@ function ProvidersPage({
   providers: ProviderItem[]
   allowKeys: boolean
   onSelect: (id: string) => void
+  onSelectKeyAndTest: (provId: string, keyId: string) => void
   onOpenCtxMenu: (m: CtxMenuState) => void
   onOpenRename: (m: RenameModalState) => void
   onEditIcon: (p: ProviderItem) => void
@@ -1755,12 +1796,91 @@ function ProvidersPage({
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [saving, setSaving] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [importModalOpen, setImportModalOpen] = useState(false)
+  const [importText, setImportText] = useState('')
+  const [importHint, setImportHint] = useState('')
+  const [importErr, setImportErr] = useState('')
+  const [testPrompt, setTestPrompt] = useState<{
+    providerId: string
+    providerName: string
+    keyId: string
+    keyName: string
+    providerMerged: boolean
+    keyMerged: boolean
+    modelsAdded: number
+    modelsTotal: number
+  } | null>(null)
   const [showDisabled, setShowDisabled] = useState(false)
   const [dragIdx, setDragIdx] = useState<number | null>(null)
   const [overIdx, setOverIdx] = useState<number | null>(null)
 
   const enabledProviders = providers.filter((p) => !p.disabled)
   const disabledProviders = providers.filter((p) => p.disabled)
+
+  const runImport = async (rawText: string) => {
+    setImporting(true)
+    setImportErr('')
+    try {
+      const res = await api.importProvider({ text: rawText })
+      setImportModalOpen(false)
+      setImportText('')
+      setImportHint('')
+      onRefresh()
+      setTestPrompt({
+        providerId: res.provider.id,
+        providerName: res.provider.name,
+        keyId: res.key.id,
+        keyName: res.key.name,
+        providerMerged: res.provider_merged,
+        keyMerged: res.key_merged,
+        modelsAdded: res.models_added,
+        modelsTotal: res.models_total,
+      })
+    } catch (err) {
+      if (importModalOpen) {
+        setImportErr(err instanceof Error ? err.message : String(err))
+      } else {
+        onError(err)
+      }
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  const handleImportFromClipboard = async () => {
+    setImportErr('')
+    if (!navigator.clipboard?.readText) {
+      setImportHint('Clipboard read is unavailable in this browser context. Paste the import JSON below.')
+      setImportText('')
+      setImportModalOpen(true)
+      return
+    }
+    try {
+      const clip = await navigator.clipboard.readText()
+      const parsed = parseImportText(clip)
+      if (!parsed) {
+        setImportHint('No valid import JSON found in clipboard. Paste the text below.')
+        setImportText('')
+        setImportModalOpen(true)
+        return
+      }
+      await runImport(clip)
+    } catch {
+      setImportHint('Clipboard permission was denied. Paste the import JSON below.')
+      setImportText('')
+      setImportModalOpen(true)
+    }
+  }
+
+  const handleImportModalSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!parseImportText(importText)) {
+      setImportErr('Could not recognize valid import JSON (expected JSON with "url" and "key").')
+      return
+    }
+    await runImport(importText)
+  }
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -1840,8 +1960,79 @@ function ProvidersPage({
     <div>
       <div className="header">
         <h1>Providers</h1>
-        <button className="btn primary" onClick={() => setAdding(!adding)}>+ Add</button>
+        <div className="row-actions">
+          <button className="btn" disabled={importing} onClick={handleImportFromClipboard}>
+            {importing ? 'Importing...' : 'Import from clipboard'}
+          </button>
+          <button className="btn primary" onClick={() => setAdding(!adding)}>+ Add</button>
+        </div>
       </div>
+      {importModalOpen && (
+        <div className="modal-backdrop" onClick={() => !importing && setImportModalOpen(false)}>
+          <form className="modal" onSubmit={handleImportModalSubmit} onClick={(e) => e.stopPropagation()}>
+            <h2>Import Provider</h2>
+            {importHint && (
+              <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>{importHint}</p>
+            )}
+            <div className="field-group">
+              <div className="field-label"><span>Paste connection JSON</span></div>
+              <textarea
+                {...NO_AUTO_CAP}
+                className="input mono"
+                rows={5}
+                style={{ width: '100%', resize: 'vertical' }}
+                placeholder='{"_type":"newapi_channel_conn","key":"sk-...","url":"https://..."}'
+                value={importText}
+                onChange={(e) => {
+                  setImportText(e.target.value)
+                  if (importErr) setImportErr('')
+                }}
+                required
+                autoFocus
+              />
+            </div>
+            {importErr && (
+              <p style={{ margin: 0, color: 'var(--danger)', fontSize: 13 }}>{importErr}</p>
+            )}
+            <div className="modal-footer">
+              <button type="button" className="btn" disabled={importing} onClick={() => setImportModalOpen(false)}>Cancel</button>
+              <button type="submit" className="btn primary" disabled={importing || !importText.trim()}>
+                {importing ? 'Importing...' : 'Import'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {testPrompt && (
+        <div className="modal-backdrop" onClick={() => setTestPrompt(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>Test Models?</h2>
+            <p style={{ margin: 0 }}>
+              {testPrompt.keyMerged ? 'Merged' : 'Imported'} <strong>{testPrompt.providerName} / {testPrompt.keyName}</strong> with{' '}
+              <strong>{testPrompt.modelsTotal}</strong> {testPrompt.modelsTotal === 1 ? 'model' : 'models'}
+              {testPrompt.keyMerged && testPrompt.modelsAdded > 0 ? ` (${testPrompt.modelsAdded} new)` : ''}.
+              We recommend testing availability now so unavailable models can be disabled.
+            </p>
+            <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>
+              Note: Testing sends a minimal request to each model and consumes a very small amount of tokens.
+            </p>
+            <div className="modal-footer">
+              <button type="button" className="btn" onClick={() => setTestPrompt(null)}>Later</button>
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => {
+                  const { providerId, keyId } = testPrompt
+                  setTestPrompt(null)
+                  onSelectKeyAndTest(providerId, keyId)
+                }}
+              >
+                Test All
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {adding && (
         <div className="modal-backdrop" onClick={() => setAdding(false)}>
           <form className="modal" onSubmit={handleAdd} onClick={(e) => e.stopPropagation()}>

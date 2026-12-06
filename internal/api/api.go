@@ -890,40 +890,108 @@ func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
 
 // ImportPayload supports both browser extension payloads and New API clipboard JSON.
 type ImportPayload struct {
-	Type     string `json:"_type,omitempty"`
-	URL      string `json:"url"`
-	Key      string `json:"key"`
-	Name     string `json:"name,omitempty"`
-	KeyName  string `json:"key_name,omitempty"`
-	Group    string `json:"group,omitempty"`
-	SyncNow  *bool  `json:"sync,omitempty"`
+	Type    string `json:"_type,omitempty"`
+	Text    string `json:"text,omitempty"`
+	URL     string `json:"url"`
+	Key     string `json:"key"`
+	Name    string `json:"name,omitempty"`
+	KeyName string `json:"key_name,omitempty"`
+	Group   string `json:"group,omitempty"`
+	SyncNow *bool  `json:"sync,omitempty"`
+}
+
+// ImportResult summarizes a provider/key import and merge operation.
+type ImportResult struct {
+	Provider       *store.Provider `json:"provider"`
+	Key            *store.Key      `json:"key"`
+	ProviderMerged bool            `json:"provider_merged"`
+	KeyMerged      bool            `json:"key_merged"`
+	ModelsAdded    int             `json:"models_added"`
+	ModelsTotal    int             `json:"models_total"`
+}
+
+// ParseImportText extracts an ImportPayload from raw clipboard or pasted text.
+// It accepts either pure JSON or text containing a JSON object with url and key.
+func ParseImportText(raw string) (ImportPayload, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ImportPayload{}, fmt.Errorf("import text is empty")
+	}
+	var payload ImportPayload
+	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+		start := strings.IndexByte(trimmed, '{')
+		end := strings.LastIndexByte(trimmed, '}')
+		if start < 0 || end <= start {
+			return ImportPayload{}, fmt.Errorf("no valid import JSON found (expected JSON with \"url\" and \"key\")")
+		}
+		if err2 := json.Unmarshal([]byte(trimmed[start:end+1]), &payload); err2 != nil {
+			return ImportPayload{}, fmt.Errorf("invalid import JSON: %w", err2)
+		}
+	}
+	payload.URL = strings.TrimSpace(payload.URL)
+	payload.Key = strings.TrimSpace(payload.Key)
+	if payload.URL == "" || payload.Key == "" {
+		return ImportPayload{}, fmt.Errorf("import JSON must include both \"url\" and \"key\"")
+	}
+	return payload, nil
 }
 
 // ImportKey imports a provider + key into store after verifying reachability and key validity.
 func ImportKey(ctx context.Context, st *store.Store, payload ImportPayload) (*store.Provider, *store.Key, error) {
-	baseURL, _, err := provider.ValidateProviderURL(ctx, payload.URL)
+	res, err := ImportKeyWithResult(ctx, st, payload)
 	if err != nil {
 		return nil, nil, err
+	}
+	return res.Provider, res.Key, nil
+}
+
+// ImportKeyWithResult imports (or merges when already present) a provider, key, and all fetched models.
+func ImportKeyWithResult(ctx context.Context, st *store.Store, payload ImportPayload) (*ImportResult, error) {
+	if strings.TrimSpace(payload.Text) != "" && (strings.TrimSpace(payload.URL) == "" || strings.TrimSpace(payload.Key) == "") {
+		parsed, err := ParseImportText(payload.Text)
+		if err != nil {
+			return nil, err
+		}
+		if payload.Name != "" {
+			parsed.Name = payload.Name
+		}
+		if payload.KeyName != "" {
+			parsed.KeyName = payload.KeyName
+		}
+		if payload.Group != "" {
+			parsed.Group = payload.Group
+		}
+		payload = parsed
+	}
+	baseURL, _, err := provider.ValidateProviderURL(ctx, payload.URL)
+	if err != nil {
+		return nil, err
 	}
 	secret := strings.TrimSpace(payload.Key)
 	if secret == "" {
-		return nil, nil, fmt.Errorf("both url and key are required")
+		return nil, fmt.Errorf("both url and key are required")
 	}
 	cat, _ := catalog.EnsureFresh(ctx, st.CatalogPath(), catalog.Options{})
-	models, err := provider.VerifyKeyAndFetchModels(ctx, baseURL, secret, cat)
+	client := provider.NewClient()
+	fetchRes, err := client.FetchModels(ctx, baseURL, secret)
 	if err != nil {
-		return nil, nil, err
+		if fetchRes.StatusCode > 0 {
+			return nil, fmt.Errorf("key verification failed (HTTP %d): %w", fetchRes.StatusCode, err)
+		}
+		return nil, fmt.Errorf("key verification failed: %w", err)
 	}
 	d, err := st.Load()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	// Reuse existing provider with matching normalized URL if present.
 	var p *store.Provider
+	providerMerged := false
 	for i := range d.Providers {
 		if strings.EqualFold(d.Providers[i].URL, baseURL) {
 			p = &d.Providers[i]
+			providerMerged = true
 			break
 		}
 	}
@@ -936,7 +1004,7 @@ func ImportKey(ctx context.Context, st *store.Store, payload ImportPayload) (*st
 			provName = fmt.Sprintf("%s-%d", provName, time.Now().Unix()%1000)
 		}
 		if err := d.AddProvider(provName, baseURL); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		p = d.FindProvider(provName)
 		p.IsNew = true
@@ -945,34 +1013,59 @@ func ImportKey(ctx context.Context, st *store.Store, payload ImportPayload) (*st
 		}
 	}
 
-	keyName := strings.TrimSpace(payload.KeyName)
-	if keyName == "" {
-		if strings.TrimSpace(payload.Group) != "" {
-			keyName = strings.TrimSpace(payload.Group)
-		} else {
-			keyName = fmt.Sprintf("key-%d", len(p.Keys)+1)
+	// Reuse existing key on this provider if the exact same secret already exists.
+	var k *store.Key
+	keyMerged := false
+	for i := range p.Keys {
+		if existingSecret, secErr := st.GetSecret(p.Keys[i].SecretRef); secErr == nil && existingSecret == secret {
+			k = &p.Keys[i]
+			keyMerged = true
+			break
 		}
 	}
-	if p.FindKey(keyName) != nil {
-		keyName = fmt.Sprintf("%s-%d", keyName, len(p.Keys)+1)
+	if k == nil {
+		keyName := strings.TrimSpace(payload.KeyName)
+		if keyName == "" {
+			if strings.TrimSpace(payload.Group) != "" {
+				keyName = strings.TrimSpace(payload.Group)
+			} else {
+				keyName = fmt.Sprintf("key-%d", len(p.Keys)+1)
+			}
+		}
+		if p.FindKey(keyName) != nil {
+			keyName = fmt.Sprintf("%s-%d", keyName, len(p.Keys)+1)
+		}
+
+		ref, err := d.AddKey(p.Name, keyName, strings.TrimSpace(payload.Group), secret)
+		if err != nil {
+			return nil, err
+		}
+		if err := st.SetSecret(ref, secret); err != nil {
+			return nil, err
+		}
+		k = p.FindKey(keyName)
+	} else if k.Group == "" && strings.TrimSpace(payload.Group) != "" {
+		k.Group = strings.TrimSpace(payload.Group)
 	}
 
-	ref, err := d.AddKey(p.Name, keyName, strings.TrimSpace(payload.Group), secret)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := st.SetSecret(ref, secret); err != nil {
-		return nil, nil, err
-	}
-	k := p.FindKey(keyName)
-	if k != nil {
-		k.Models = models
+	prevModels := len(k.Models)
+	k.Models = provider.MergeModels(k.Models, fetchRes.Models, cat)
+	addedModels := len(k.Models) - prevModels
+	if addedModels < 0 {
+		addedModels = 0
 	}
 
 	if err := st.Save(d); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return p, k, nil
+	return &ImportResult{
+		Provider:       p,
+		Key:            k,
+		ProviderMerged: providerMerged,
+		KeyMerged:      keyMerged,
+		ModelsAdded:    addedModels,
+		ModelsTotal:    len(k.Models),
+	}, nil
 }
 
 func deriveProviderName(rawURL string) string {
@@ -997,15 +1090,15 @@ func (s *Server) handleImportProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p, k, err := ImportKey(r.Context(), s.store, body)
+	res, err := ImportKeyWithResult(r.Context(), s.store, body)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	s.host.Notify("0key", fmt.Sprintf("Imported %s/%s (%d models)", p.Name, k.Name, len(k.Models)))
-	s.broadcast("imported", map[string]any{"provider": p.Name, "key": k.Name, "models": len(k.Models)})
+	s.host.Notify("0key", fmt.Sprintf("Imported %s/%s (%d models)", res.Provider.Name, res.Key.Name, res.ModelsTotal))
+	s.broadcast("imported", map[string]any{"provider": res.Provider.Name, "key": res.Key.Name, "models": res.ModelsTotal})
 	s.broadcast("state_changed", map[string]string{"scope": "providers"})
-	writeJSON(w, http.StatusCreated, map[string]any{"provider": p, "key": k})
+	writeJSON(w, http.StatusCreated, res)
 }
 
 func (s *Server) handleAddKey(w http.ResponseWriter, r *http.Request) {

@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/agent-0key/agent-0key/internal/agents"
+	"github.com/agent-0key/agent-0key/internal/api"
 	"github.com/agent-0key/agent-0key/internal/apply"
 	"github.com/agent-0key/agent-0key/internal/backup"
 	"github.com/agent-0key/agent-0key/internal/catalog"
@@ -57,6 +58,7 @@ const (
 	promptAgentName
 	promptAgentConfigPath
 	promptProviderName
+	promptProviderImport
 	promptKeyName
 	promptKeyGroup
 )
@@ -456,6 +458,32 @@ func (m *Model) commitPrompt() {
 		}
 		_ = m.store.Save(m.data)
 		m.statusMsg = ""
+	case promptProviderImport:
+		if val == "" {
+			return
+		}
+		payload, err := api.ParseImportText(val)
+		if err != nil {
+			m.statusMsg = "Import failed: " + err.Error()
+			return
+		}
+		res, err := api.ImportKeyWithResult(context.Background(), m.store, payload)
+		if err != nil {
+			m.statusMsg = "Import failed: " + err.Error()
+			return
+		}
+		if loaded, err := m.store.Load(); err == nil {
+			m.data = loaded
+		}
+		m.selProviderID = res.Provider.ID
+		m.selKeyID = res.Key.ID
+		m.mode = modeKeyModels
+		m.cursor = 0
+		action := "Imported"
+		if res.KeyMerged {
+			action = "Merged"
+		}
+		m.statusMsg = fmt.Sprintf("%s %s/%s (%d models, %d new) — press T to test all models", action, res.Provider.Name, res.Key.Name, res.ModelsTotal, res.ModelsAdded)
 	case promptKeyName:
 		if val == "" {
 			return
@@ -883,6 +911,8 @@ func (m Model) handleProvidersListKey(k string) Model {
 			m.mode = modeProviderKeys
 			m.cursor = 0
 		}
+	case "i":
+		m.startPrompt(promptProviderImport, "", "Import JSON text", "")
 	case "r":
 		if m.cursor < len(m.data.Providers) {
 			p := m.data.Providers[m.cursor]
@@ -1850,7 +1880,7 @@ func (m Model) footerHints() []string {
 			}
 		case tabProviders:
 			return []string{
-				"↑↓ move  Enter keys  r rename  d disable/enable  s sync  x delete",
+				"↑↓ move  Enter keys  i import  r rename  d disable/enable  s sync  x delete",
 				"u undo  Tab/1-6 tabs  q quit",
 			}
 		case tabActivity:

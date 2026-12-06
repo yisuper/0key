@@ -132,3 +132,28 @@ func TestAPIKeyAccessGuardAndCRUD(t *testing.T) {
 		t.Fatalf("unexpected status response: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestParseImportText(t *testing.T) {
+	p, err := ParseImportText(`{"_type":"newapi_channel_conn","key":"sk-test-123","url":"https://ai.centos.hk"}`)
+	if err != nil {
+		t.Fatalf("ParseImportText valid JSON failed: %v", err)
+	}
+	if p.URL != "https://ai.centos.hk" || p.Key != "sk-test-123" || p.Type != "newapi_channel_conn" {
+		t.Fatalf("unexpected payload: %+v", p)
+	}
+
+	p2, err := ParseImportText("here is config:\n  {\"url\":\"https://api.example.com\",\"key\":\"sk-abc\"} \nthanks")
+	if err != nil {
+		t.Fatalf("ParseImportText embedded JSON failed: %v", err)
+	}
+	if p2.URL != "https://api.example.com" || p2.Key != "sk-abc" {
+		t.Fatalf("unexpected embedded payload: %+v", p2)
+	}
+
+	if _, err := ParseImportText(`{"url":"https://api.example.com"}`); err == nil {
+		t.Fatalf("expected error when key is missing")
+	}
+	if _, err := ParseImportText(`not json at all`); err == nil {
+		t.Fatalf("expected error for non-JSON text")
+	}
+}

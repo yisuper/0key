@@ -68,14 +68,23 @@ const (
 	AgentSourceManual  AgentSource = "manual"
 )
 
+// ProviderIcon stores a provider's visual icon: either a data URL (auto-fetched
+// favicon or user-uploaded image) or a custom single-character + color badge.
+type ProviderIcon struct {
+	DataURL string `json:"data_url,omitempty"`
+	Text    string `json:"text,omitempty"`
+	Color   string `json:"color,omitempty"`
+}
+
 type Provider struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	URL       string    `json:"url"` // Base URL without protocol-specific suffix (e.g. no /v1/messages)
-	Keys      []Key     `json:"keys"`
-	CreatedAt time.Time `json:"created_at"`
-	IsNew     bool      `json:"is_new,omitempty"`
-	Disabled  bool      `json:"disabled,omitempty"`
+	ID        string        `json:"id"`
+	Name      string        `json:"name"`
+	URL       string        `json:"url"` // Base URL without protocol-specific suffix (e.g. no /v1/messages)
+	Icon      *ProviderIcon `json:"icon,omitempty"`
+	Keys      []Key         `json:"keys"`
+	CreatedAt time.Time     `json:"created_at"`
+	IsNew     bool          `json:"is_new,omitempty"`
+	Disabled  bool          `json:"disabled,omitempty"`
 }
 
 // Key holds a reference to the secret, never the secret itself.

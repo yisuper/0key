@@ -14,6 +14,7 @@ import {
   type HistoryEntry,
   type ModelItem,
   type ModelRef,
+  type ProviderIcon,
   type ProviderItem,
   type StatusResponse,
 } from './api'
@@ -22,6 +23,58 @@ type NavTab = 'agents' | 'providers' | 'activity' | 'gateway' | 'settings'
 
 const AGENT_TYPES = ['claude-code', 'codex', 'opencode', 'pi', 'dsh']
 const ALL_PROTOCOLS = ['anthropic', 'responses', 'chat']
+const ICON_COLORS = ['#1d1d1f', '#0071e3', '#34c759', '#ff9500', '#ff3b30', '#af52de', '#5856d6', '#00a3a3']
+
+function displayURL(raw: string): string {
+  return raw.replace(/^https?:\/\//i, '').replace(/\/+$/, '')
+}
+
+function ProviderIconBadge({
+  provider,
+  size = 28,
+}: {
+  provider: { name: string; icon?: ProviderIcon }
+  size?: number
+}) {
+  const icon = provider.icon
+  if (icon?.data_url) {
+    return (
+      <img
+        src={icon.data_url}
+        alt={provider.name}
+        style={{
+          width: size,
+          height: size,
+          borderRadius: Math.round(size * 0.25),
+          objectFit: 'contain',
+          flexShrink: 0,
+          background: 'var(--sidebar-bg)',
+          border: '1px solid var(--border)',
+          padding: 2,
+        }}
+      />
+    )
+  }
+  const ch = (icon?.text?.trim() || provider.name[0] || 'P').slice(0, 2).toUpperCase()
+  const bg = icon?.color || undefined
+  return (
+    <div
+      className="model-icon"
+      title={provider.name}
+      style={{
+        width: size,
+        height: size,
+        borderRadius: Math.round(size * 0.25),
+        fontSize: Math.max(11, Math.round(size * 0.42)),
+        background: bg || 'var(--sidebar-bg)',
+        color: bg ? '#ffffff' : 'var(--text)',
+        borderColor: bg ? 'transparent' : 'var(--border)',
+      }}
+    >
+      {ch}
+    </div>
+  )
+}
 
 const AGENT_ICONS: Record<string, string> = {
   'claude-code': iconClaudeCode,
@@ -200,9 +253,10 @@ export default function App() {
   const [copiedAgent, setCopiedAgent] = useState<{ id: string; name: string } | null>(null)
   const [copiedModelMeta, setCopiedModelMeta] = useState<CopiedModelMeta | null>(null)
 
-  // Overlays: context menu, model metadata editor modal, rename modal, alert modal, toast
+  // Overlays: context menu, model metadata editor modal, provider icon modal, rename modal, alert modal, toast
   const [ctxMenu, setCtxMenu] = useState<CtxMenuState | null>(null)
   const [editingModel, setEditingModel] = useState<EditingModelState | null>(null)
+  const [editingProvIcon, setEditingProvIcon] = useState<ProviderItem | null>(null)
   const [renameModal, setRenameModal] = useState<RenameModalState | null>(null)
   const [alertModal, setAlertModal] = useState<{ title: string; message: string } | null>(null)
   const [toast, setToast] = useState<{ text: string; backupId?: string } | null>(null)
@@ -467,6 +521,7 @@ export default function App() {
             onSelect={setSelProvId}
             onOpenCtxMenu={setCtxMenu}
             onOpenRename={setRenameModal}
+            onEditIcon={setEditingProvIcon}
             onRefresh={loadAll}
             onNotify={notify}
             onError={handleErr}
@@ -484,6 +539,7 @@ export default function App() {
             }}
             onOpenCtxMenu={setCtxMenu}
             onOpenRename={setRenameModal}
+            onEditIcon={setEditingProvIcon}
             onRefresh={loadAll}
             onNotify={notify}
             onError={handleErr}
@@ -558,6 +614,19 @@ export default function App() {
         <RenameModal
           state={renameModal}
           onClose={() => setRenameModal(null)}
+          onError={handleErr}
+        />
+      )}
+
+      {editingProvIcon && (
+        <ProviderIconModal
+          provider={editingProvIcon}
+          onClose={() => setEditingProvIcon(null)}
+          onSaved={(msg) => {
+            setEditingProvIcon(null)
+            notify(msg)
+            loadAll()
+          }}
           onError={handleErr}
         />
       )}
@@ -772,9 +841,19 @@ function AgentsPage({
             <h2>Add Agent</h2>
             <div className="field-group">
               <div className="field-label"><span>Agent Type</span></div>
-              <select className="input" value={newType} onChange={(e) => setNewType(e.target.value)}>
-                {AGENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-              </select>
+              <div className="agent-type-grid">
+                {AGENT_TYPES.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    className={`agent-type-option ${newType === t ? 'selected' : ''}`}
+                    onClick={() => setNewType(t)}
+                  >
+                    <AgentIcon type={t} />
+                    <span>{t}</span>
+                  </button>
+                ))}
+              </div>
             </div>
             <div className="field-group">
               <div className="field-label"><span>Name</span></div>
@@ -937,6 +1016,7 @@ function AgentDetailPage({
       ref: ModelRef
       uid: string
       providerName: string
+      providerIcon?: ProviderIcon
       keyName: string
       keyGroup?: string
       model: ModelItem
@@ -952,6 +1032,7 @@ function AgentDetailPage({
             ref: { key_id: k.id, model_id: m.id },
             uid: `${k.id}/${m.id}`,
             providerName: p.name,
+            providerIcon: p.icon,
             keyName: k.name,
             keyGroup: k.group,
             model: m,
@@ -1116,7 +1197,6 @@ function AgentDetailPage({
           )}
           {visibleModels.map((m, idx) => {
             const active = isDefault(m.ref)
-            const iconChar = (m.providerName[0] || 'M').toUpperCase()
             const buildRowMenu = (): CtxMenuState['items'] => [
               {
                 label: 'Test',
@@ -1148,7 +1228,7 @@ function AgentDetailPage({
               >
                 <div className="row-left">
                   <span className="drag-handle" title="Drag to reorder">⋮⋮</span>
-                  <div className="model-icon" title={m.providerName}>{iconChar}</div>
+                  <ProviderIconBadge provider={{ name: m.providerName, icon: m.providerIcon }} size={30} />
                   <div className="row-main">
                     <div className="row-title">
                       <button
@@ -1271,6 +1351,7 @@ function ProvidersPage({
   onSelect,
   onOpenCtxMenu,
   onOpenRename,
+  onEditIcon,
   onRefresh,
   onNotify,
   onError,
@@ -1280,6 +1361,7 @@ function ProvidersPage({
   onSelect: (id: string) => void
   onOpenCtxMenu: (m: CtxMenuState) => void
   onOpenRename: (m: RenameModalState) => void
+  onEditIcon: (p: ProviderItem) => void
   onRefresh: () => void
   onNotify: (msg: string) => void
   onError: (e: unknown) => void
@@ -1304,7 +1386,7 @@ function ProvidersPage({
       setName('')
       setUrl('')
       if (res.upgraded_to_https) {
-        onNotify(`Upgraded to HTTPS (${res.provider.url})`)
+        onNotify(`Upgraded to HTTPS (${displayURL(res.provider.url)})`)
       } else {
         onNotify(`Added provider ${res.provider.name}`)
       }
@@ -1353,6 +1435,10 @@ function ProvidersPage({
             onRefresh()
           },
         }),
+    },
+    {
+      label: 'Edit Icon',
+      onClick: () => onEditIcon(p),
     },
     {
       label: p.disabled ? 'Enable Provider' : 'Disable Provider',
@@ -1422,6 +1508,7 @@ function ProvidersPage({
             >
               <div className="row-left">
                 <span className="drag-handle" title="Drag to reorder" onClick={(e) => e.stopPropagation()}>⋮⋮</span>
+                <ProviderIconBadge provider={p} size={28} />
                 <div className="row-main">
                   <div className="row-title">
                     <span>{p.name}</span>
@@ -1435,7 +1522,7 @@ function ProvidersPage({
                       rel="noopener noreferrer"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {p.url}
+                      {displayURL(p.url)}
                     </a>
                     {' '}· {p.keys.length} {p.keys.length === 1 ? 'key' : 'keys'} · {enabled} {enabled === 1 ? 'model' : 'models'} enabled
                   </div>
@@ -1476,18 +1563,21 @@ function ProvidersPage({
                   }}
                   onClick={() => onSelect(p.id)}
                 >
-                  <div className="row-main">
-                    <div className="row-title">{p.name}</div>
-                    <div className="row-sub">
-                      <a
-                        className="ext-link"
-                        href={p.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {p.url}
-                      </a>
+                  <div className="row-left">
+                    <ProviderIconBadge provider={p} size={26} />
+                    <div className="row-main">
+                      <div className="row-title">{p.name}</div>
+                      <div className="row-sub">
+                        <a
+                          className="ext-link"
+                          href={p.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {displayURL(p.url)}
+                        </a>
+                      </div>
                     </div>
                   </div>
                   <div className="row-actions" onClick={(e) => e.stopPropagation()}>
@@ -1522,6 +1612,7 @@ function ProviderDetailPage({
   onSelectKeyAndTest,
   onOpenCtxMenu,
   onOpenRename,
+  onEditIcon,
   onRefresh,
   onNotify,
   onError,
@@ -1533,6 +1624,7 @@ function ProviderDetailPage({
   onSelectKeyAndTest: (id: string) => void
   onOpenCtxMenu: (m: CtxMenuState) => void
   onOpenRename: (m: RenameModalState) => void
+  onEditIcon: (p: ProviderItem) => void
   onRefresh: () => void
   onNotify: (msg: string) => void
   onError: (e: unknown) => void
@@ -1676,6 +1768,14 @@ function ProviderDetailPage({
       <div className="header">
         <div className="breadcrumb">
           <button className="btn ghost" onClick={onBack}>‹ Providers</button>
+          <button
+            type="button"
+            className="provider-icon-btn"
+            title="Click to edit icon"
+            onClick={() => onEditIcon(provider)}
+          >
+            <ProviderIconBadge provider={provider} size={28} />
+          </button>
           <InlineEditable
             value={provider.name}
             onSave={async (nextName) => {
@@ -1694,7 +1794,7 @@ function ProviderDetailPage({
       </div>
       <div className="row-sub" style={{ marginBottom: 16 }}>
         <a className="ext-link" href={provider.url} target="_blank" rel="noopener noreferrer">
-          {provider.url}
+          {displayURL(provider.url)}
         </a>
       </div>
 
@@ -2390,6 +2490,134 @@ function RenameModal({
         <div className="modal-footer">
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
           <button type="submit" className="btn primary" disabled={saving || !name.trim()}>
+            {saving ? 'Saving...' : 'Save'}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+function ProviderIconModal({
+  provider,
+  onClose,
+  onSaved,
+  onError,
+}: {
+  provider: ProviderItem
+  onClose: () => void
+  onSaved: (msg: string) => void
+  onError: (e: unknown) => void
+}) {
+  const [text, setText] = useState(provider.icon?.text || provider.name[0]?.toUpperCase() || 'P')
+  const [color, setColor] = useState(provider.icon?.color || ICON_COLORS[1])
+  const [dataURL, setDataURL] = useState(provider.icon?.data_url || '')
+  const [mode, setMode] = useState<'image' | 'badge'>(provider.icon?.data_url ? 'image' : 'badge')
+  const [saving, setSaving] = useState(false)
+
+  const previewIcon: ProviderIcon = mode === 'image' && dataURL ? { data_url: dataURL } : { text: text.trim().slice(0, 2), color }
+
+  const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    if (file.size > 384 * 1024) {
+      onError(new Error('Image is too large (max 384KB)'))
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setDataURL(reader.result)
+        setMode('image')
+      }
+    }
+    reader.readAsDataURL(file)
+  }
+
+  const handleFetchFavicon = async () => {
+    setSaving(true)
+    try {
+      await api.updateProvider(provider.id, { fetch_favicon: true })
+      onSaved(`Fetched favicon for ${provider.name}`)
+    } catch (err) {
+      onError(err)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaving(true)
+    try {
+      await api.updateProvider(provider.id, { icon: previewIcon })
+      onSaved(`Updated icon for ${provider.name}`)
+    } catch (err) {
+      onError(err)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <form className="modal" onSubmit={handleSave} onClick={(e) => e.stopPropagation()}>
+        <div className="form-row" style={{ justifyContent: 'space-between' }}>
+          <h2>Edit Icon · {provider.name}</h2>
+          <ProviderIconBadge provider={{ name: provider.name, icon: previewIcon }} size={36} />
+        </div>
+
+        <div className="field-group">
+          <div className="field-label"><span>Letter &amp; Color</span></div>
+          <div className="form-row">
+            <input
+              className="input"
+              style={{ width: 64, textAlign: 'center' }}
+              maxLength={2}
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value)
+                setMode('badge')
+              }}
+            />
+            <div className="color-swatches">
+              {ICON_COLORS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  className={`color-swatch ${mode === 'badge' && color === c ? 'selected' : ''}`}
+                  style={{ background: c }}
+                  onClick={() => {
+                    setColor(c)
+                    setMode('badge')
+                  }}
+                />
+              ))}
+              <input
+                type="color"
+                value={color}
+                title="Custom color"
+                onChange={(e) => {
+                  setColor(e.target.value)
+                  setMode('badge')
+                }}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="field-group">
+          <div className="field-label"><span>Upload Image</span></div>
+          <input type="file" accept="image/*" onChange={onFileChange} />
+        </div>
+
+        <div className="modal-footer">
+          <button type="button" className="btn" disabled={saving} onClick={handleFetchFavicon}>
+            Fetch Favicon
+          </button>
+          <div style={{ flex: 1 }} />
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn primary" disabled={saving}>
             {saving ? 'Saving...' : 'Save'}
           </button>
         </div>

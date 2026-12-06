@@ -24,10 +24,17 @@ export interface KeyItem {
   disabled?: boolean
 }
 
+export interface ProviderIcon {
+  data_url?: string
+  text?: string
+  color?: string
+}
+
 export interface ProviderItem {
   id: string
   name: string
   url: string
+  icon?: ProviderIcon
   keys: KeyItem[]
   is_new?: boolean
   disabled?: boolean
@@ -164,7 +171,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ name, url }),
     }),
-  updateProvider: (id: string, body: { name?: string; disabled?: boolean }) =>
+  updateProvider: (
+    id: string,
+    body: { name?: string; disabled?: boolean; icon?: ProviderIcon; clear_icon?: boolean; fetch_favicon?: boolean },
+  ) =>
     req<ProviderItem>(`/0key/api/providers/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(body),

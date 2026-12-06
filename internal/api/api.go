@@ -2,11 +2,14 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -325,16 +328,91 @@ func (s *Server) handleAddProvider(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	p := d.FindProvider(name)
+	if p != nil {
+		if fav := fetchFaviconDataURL(r.Context(), httpsURL); fav != "" {
+			p.Icon = &store.ProviderIcon{DataURL: fav}
+		}
+	}
 	if err := s.store.Save(d); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	p := d.FindProvider(name)
 	s.broadcast("state_changed", map[string]string{"scope": "providers"})
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"provider":          p,
 		"upgraded_to_https": upgradedToHTTPS,
 	})
+}
+
+var faviconLinkRe = regexp.MustCompile(`(?i)<link[^>]+rel=["'][^"']*icon[^"']*["'][^>]*>`)
+var hrefAttrRe = regexp.MustCompile(`(?i)href=["']([^"']+)["']`)
+
+func fetchFaviconDataURL(ctx context.Context, rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	origin := u.Scheme + "://" + u.Host
+	fctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	client := &http.Client{Timeout: 3 * time.Second}
+
+	tryImage := func(imgURL string) string {
+		req, err := http.NewRequestWithContext(fctx, http.MethodGet, imgURL, nil)
+		if err != nil {
+			return ""
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return ""
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return ""
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024+1))
+		if err != nil || len(data) == 0 || len(data) > 256*1024 {
+			return ""
+		}
+		ct := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]))
+		if ct == "" || ct == "application/octet-stream" || ct == "text/plain" {
+			ct = http.DetectContentType(data)
+			if strings.Contains(strings.ToLower(string(data[:min(256, len(data))])), "<svg") {
+				ct = "image/svg+xml"
+			}
+		}
+		if !strings.HasPrefix(ct, "image/") {
+			return ""
+		}
+		return "data:" + ct + ";base64," + base64.StdEncoding.EncodeToString(data)
+	}
+
+	// 1. Try parsing <link rel="icon" href="..."> from homepage HTML first.
+	if req, err := http.NewRequestWithContext(fctx, http.MethodGet, origin+"/", nil); err == nil {
+		if resp, err := client.Do(req); err == nil {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
+			resp.Body.Close()
+			for _, tag := range faviconLinkRe.FindAllString(string(body), 5) {
+				if m := hrefAttrRe.FindStringSubmatch(tag); len(m) == 2 {
+					if ref, err := url.Parse(strings.TrimSpace(m[1])); err == nil {
+						resolved := u.ResolveReference(ref).String()
+						if dataURL := tryImage(resolved); dataURL != "" {
+							return dataURL
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// 2. Fallback to standard favicon paths.
+	for _, path := range []string{"/favicon.svg", "/favicon.png", "/favicon.ico"} {
+		if dataURL := tryImage(origin + path); dataURL != "" {
+			return dataURL
+		}
+	}
+	return ""
 }
 
 func defaultProbeHTTPS(ctx context.Context, rawURL string) bool {
@@ -477,8 +555,11 @@ func (s *Server) handleReorderAgents(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {
-		Name     *string `json:"name"`
-		Disabled *bool   `json:"disabled"`
+		Name         *string             `json:"name"`
+		Disabled     *bool               `json:"disabled"`
+		Icon         *store.ProviderIcon `json:"icon"`
+		ClearIcon    bool                `json:"clear_icon"`
+		FetchFavicon bool                `json:"fetch_favicon"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -524,6 +605,22 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Disabled != nil {
 		p.Disabled = *body.Disabled
+	}
+	if body.FetchFavicon {
+		if fav := fetchFaviconDataURL(r.Context(), p.URL); fav != "" {
+			p.Icon = &store.ProviderIcon{DataURL: fav}
+		} else {
+			writeErr(w, http.StatusBadGateway, fmt.Errorf("could not fetch favicon from %s", p.URL))
+			return
+		}
+	} else if body.ClearIcon {
+		p.Icon = nil
+	} else if body.Icon != nil {
+		if len(body.Icon.DataURL) > 512*1024 {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("icon image is too large (max 384KB)"))
+			return
+		}
+		p.Icon = body.Icon
 	}
 	if err := s.store.Save(d); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)

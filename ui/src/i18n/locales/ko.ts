@@ -178,6 +178,8 @@ export const ko: Messages = {
   'backup.keepAll': '모두 유지',
   'backup.agentSection': '에이전트 설정 백업',
   'backup.backupAllAgents': '모든 에이전트 백업',
+  'backup.backupAllAgentsSub': '설정된 모든 에이전트 구성 파일의 스냅샷을 지금 생성',
+  'backup.backupAction': '백업',
   'backup.autoBackup': '변경 적용 전 자동 백업',
   'backup.autoBackupSub': '0key가 에이전트 설정 파일을 수정하기 전 스냅샷 저장',
   'backup.retention': '스냅샷 보관 개수',

@@ -178,6 +178,8 @@ export const ja: Messages = {
   'backup.keepAll': 'すべて保持',
   'backup.agentSection': 'エージェント設定バックアップ',
   'backup.backupAllAgents': '全エージェントをバックアップ',
+  'backup.backupAllAgentsSub': '設定済みの全エージェント設定ファイルのスナップショットを今すぐ作成',
+  'backup.backupAction': 'バックアップ',
   'backup.autoBackup': '変更適用前に自動バックアップ',
   'backup.autoBackupSub': '0key が設定ファイルを書き換える前にスナップショットを保存',
   'backup.retention': '保持数',

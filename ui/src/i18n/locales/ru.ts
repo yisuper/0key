@@ -178,6 +178,8 @@ export const ru: Messages = {
   'backup.keepAll': 'Хранить все',
   'backup.agentSection': 'Резервные копии агентов',
   'backup.backupAllAgents': 'Сохранить всех агентов',
+  'backup.backupAllAgentsSub': 'Создать снимок всех настроенных конфигов агентов сейчас',
+  'backup.backupAction': 'Сохранить',
   'backup.autoBackup': 'Автобэкап перед изменениями',
   'backup.autoBackupSub': 'Сохранять снимок конфигов агента перед записью изменений',
   'backup.retention': 'Хранение снимков',

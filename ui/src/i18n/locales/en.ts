@@ -188,6 +188,8 @@ export const en = {
   'backup.keepAll': 'Keep all',
   'backup.agentSection': 'Agent Config Backups',
   'backup.backupAllAgents': 'Backup All Agents',
+  'backup.backupAllAgentsSub': 'Create a snapshot of all configured agent config files now',
+  'backup.backupAction': 'Backup',
   'backup.autoBackup': 'Auto-backup Before Applying Changes',
   'backup.autoBackupSub': "Snapshot each agent's config files before 0key writes changes",
   'backup.retention': 'Snapshot Retention',

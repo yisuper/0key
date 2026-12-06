@@ -3842,7 +3842,7 @@ function BackupPage({
               )}
             </div>
             <div className="row-actions">
-              <button className="btn primary" disabled={busy} onClick={doExport}>
+              <button className="btn" disabled={busy} onClick={doExport}>
                 {t('common.export')}
               </button>
               <button className="btn" disabled={busy} onClick={() => importRef.current?.click()}>
@@ -3898,15 +3898,21 @@ function BackupPage({
 
       {/* Bottom section: Agent Config Backup Settings (snapshots live in each agent's History) */}
       <div className="section">
-        <div className="header" style={{ marginBottom: 8 }}>
-          <h3 className="section-title" style={{ margin: 0 }}>{t('backup.agentSection')}</h3>
-          <button className="btn" disabled={busy || configurableAgents.length === 0} onClick={doSnapshotAgents}>
-            {t('backup.backupAllAgents')}
-          </button>
-        </div>
+        <h3 className="section-title">{t('backup.agentSection')}</h3>
 
         {cfg && (
           <div className="row-list">
+            <div className="row">
+              <div className="row-main">
+                <div className="row-title">{t('backup.backupAllAgents')}</div>
+                <div className="row-sub">{t('backup.backupAllAgentsSub')}</div>
+              </div>
+              <div className="row-actions">
+                <button className="btn" disabled={busy || configurableAgents.length === 0} onClick={doSnapshotAgents}>
+                  {t('backup.backupAction')}
+                </button>
+              </div>
+            </div>
             <div className="row">
               <div className="row-main">
                 <div className="row-title">{t('backup.autoBackup')}</div>

@@ -178,6 +178,8 @@ export const tr: Messages = {
   'backup.keepAll': 'Tümünü sakla',
   'backup.agentSection': 'Ajan Yapılandırma Yedekleri',
   'backup.backupAllAgents': 'Tüm Ajanları Yedekle',
+  'backup.backupAllAgentsSub': 'Yapılandırılmış tüm ajan dosyalarının anlık görüntüsünü şimdi oluştur',
+  'backup.backupAction': 'Yedekle',
   'backup.autoBackup': 'Değişiklikten Önce Otomatik Yedekle',
   'backup.autoBackupSub': '0key değişiklik yazmadan önce ajan yapılandırma dosyalarının anlık görüntüsünü alır',
   'backup.retention': 'Anlık Görüntü Saklama',

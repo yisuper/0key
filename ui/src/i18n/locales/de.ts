@@ -178,6 +178,8 @@ export const de: Messages = {
   'backup.keepAll': 'Alle behalten',
   'backup.agentSection': 'Agent-Konfigurations-Backups',
   'backup.backupAllAgents': 'Alle Agents sichern',
+  'backup.backupAllAgentsSub': 'Jetzt einen Schnappschuss aller konfigurierten Agent-Dateien erstellen',
+  'backup.backupAction': 'Sichern',
   'backup.autoBackup': 'Auto-Backup vor Änderungen',
   'backup.autoBackupSub': 'Erstellt vor dem Schreiben von Änderungen einen Schnappschuss der Agent-Konfiguration',
   'backup.retention': 'Aufbewahrung',

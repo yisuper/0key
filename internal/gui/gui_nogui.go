@@ -13,5 +13,5 @@ const Supported = false
 
 // Run returns an informative error when the binary was built with -tags nogui.
 func Run(_ *store.Store) error {
-	return errors.New("this binary was built with -tags nogui; use `agent-0key web` or `agent-0key tui` instead")
+	return errors.New("this binary was built with -tags nogui; use `0key web` or `0key tui` instead")
 }

@@ -38,7 +38,7 @@ type Options struct {
 	DryRun      bool
 	DirectMode  bool
 	GatewayPort int
-	BinaryPath  string // command name for apiKeyHelper / auth.command / !command (default: "agent-0key")
+	BinaryPath  string // command name for apiKeyHelper / auth.command / !command (default: "0key")
 	Action      string // backup action label (default: "apply")
 	Summary     string // backup summary
 }
@@ -76,7 +76,7 @@ func Apply(s *store.Store, d *store.Data, agent *store.AgentConfig, opts Options
 	direct := opts.DirectMode || d.GatewayDisabled
 	bin := opts.BinaryPath
 	if bin == "" {
-		bin = "agent-0key"
+		bin = "0key"
 	}
 
 	ctx := adapterContext{

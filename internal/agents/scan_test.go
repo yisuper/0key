@@ -271,9 +271,9 @@ func TestMoveDetectionByFingerprintAndCopyPreservesBoth(t *testing.T) {
 	_ = d.SetAgentManaged(cx.ID, true)
 
 	// Simulate 0key config having been written to Claude Code, opencode, and Codex.
-	ccContent := `{"apiKeyHelper": "agent-0key token ` + cc.ID + `"}`
+	ccContent := `{"apiKeyHelper": "0key token ` + cc.ID + `"}`
 	ocContent := `{"providers": {"0key": {"settings": {"apiKey": "` + ocKey + `"}}}}`
-	cxContent := "[model_providers.0key.auth]\ncommand = \"agent-0key\"\nargs = [\"token\", \"" + cx.ID + "\"]\n"
+	cxContent := "[model_providers.0key.auth]\ncommand = \"0key\"\nargs = [\"token\", \"" + cx.ID + "\"]\n"
 
 	// 2a. Move Claude Code dir (delete old, create new with 0key ID).
 	if err := os.RemoveAll(filepath.Join(home, ".claude")); err != nil {

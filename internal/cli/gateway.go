@@ -65,7 +65,7 @@ func gatewayStartCmd() *cobra.Command {
 				gw := gateway.New(s, gateway.Options{Port: port})
 				apiSrv := api.New(api.Options{Store: s, Gateway: gw, AllowKeyAccess: false})
 				gw.SetAPIHandler(apiSrv.Handler())
-				fmt.Fprintf(os.Stderr, "agent-0key gateway listening on 127.0.0.1:%d (pid %d)\n", port, os.Getpid())
+				fmt.Fprintf(os.Stderr, "0key gateway listening on 127.0.0.1:%d (pid %d)\n", port, os.Getpid())
 				return gateway.ServeGateway(ctx, s, gw)
 			}
 
@@ -85,7 +85,7 @@ func gatewayStartCmd() *cobra.Command {
 	return cmd
 }
 
-// startGatewayBackground spawns a detached `agent-0key gateway start --foreground`
+// startGatewayBackground spawns a detached `0key gateway start --foreground`
 // process and waits up to 4 seconds for it to report healthy on port.
 func startGatewayBackground(s *store.Store, port int) (*gateway.HealthInfo, error) {
 	if port <= 0 {

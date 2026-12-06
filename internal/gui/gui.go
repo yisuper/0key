@@ -59,7 +59,7 @@ func (h *desktopHost) openOrFocusWindow() *application.WebviewWindow {
 
 func (h *desktopHost) createWindow() *application.WebviewWindow {
 	w := h.app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:     "agent-0key",
+		Title:     "0key",
 		Width:     980,
 		Height:    680,
 		MinWidth:  720,
@@ -105,7 +105,7 @@ func (h *desktopHost) scheduleLiteModeIfConfigured() {
 }
 
 // enterLiteMode closes/destroys the WebView window to free memory while keeping
-// the local gateway and SystemTray alive. Clicking "Open agent-0key" recreates it.
+// the local gateway and SystemTray alive. Clicking "Open 0key" recreates it.
 func (h *desktopHost) enterLiteMode() {
 	if !h.ownsGateway {
 		return
@@ -200,7 +200,7 @@ func Run(s *store.Store) error {
 	mux.Handle("/", uiassets.FileServer())
 
 	app := application.New(application.Options{
-		Name:        "agent-0key",
+		Name:        "0key",
 		Description: "Manage LLM API keys and configure agents",
 		Assets: application.AssetOptions{
 			Handler: mux,
@@ -210,6 +210,7 @@ func Run(s *store.Store) error {
 		},
 		Linux: application.LinuxOptions{
 			DisableQuitOnLastWindowClosed: ownsGateway,
+			ApplicationID:                 "dev.zerokey.app",
 		},
 		ShouldQuit: func() bool {
 			if allowQuit.Load() || !ownsGateway {
@@ -251,7 +252,7 @@ func Run(s *store.Store) error {
 		// SystemTray with quick model switching and Lite mode (primary instance only).
 		tray := app.SystemTray.New()
 		tray.SetLabel("0key")
-		tray.SetTooltip("agent-0key")
+		tray.SetTooltip("0key")
 		tray.SetMenu(buildTrayMenu(app, host, s))
 	}
 
@@ -260,7 +261,7 @@ func Run(s *store.Store) error {
 
 func buildTrayMenu(app *application.App, host *desktopHost, s *store.Store) *application.Menu {
 	menu := app.NewMenu()
-	menu.Add("Open agent-0key").OnClick(func(_ *application.Context) {
+	menu.Add("Open 0key").OnClick(func(_ *application.Context) {
 		host.openOrFocusWindow()
 	})
 	menu.Add("Enter Lite Mode").OnClick(func(_ *application.Context) {

@@ -32,44 +32,50 @@ type Store struct {
 }
 
 // ResolveDir returns the app config directory in priority order:
-//  1. $AGENT_0KEY_HOME
-//  2. $XDG_CONFIG_HOME/agent-0key
-//  3. platform default config directory (os.UserConfigDir()/agent-0key)
+//  1. $ZEROKEY_HOME (legacy fallback: $AGENT_0KEY_HOME)
+//  2. $XDG_CONFIG_HOME/0key
+//  3. platform default config directory (os.UserConfigDir()/0key)
 func ResolveDir() (string, error) {
+	if dir := strings.TrimSpace(os.Getenv("ZEROKEY_HOME")); dir != "" {
+		return dir, nil
+	}
 	if dir := strings.TrimSpace(os.Getenv("AGENT_0KEY_HOME")); dir != "" {
 		return dir, nil
 	}
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
-		return filepath.Join(xdg, "agent-0key"), nil
+		return filepath.Join(xdg, "0key"), nil
 	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, "agent-0key"), nil
+	return filepath.Join(base, "0key"), nil
 }
 
 // ResolveDataDir returns the XDG data directory used for backups in priority order:
-//  1. $AGENT_0KEY_HOME (keeps custom homes self-contained)
-//  2. $XDG_DATA_HOME/agent-0key
-//  3. ~/.local/share/agent-0key on Unix/macOS (or os.UserConfigDir()/agent-0key on Windows)
+//  1. $ZEROKEY_HOME (legacy fallback: $AGENT_0KEY_HOME; keeps custom homes self-contained)
+//  2. $XDG_DATA_HOME/0key
+//  3. ~/.local/share/0key on Unix/macOS (or os.UserConfigDir()/0key on Windows)
 func ResolveDataDir() (string, error) {
+	if dir := strings.TrimSpace(os.Getenv("ZEROKEY_HOME")); dir != "" {
+		return dir, nil
+	}
 	if dir := strings.TrimSpace(os.Getenv("AGENT_0KEY_HOME")); dir != "" {
 		return dir, nil
 	}
 	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
-		return filepath.Join(xdg, "agent-0key"), nil
+		return filepath.Join(xdg, "0key"), nil
 	}
 	if runtime.GOOS != "windows" {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			return filepath.Join(home, ".local", "share", "agent-0key"), nil
+			return filepath.Join(home, ".local", "share", "0key"), nil
 		}
 	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, "agent-0key"), nil
+	return filepath.Join(base, "0key"), nil
 }
 
 // Open returns the store in ResolveDir(), creating the config and XDG backup

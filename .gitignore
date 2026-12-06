@@ -1,6 +1,6 @@
 bin/
 dist/
-/agent-0key
+/0key
 frontend/node_modules/
 frontend/dist/
 build/bin/

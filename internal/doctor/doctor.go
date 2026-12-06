@@ -98,7 +98,7 @@ func CheckAgent(s *store.Store, d *store.Data, a *store.AgentConfig, env Env) Re
 				Severity: SeverityError,
 				Code:     "gateway_stopped",
 				Message:  "Local gateway is not running",
-				Fix:      "Run `agent-0key gateway start`",
+				Fix:      "Run `0key gateway start`",
 			})
 		}
 	}
@@ -109,7 +109,7 @@ func CheckAgent(s *store.Store, d *store.Data, a *store.AgentConfig, env Env) Re
 			Severity: SeverityWarning,
 			Code:     "no_models",
 			Message:  "No models assigned to this agent",
-			Fix:      fmt.Sprintf("Run `agent-0key agent use %s <provider/model>`", a.Ref()),
+			Fix:      fmt.Sprintf("Run `0key agent use %s <provider/model>`", a.Ref()),
 		})
 	}
 
@@ -123,7 +123,7 @@ func CheckAgent(s *store.Store, d *store.Data, a *store.AgentConfig, env Env) Re
 			Severity: SeverityError,
 			Code:     "config_path_missing",
 			Message:  fmt.Sprintf("Config path %s does not exist", a.ConfigPath),
-			Fix:      fmt.Sprintf("Update it with `agent-0key agent set %s --config-path <path>` or clear it with `--config-path \"\"`", a.Ref()),
+			Fix:      fmt.Sprintf("Update it with `0key agent set %s --config-path <path>` or clear it with `--config-path \"\"`", a.Ref()),
 		})
 		return filterDismissedWarnings(rep, a.DismissedWarnings)
 	}
@@ -314,7 +314,7 @@ func checkCodex(rep *Report, a *store.AgentConfig, env Env) {
 						Severity: SeverityError,
 						Code:     "codex_auth_conflict",
 						Message:  fmt.Sprintf("[model_providers.0key] contains %q which is mutually exclusive with [model_providers.0key.auth]", bad),
-						Fix:      fmt.Sprintf("Run `agent-0key agent apply %s` to rewrite the 0key section cleanly", a.Ref()),
+						Fix:      fmt.Sprintf("Run `0key agent apply %s` to rewrite the 0key section cleanly", a.Ref()),
 					})
 				}
 			}
@@ -490,7 +490,7 @@ func checkDSH(rep *Report, a *store.AgentConfig, env Env) {
 			Severity: SeverityError,
 			Code:     "dsh_creds_missing",
 			Message:  fmt.Sprintf("%s is missing", credsPath),
-			Fix:      fmt.Sprintf("Run `agent-0key agent apply %s`", a.Ref()),
+			Fix:      fmt.Sprintf("Run `0key agent apply %s`", a.Ref()),
 		})
 	} else {
 		if fi.Mode().Perm()&0o077 != 0 {
@@ -511,7 +511,7 @@ func checkDSH(rep *Report, a *store.AgentConfig, env Env) {
 						Severity: SeverityError,
 						Code:     "dsh_creds_key_missing",
 						Message:  fmt.Sprintf("%s is missing refs.ZEROKEY_GATEWAY_KEY", credsPath),
-						Fix:      fmt.Sprintf("Run `agent-0key agent apply %s`", a.Ref()),
+						Fix:      fmt.Sprintf("Run `0key agent apply %s`", a.Ref()),
 					})
 				}
 			}

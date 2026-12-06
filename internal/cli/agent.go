@@ -72,7 +72,7 @@ func agentListCmd() *cobra.Command {
 				if showHidden {
 					fmt.Println("no hidden agents")
 				} else {
-					fmt.Println("no agents yet (run `agent-0key agent scan` or `agent-0key agent add`)")
+					fmt.Println("no agents yet (run `0key agent scan` or `0key agent add`)")
 				}
 				return nil
 			}

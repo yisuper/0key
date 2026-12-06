@@ -207,9 +207,9 @@ func (s *Server) requireKeyAccess(w http.ResponseWriter) bool {
 		return true
 	}
 	writeJSON(w, http.StatusForbidden, map[string]any{
-		"error": "WebUI does not allow reading or writing keys by default. Restart WebUI with `agent-0key web --allow-key-access` to enable key access (only on a trusted network).",
+		"error": "WebUI does not allow reading or writing keys by default. Restart WebUI with `0key web --allow-key-access` to enable key access (only on a trusted network).",
 		"code":  "key_access_disabled",
-		"hint":  "agent-0key web --allow-key-access",
+		"hint":  "0key web --allow-key-access",
 	})
 	return false
 }
@@ -1000,7 +1000,7 @@ func (s *Server) handleImportProvider(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	s.host.Notify("agent-0key", fmt.Sprintf("Imported %s/%s (%d models)", p.Name, k.Name, len(k.Models)))
+	s.host.Notify("0key", fmt.Sprintf("Imported %s/%s (%d models)", p.Name, k.Name, len(k.Models)))
 	s.broadcast("imported", map[string]any{"provider": p.Name, "key": k.Name, "models": len(k.Models)})
 	s.broadcast("state_changed", map[string]string{"scope": "providers"})
 	writeJSON(w, http.StatusCreated, map[string]any{"provider": p, "key": k})
@@ -2224,7 +2224,7 @@ func (s *Server) handleExportAppBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	filename := fmt.Sprintf("agent-0key-backup-%s.json", time.Now().Format("20060102-150405"))
+	filename := fmt.Sprintf("0key-backup-%s.json", time.Now().Format("20060102-150405"))
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
 	w.WriteHeader(http.StatusOK)

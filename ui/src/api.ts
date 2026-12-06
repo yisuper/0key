@@ -312,7 +312,7 @@ export const api = {
     }
     const cd = res.headers.get('Content-Disposition') || ''
     const m = /filename="([^"]+)"/.exec(cd)
-    return { filename: m?.[1] || 'agent-0key-backup.json', text }
+    return { filename: m?.[1] || '0key-backup.json', text }
   },
   importAppBackup: (rawJSON: string) =>
     req<{ restored: boolean; providers: number; agents: number; include_keys: boolean }>('/0key/api/backups/app/import', {

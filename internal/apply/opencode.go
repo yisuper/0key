@@ -63,7 +63,7 @@ func planOpenCode(c adapterContext) ([]FileChange, bool, error) {
 		for _, pid := range order {
 			g := groups[pid]
 			provObj := map[string]any{
-				"name": "agent-0key (" + g.firstRef.Provider.Name + ")",
+				"name": "0key (" + g.firstRef.Provider.Name + ")",
 				"settings": map[string]any{
 					"baseURL": g.baseURL,
 					"apiKey":  g.apiKey,
@@ -92,7 +92,7 @@ func planOpenCode(c adapterContext) ([]FileChange, bool, error) {
 			modelsMap[m.ExposedID] = buildOpenCodeModel(m.Model, m.ExposedID, m.Provider.Name+"/"+m.Model.ID)
 		}
 		provObj := map[string]any{
-			"name": "agent-0key",
+			"name": "0key",
 			"settings": map[string]any{
 				"baseURL": c.gatewayBaseV1(),
 				"apiKey":  gwKey,

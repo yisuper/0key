@@ -1381,7 +1381,7 @@ func (m Model) View() string {
 	if m.gwOnline {
 		dot = okStyle.Render(fmt.Sprintf("● :%d", port))
 	}
-	fmt.Fprintf(&b, "%s   %s\n", titleStyle.Render("agent-0key"), dot)
+	fmt.Fprintf(&b, "%s   %s\n", titleStyle.Render("0key"), dot)
 
 	// Tab bar
 	if m.mode == modeList {
@@ -1614,7 +1614,7 @@ func (m Model) viewAgentAddType() string {
 
 func (m Model) viewProvidersList() string {
 	if len(m.data.Providers) == 0 {
-		return dimStyle.Render("No providers yet. Use `agent-0key provider add` or `import`.\n")
+		return dimStyle.Render("No providers yet. Use `0key provider add` or `import`.\n")
 	}
 	var b strings.Builder
 	for i, p := range m.data.Providers {

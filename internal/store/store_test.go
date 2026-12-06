@@ -25,7 +25,7 @@ func TestNormalizeProviderURL(t *testing.T) {
 }
 
 func TestProviderAndKeyRoundTrip(t *testing.T) {
-	t.Setenv("AGENT_0KEY_HOME", t.TempDir())
+	t.Setenv("ZEROKEY_HOME", t.TempDir())
 	s, err := Open()
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestProviderAndKeyRoundTrip(t *testing.T) {
 }
 
 func TestAgentPerInstanceGatewayKeyAndModelRef(t *testing.T) {
-	t.Setenv("AGENT_0KEY_HOME", t.TempDir())
+	t.Setenv("ZEROKEY_HOME", t.TempDir())
 	s, err := Open()
 	if err != nil {
 		t.Fatal(err)
@@ -139,8 +139,9 @@ func TestResolveDir(t *testing.T) {
 	customHome := t.TempDir()
 	xdgDir := t.TempDir()
 
-	// 1. AGENT_0KEY_HOME takes precedence over XDG_CONFIG_HOME.
-	t.Setenv("AGENT_0KEY_HOME", customHome)
+	// 1. ZEROKEY_HOME takes precedence over AGENT_0KEY_HOME and XDG_CONFIG_HOME.
+	t.Setenv("ZEROKEY_HOME", customHome)
+	t.Setenv("AGENT_0KEY_HOME", xdgDir)
 	t.Setenv("XDG_CONFIG_HOME", xdgDir)
 	got, err := ResolveDir()
 	if err != nil {
@@ -151,18 +152,20 @@ func TestResolveDir(t *testing.T) {
 	}
 
 	// 2. XDG_CONFIG_HOME takes precedence over platform default.
+	t.Setenv("ZEROKEY_HOME", "")
 	t.Setenv("AGENT_0KEY_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", xdgDir)
 	got, err = ResolveDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantXDG := filepath.Join(xdgDir, "agent-0key")
+	wantXDG := filepath.Join(xdgDir, "0key")
 	if got != wantXDG {
 		t.Fatalf("ResolveDir() = %q, want %q", got, wantXDG)
 	}
 
-	// 3. Falls back to platform default config directory when both are empty.
+	// 3. Falls back to platform default config directory when all are empty.
+	t.Setenv("ZEROKEY_HOME", "")
 	t.Setenv("AGENT_0KEY_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	got, err = ResolveDir()
@@ -173,7 +176,7 @@ func TestResolveDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantDefault := filepath.Join(base, "agent-0key")
+	wantDefault := filepath.Join(base, "0key")
 	if got != wantDefault {
 		t.Fatalf("ResolveDir() = %q, want %q", got, wantDefault)
 	}
@@ -189,7 +192,7 @@ func TestMask(t *testing.T) {
 }
 
 func TestAgentOperationsAndModelBinding(t *testing.T) {
-	t.Setenv("AGENT_0KEY_HOME", t.TempDir())
+	t.Setenv("ZEROKEY_HOME", t.TempDir())
 	s, err := Open()
 	if err != nil {
 		t.Fatal(err)

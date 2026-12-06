@@ -502,7 +502,7 @@ export default function App() {
     return (
       <div className="auth-screen">
         <form className="auth-box" onSubmit={doLogin}>
-          <h2 style={{ margin: 0, fontSize: 18 }}>agent-0key</h2>
+          <h2 style={{ margin: 0, fontSize: 18 }}>0key</h2>
           <p className="row-sub" style={{ whiteSpace: 'normal' }}>
             Enter the access key shown in your terminal to open WebUI. Only use WebUI on a trusted network.
           </p>
@@ -582,7 +582,7 @@ export default function App() {
   return (
     <div className="layout">
       <aside className="sidebar">
-        <div className="sidebar-brand">agent-0key</div>
+        <div className="sidebar-brand">0key</div>
         <button className={`nav-item ${tab === 'agents' ? 'active' : ''}`} onClick={() => switchTab('agents')}>
           Agents
         </button>
@@ -794,9 +794,9 @@ export default function App() {
       {quitStep === 1 && (
         <div className="modal-backdrop" onClick={() => setQuitStep(0)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Quit agent-0key?</h2>
+            <h2>Quit 0key?</h2>
             <p style={{ margin: 0 }}>
-              Closing agent-0key will stop the local gateway, making connected agents unavailable.
+              Closing 0key will stop the local gateway, making connected agents unavailable.
               You can hide it to the system tray instead.
             </p>
             <div className="modal-footer">
@@ -828,10 +828,10 @@ export default function App() {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h2>Restore Original Configs?</h2>
             <p style={{ margin: 0 }}>
-              Before quitting, agent-0key can restore your agents’ original configurations from before takeover.
+              Before quitting, 0key can restore your agents’ original configurations from before takeover.
             </p>
             <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>
-              They will be silently re-taken over the next time agent-0key starts.
+              They will be silently re-taken over the next time 0key starts.
             </p>
             <div className="modal-footer">
               <button

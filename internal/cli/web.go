@@ -38,7 +38,7 @@ func webCmd() *cobra.Command {
 				return err
 			}
 
-			fmt.Fprintf(os.Stderr, "WARNING: Only use agent-0key WebUI on a trusted/secure network. WebUI can read and write API keys.\n")
+			fmt.Fprintf(os.Stderr, "WARNING: Only use 0key WebUI on a trusted/secure network. WebUI can read and write API keys.\n")
 			if bind != "127.0.0.1" && bind != "localhost" && bind != "::1" {
 				fmt.Fprintf(os.Stderr, "WARNING: WebUI is bound to %s (non-loopback). Traffic is plain HTTP; use a trusted LAN, VPN, or SSH tunnel.\n", bind)
 			}

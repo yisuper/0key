@@ -77,32 +77,32 @@ jobs:
           if [ "${{ runner.os }}" = "Linux" ]; then
             TAGS="-tags gtk3"
           fi
-          OUT="dist/agent-0key-${{ matrix.os_name }}-${{ matrix.arch }}${{ matrix.ext }}"
+          OUT="dist/0key-${{ matrix.os_name }}-${{ matrix.arch }}${{ matrix.ext }}"
           go build $TAGS -trimpath -buildvcs=false \
             -ldflags "-s -w -buildid= -X main.version=${VERSION}" \
-            -o "$OUT" ./cmd/agent-0key
+            -o "$OUT" ./cmd/0key
           if [ "${{ runner.os }}" = "macOS" ]; then
-            APP="dist/agent-0key.app"
+            APP="dist/0key.app"
             mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-            cp "$OUT" "$APP/Contents/MacOS/agent-0key"
+            cp "$OUT" "$APP/Contents/MacOS/0key"
             cat > "$APP/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
-            <key>CFBundleName</key><string>agent-0key</string>
-            <key>CFBundleDisplayName</key><string>agent-0key</string>
-            <key>CFBundleIdentifier</key><string>dev.agent-0key.app</string>
+            <key>CFBundleName</key><string>0key</string>
+            <key>CFBundleDisplayName</key><string>0key</string>
+            <key>CFBundleIdentifier</key><string>dev.zerokey.app</string>
             <key>CFBundleVersion</key><string>${VERSION}</string>
             <key>CFBundleShortVersionString</key><string>${VERSION}</string>
-            <key>CFBundleExecutable</key><string>agent-0key</string>
+            <key>CFBundleExecutable</key><string>0key</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>LSMinimumSystemVersion</key><string>13.0</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict>
           </plist>
           EOF
-            ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/agent-0key-${{ matrix.os_name }}-${{ matrix.arch }}.app.zip"
+            ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/0key-${{ matrix.os_name }}-${{ matrix.arch }}.app.zip"
             rm -rf "$APP"
           fi
 
@@ -110,7 +110,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: gui-${{ matrix.os_name }}-${{ matrix.arch }}
-          path: dist/agent-0key-*
+          path: dist/0key-*
 
   build-nogui:
     name: Build Reproducible nogui Binaries
@@ -143,7 +143,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nogui-all
-          path: dist/agent-0key-*-nogui*
+          path: dist/0key-*-nogui*
 
   release:
     name: Attest & Publish Release
@@ -158,13 +158,13 @@ jobs:
 
       - name: Generate SHA-256 checksums
         working-directory: release-dist
-        run: sha256sum agent-0key-* > checksums.txt
+        run: sha256sum 0key-* > checksums.txt
 
       - name: Generate SLSA build provenance attestations
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
-            release-dist/agent-0key-*
+            release-dist/0key-*
             release-dist/checksums.txt
 
       - name: Publish GitHub Release
@@ -179,7 +179,7 @@ jobs:
             All release binaries are built exclusively by GitHub Actions from this repository and attested with SLSA build provenance:
 
             ```bash
-            gh attestation verify agent-0key-<os>-<arch> --repo ${{ github.repository }}
+            gh attestation verify 0key-<os>-<arch> --repo ${{ github.repository }}
             ```
 
             To verify SHA-256 checksums:

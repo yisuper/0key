@@ -18,7 +18,7 @@ import (
 
 const AppBundleFormatVersion = 1
 
-// AppBundle is a portable snapshot of agent-0key's own configuration (data.json
+// AppBundle is a portable snapshot of 0key's own configuration (data.json
 // and optionally secrets.json).
 type AppBundle struct {
 	FormatVersion int               `json:"format_version"`
@@ -42,7 +42,7 @@ type AppBackupEntry struct {
 	IncludeKeys bool      `json:"include_keys"`
 }
 
-// AppManager manages backups, exports, and imports of agent-0key's own configuration.
+// AppManager manages backups, exports, and imports of 0key's own configuration.
 type AppManager struct {
 	Dir string
 }

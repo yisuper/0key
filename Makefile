@@ -22,9 +22,9 @@ ifeq ($(GOOS),linux)
   endif
 endif
 
-OUT_GUI := $(DIST_DIR)/agent-0key-$(GOOS)-$(GOARCH)$(EXE)
-OUT_NOGUI := $(DIST_DIR)/agent-0key-$(GOOS)-$(GOARCH)-nogui$(EXE)
-OUT_APP := $(DIST_DIR)/agent-0key-$(GOOS)-$(GOARCH).app
+OUT_GUI := $(DIST_DIR)/0key-$(GOOS)-$(GOARCH)$(EXE)
+OUT_NOGUI := $(DIST_DIR)/0key-$(GOOS)-$(GOARCH)-nogui$(EXE)
+OUT_APP := $(DIST_DIR)/0key-$(GOOS)-$(GOARCH).app
 
 .PHONY: help ui build build-nogui cross-nogui macos-app test install clean
 
@@ -36,7 +36,7 @@ help:
 	@echo "  make build-nogui  Build pure-Go headless binary (no CGO)       -> $(OUT_NOGUI)"
 	@echo "  make cross-nogui  Cross-compile nogui binaries for macOS/Linux/Windows into $(DIST_DIR)/"
 	@echo "  make test         Run Go test suite (both GUI and nogui builds)"
-	@echo "  make install      Build current platform and install to ~/.local/bin/agent-0key"
+	@echo "  make install      Build current platform and install to ~/.local/bin/0key"
 	@echo "  make clean        Remove $(DIST_DIR)/"
 
 ui:
@@ -44,26 +44,26 @@ ui:
 
 build:
 	@mkdir -p $(DIST_DIR)
-	$(GO) build $(GUI_TAGS) $(BUILD_FLAGS) -o $(OUT_GUI) ./cmd/agent-0key
+	$(GO) build $(GUI_TAGS) $(BUILD_FLAGS) -o $(OUT_GUI) ./cmd/0key
 	@echo "Built $(OUT_GUI)"
 
 macos-app: build
 	@if [ "$(GOOS)" != "darwin" ]; then echo "macos-app must be run on macOS (current GOOS=$(GOOS))"; exit 1; fi
 	@rm -rf $(OUT_APP)
 	@mkdir -p $(OUT_APP)/Contents/MacOS $(OUT_APP)/Contents/Resources
-	@cp $(OUT_GUI) $(OUT_APP)/Contents/MacOS/agent-0key
-	@chmod +x $(OUT_APP)/Contents/MacOS/agent-0key
+	@cp $(OUT_GUI) $(OUT_APP)/Contents/MacOS/0key
+	@chmod +x $(OUT_APP)/Contents/MacOS/0key
 	@printf '%s\n' \
 		'<?xml version="1.0" encoding="UTF-8"?>' \
 		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
 		'<plist version="1.0">' \
 		'<dict>' \
-		'  <key>CFBundleName</key><string>agent-0key</string>' \
-		'  <key>CFBundleDisplayName</key><string>agent-0key</string>' \
-		'  <key>CFBundleIdentifier</key><string>dev.agent-0key.app</string>' \
+		'  <key>CFBundleName</key><string>0key</string>' \
+		'  <key>CFBundleDisplayName</key><string>0key</string>' \
+		'  <key>CFBundleIdentifier</key><string>dev.zerokey.app</string>' \
 		'  <key>CFBundleVersion</key><string>$(VERSION)</string>' \
 		'  <key>CFBundleShortVersionString</key><string>$(VERSION)</string>' \
-		'  <key>CFBundleExecutable</key><string>agent-0key</string>' \
+		'  <key>CFBundleExecutable</key><string>0key</string>' \
 		'  <key>CFBundlePackageType</key><string>APPL</string>' \
 		'  <key>LSMinimumSystemVersion</key><string>13.0</string>' \
 		'  <key>NSHighResolutionCapable</key><true/>' \
@@ -73,7 +73,7 @@ macos-app: build
 
 build-nogui:
 	@mkdir -p $(DIST_DIR)
-	CGO_ENABLED=0 $(GO) build -tags nogui $(BUILD_FLAGS) -o $(OUT_NOGUI) ./cmd/agent-0key
+	CGO_ENABLED=0 $(GO) build -tags nogui $(BUILD_FLAGS) -o $(OUT_NOGUI) ./cmd/0key
 	@echo "Built $(OUT_NOGUI)"
 
 cross-nogui:
@@ -81,9 +81,9 @@ cross-nogui:
 	@for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64; do \
 		os=$${target%/*}; arch=$${target#*/}; ext=""; \
 		if [ "$$os" = "windows" ]; then ext=".exe"; fi; \
-		out="$(DIST_DIR)/agent-0key-$$os-$$arch-nogui$$ext"; \
+		out="$(DIST_DIR)/0key-$$os-$$arch-nogui$$ext"; \
 		echo "Building $$out ..."; \
-		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -tags nogui $(BUILD_FLAGS) -o "$$out" ./cmd/agent-0key || exit 1; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -tags nogui $(BUILD_FLAGS) -o "$$out" ./cmd/0key || exit 1; \
 	done
 
 test:
@@ -92,8 +92,8 @@ test:
 
 install: build
 	@mkdir -p $(HOME)/.local/bin
-	cp $(OUT_GUI) $(HOME)/.local/bin/agent-0key$(EXE)
-	@echo "Installed $(HOME)/.local/bin/agent-0key$(EXE)"
+	cp $(OUT_GUI) $(HOME)/.local/bin/0key$(EXE)
+	@echo "Installed $(HOME)/.local/bin/0key$(EXE)"
 
 clean:
 	rm -rf $(DIST_DIR)

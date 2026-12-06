@@ -29,7 +29,7 @@ func Main(version string) {
 	}
 
 	root := &cobra.Command{
-		Use:           "agent-0key",
+		Use:           "0key",
 		Short:         "Manage LLM API keys and configure agents",
 		Version:       version,
 		SilenceUsage:  true,

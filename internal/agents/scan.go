@@ -329,7 +329,7 @@ func scanDSH(env ScanEnv) []Discovered {
 //   - Phase 2 (move detection by 0key fingerprint): for remaining unmatched
 //     discoveries, if an unmatched existing instance of the same (Type, Profile)
 //     has a missing ConfigPath on disk AND the new config file contains that
-//     instance's immutable ID (e.g. `agent-0key token <id>`) or its dedicated
+//     instance's immutable ID (e.g. `0key token <id>`) or its dedicated
 //     gateway key (via getSecret, optional), it is treated as a move and its
 //     ConfigPath is updated while preserving all settings.
 //   - Remaining unmatched discoveries are added with Source=AgentSourceScanned,

@@ -26,7 +26,7 @@ func planCodex(c adapterContext) ([]FileChange, bool, error) {
 
 	var providerBlock strings.Builder
 	providerBlock.WriteString("[model_providers.0key]\n")
-	providerBlock.WriteString("name = \"agent-0key\"\n")
+	providerBlock.WriteString("name = \"0key\"\n")
 	if c.direct {
 		if def == nil {
 			return nil, false, fmt.Errorf("codex direct mode requires at least one enabled Responses model")

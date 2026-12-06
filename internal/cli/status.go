@@ -95,7 +95,7 @@ func statusCmd() *cobra.Command {
 			}
 
 			if len(summaries) == 0 {
-				fmt.Println("no agents configured (run `agent-0key agent scan` or `agent-0key agent add`)")
+				fmt.Println("no agents configured (run `0key agent scan` or `0key agent add`)")
 				return nil
 			}
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)

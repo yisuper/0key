@@ -91,7 +91,7 @@ func TestApplyAllFiveAgents(t *testing.T) {
 		`base_url = "http://127.0.0.1:4100/v1"`,
 		`wire_api = "responses"`,
 		`[model_providers.0key.auth]`,
-		`command = "agent-0key"`,
+		`command = "0key"`,
 	} {
 		if !strings.Contains(cxStr, want) {
 			t.Errorf("codex config missing %q:\n%s", want, cxStr)
@@ -144,7 +144,7 @@ func TestApplyAllFiveAgents(t *testing.T) {
 		`"anthropic-messages"`,
 		`"http://127.0.0.1:4100"`,
 		`"http://127.0.0.1:4100/v1"`,
-		`"!agent-0key token `,
+		`"!0key token `,
 	} {
 		if !strings.Contains(string(piModStr), want) {
 			t.Errorf("pi models.json missing %q:\n%s", want, piModStr)

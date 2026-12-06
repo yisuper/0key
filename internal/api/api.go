@@ -477,7 +477,8 @@ func (s *Server) handleReorderAgents(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {
-		Name *string `json:"name"`
+		Name     *string `json:"name"`
+		Disabled *bool   `json:"disabled"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -490,17 +491,44 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	p := findProviderAny(d, id)
+	if p == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("provider %q not found", id))
+		return
+	}
+	if body.Disabled != nil && *body.Disabled {
+		keyIDs := map[string]bool{}
+		for _, k := range p.Keys {
+			keyIDs[k.ID] = true
+		}
+		var usedBy []string
+		for _, a := range d.Agents {
+			if a.DefaultModel != nil && keyIDs[a.DefaultModel.KeyID] {
+				usedBy = append(usedBy, a.Ref())
+			}
+		}
+		if len(usedBy) > 0 {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error":  fmt.Sprintf("Cannot disable provider %q because it is used as the default model for %s. Switch to another model first.", p.Name, strings.Join(usedBy, ", ")),
+				"code":   "model_in_use",
+				"agents": usedBy,
+			})
+			return
+		}
+	}
 	if body.Name != nil {
-		if err := d.RenameProvider(id, strings.TrimSpace(*body.Name)); err != nil {
+		if err := d.RenameProvider(p.ID, strings.TrimSpace(*body.Name)); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
+	}
+	if body.Disabled != nil {
+		p.Disabled = *body.Disabled
 	}
 	if err := s.store.Save(d); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	p := findProviderAny(d, id)
 	s.broadcast("state_changed", map[string]string{"scope": "providers"})
 	writeJSON(w, http.StatusOK, p)
 }
@@ -508,8 +536,9 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateKey(w http.ResponseWriter, r *http.Request) {
 	keyID := r.PathValue("keyId")
 	var body struct {
-		Name  *string `json:"name"`
-		Group *string `json:"group"`
+		Name     *string `json:"name"`
+		Group    *string `json:"group"`
+		Disabled *bool   `json:"disabled"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -522,10 +551,34 @@ func (s *Server) handleUpdateKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	_, existingKey := d.FindKeyByID(keyID)
+	if existingKey == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("key %q not found", keyID))
+		return
+	}
+	if body.Disabled != nil && *body.Disabled {
+		var usedBy []string
+		for _, a := range d.Agents {
+			if a.DefaultModel != nil && a.DefaultModel.KeyID == existingKey.ID {
+				usedBy = append(usedBy, a.Ref())
+			}
+		}
+		if len(usedBy) > 0 {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error":  fmt.Sprintf("Cannot disable key %q because it is used as the default model for %s. Switch to another model first.", existingKey.Name, strings.Join(usedBy, ", ")),
+				"code":   "model_in_use",
+				"agents": usedBy,
+			})
+			return
+		}
+	}
 	k, err := d.UpdateKey(keyID, body.Name, body.Group)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
+	}
+	if body.Disabled != nil {
+		k.Disabled = *body.Disabled
 	}
 	if err := s.store.Save(d); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)

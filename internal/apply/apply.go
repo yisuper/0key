@@ -233,7 +233,7 @@ func resolveAgentModels(d *store.Data, agent *store.AgentConfig) []resolvedModel
 	var out []resolvedModel
 	for _, ref := range agent.Models {
 		p, k := d.FindKeyByID(ref.KeyID)
-		if p == nil || k == nil {
+		if p == nil || k == nil || p.Disabled || k.Disabled {
 			continue
 		}
 		var m *store.Model

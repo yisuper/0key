@@ -75,6 +75,7 @@ type Provider struct {
 	Keys      []Key     `json:"keys"`
 	CreatedAt time.Time `json:"created_at"`
 	IsNew     bool      `json:"is_new,omitempty"`
+	Disabled  bool      `json:"disabled,omitempty"`
 }
 
 // Key holds a reference to the secret, never the secret itself.
@@ -85,6 +86,7 @@ type Key struct {
 	SecretRef string  `json:"secret_ref"`
 	Last4     string  `json:"last4"`
 	Models    []Model `json:"models"`
+	Disabled  bool    `json:"disabled,omitempty"`
 }
 
 const (

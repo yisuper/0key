@@ -229,3 +229,59 @@ func TestGatewayProxyAllProtocolsAndSSE(t *testing.T) {
 		t.Errorf("anthropic tokens = %d/%d, want 12/5", entries[3].InputTokens, entries[3].OutputTokens)
 	}
 }
+
+func TestGatewayBlocksDisabledModelKeyAndProvider(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Errorf("upstream should not be called for disabled model/key/provider")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	s, gw, token := setupTestGateway(t, upstream.URL)
+	ts := httptest.NewServer(gw.Handler())
+	defer ts.Close()
+
+	call := func(model string) int {
+		req, _ := http.NewRequest("POST", ts.URL+"/v1/messages", strings.NewReader(`{"model":"`+model+`"}`))
+		req.Header.Set("x-api-key", token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	// 1. Disable model -> must return 403
+	d, _ := s.Load()
+	d.Providers[0].Keys[0].Models[0].Enabled = false
+	_ = s.Save(d)
+	gw.snapMu.Lock()
+	gw.data = nil
+	gw.snapMu.Unlock()
+	if code := call("claude-sonnet-4-5"); code != http.StatusForbidden {
+		t.Fatalf("expected 403 for disabled model, got %d", code)
+	}
+
+	// 2. Re-enable model, disable key -> must return 403
+	d.Providers[0].Keys[0].Models[0].Enabled = true
+	d.Providers[0].Keys[0].Disabled = true
+	_ = s.Save(d)
+	gw.snapMu.Lock()
+	gw.data = nil
+	gw.snapMu.Unlock()
+	if code := call("claude-sonnet-4-5"); code != http.StatusForbidden {
+		t.Fatalf("expected 403 for disabled key, got %d", code)
+	}
+
+	// 3. Re-enable key, disable provider -> must return 403
+	d.Providers[0].Keys[0].Disabled = false
+	d.Providers[0].Disabled = true
+	_ = s.Save(d)
+	gw.snapMu.Lock()
+	gw.data = nil
+	gw.snapMu.Unlock()
+	if code := call("claude-sonnet-4-5"); code != http.StatusForbidden {
+		t.Fatalf("expected 403 for disabled provider, got %d", code)
+	}
+}

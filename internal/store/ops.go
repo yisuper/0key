@@ -501,6 +501,12 @@ func (d *Data) validateAgentModel(a *AgentConfig, ref ModelRef) error {
 	if p == nil || k == nil {
 		return fmt.Errorf("key %q not found", ref.KeyID)
 	}
+	if p.Disabled {
+		return fmt.Errorf("provider %q is disabled", p.Name)
+	}
+	if k.Disabled {
+		return fmt.Errorf("key %s/%s is disabled", p.Name, k.Name)
+	}
 	m := findModel(k, ref.ModelID)
 	if m == nil {
 		return fmt.Errorf("model %q not found in key %s/%s", ref.ModelID, p.Name, k.Name)

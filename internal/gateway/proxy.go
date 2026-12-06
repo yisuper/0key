@@ -257,7 +257,7 @@ func (g *Gateway) handleModels(w http.ResponseWriter, r *http.Request) {
 	seen := map[string]bool{}
 	for _, ref := range agent.Models {
 		p, k, m := lookupModel(d, ref)
-		if p == nil || k == nil || m == nil || !m.Enabled || !agent.Type.SupportsModel(*m) {
+		if p == nil || k == nil || m == nil || p.Disabled || k.Disabled || !m.Enabled || !agent.Type.SupportsModel(*m) {
 			continue
 		}
 		id := exposeModelID(d, agent, ref)
@@ -328,7 +328,7 @@ func (g *Gateway) handleCatalog(w http.ResponseWriter, r *http.Request) {
 	models := make([]catalogModel, 0, len(agent.Models))
 	for i, ref := range agent.Models {
 		p, k, m := lookupModel(d, ref)
-		if p == nil || k == nil || m == nil || !m.Enabled || !agent.Type.SupportsModel(*m) {
+		if p == nil || k == nil || m == nil || p.Disabled || k.Disabled || !m.Enabled || !agent.Type.SupportsModel(*m) {
 			continue
 		}
 		id := exposeModelID(d, agent, ref)
@@ -399,10 +399,10 @@ func (g *Gateway) proxyHandler(proto store.Protocol) http.HandlerFunc {
 		}
 		reqModel := strings.TrimSpace(envelope.Model)
 
-		route, err := resolveRoute(d, agent, reqModel, proto)
+		route, statusCode, err := resolveRoute(d, agent, reqModel, proto)
 		if err != nil {
-			g.recordError(start, agent, reqModel, proto, r.URL.Path, http.StatusBadRequest, err.Error())
-			writeJSONError(w, http.StatusBadRequest, err.Error())
+			g.recordError(start, agent, reqModel, proto, r.URL.Path, statusCode, err.Error())
+			writeJSONError(w, statusCode, err.Error())
 			return
 		}
 
@@ -524,28 +524,44 @@ type resolvedRoute struct {
 	model    *store.Model
 }
 
-func resolveRoute(d *store.Data, agent *store.AgentConfig, reqModel string, proto store.Protocol) (*resolvedRoute, error) {
+func resolveRoute(d *store.Data, agent *store.AgentConfig, reqModel string, proto store.Protocol) (*resolvedRoute, int, error) {
 	if len(agent.Models) == 0 {
-		return nil, fmt.Errorf("agent %q has no models configured", agent.Ref())
+		return nil, http.StatusForbidden, fmt.Errorf("agent %q has no models configured", agent.Ref())
 	}
 
-	// Build candidate list from agent.Models.
+	// Build candidate list from agent.Models, tracking disabled matches so we
+	// return a clear 403 Forbidden if the requested model/key/provider is disabled.
 	var exactMatches []resolvedRoute
 	var qualifiedMatches []resolvedRoute
+	var disabledReason string
 
 	for _, ref := range agent.Models {
 		p, k, m := lookupModel(d, ref)
-		if p == nil || k == nil || m == nil || !m.Enabled {
+		if p == nil || k == nil || m == nil {
 			continue
 		}
-		// Match qualified forms: "<provider>/<key>/<model>", "<provider>/<model>", "<key_id>/<model>".
-		if reqModel == p.Name+"/"+k.Name+"/"+m.ID ||
+		isQualified := reqModel == p.Name+"/"+k.Name+"/"+m.ID ||
 			reqModel == d.FormatModelRef(ref) ||
-			reqModel == k.ID+"/"+m.ID {
-			qualifiedMatches = append(qualifiedMatches, resolvedRoute{provider: p, key: k, model: m})
+			reqModel == k.ID+"/"+m.ID
+		isExact := reqModel == m.ID
+		if !isQualified && !isExact {
 			continue
 		}
-		if reqModel == m.ID {
+		if p.Disabled {
+			disabledReason = fmt.Sprintf("provider %q is disabled", p.Name)
+			continue
+		}
+		if k.Disabled {
+			disabledReason = fmt.Sprintf("key %s/%s is disabled", p.Name, k.Name)
+			continue
+		}
+		if !m.Enabled {
+			disabledReason = fmt.Sprintf("model %q is disabled", m.ID)
+			continue
+		}
+		if isQualified {
+			qualifiedMatches = append(qualifiedMatches, resolvedRoute{provider: p, key: k, model: m})
+		} else {
 			exactMatches = append(exactMatches, resolvedRoute{provider: p, key: k, model: m})
 		}
 	}
@@ -555,7 +571,10 @@ func resolveRoute(d *store.Data, agent *store.AgentConfig, reqModel string, prot
 		candidates = exactMatches
 	}
 	if len(candidates) == 0 {
-		return nil, fmt.Errorf("model %q is not enabled for agent %q", reqModel, agent.Ref())
+		if disabledReason != "" {
+			return nil, http.StatusForbidden, fmt.Errorf("access denied: %s", disabledReason)
+		}
+		return nil, http.StatusForbidden, fmt.Errorf("model %q is not enabled for agent %q", reqModel, agent.Ref())
 	}
 
 	// Filter by exact protocol match (no protocol translation!).
@@ -566,18 +585,18 @@ func resolveRoute(d *store.Data, agent *store.AgentConfig, reqModel string, prot
 		}
 	}
 	if len(protoMatches) == 0 {
-		return nil, fmt.Errorf("model %q does not support protocol %q (no protocol translation)", reqModel, proto)
+		return nil, http.StatusBadRequest, fmt.Errorf("model %q does not support protocol %q (no protocol translation)", reqModel, proto)
 	}
 
 	// Prefer agent's DefaultModel if multiple keys expose the same model ID.
 	if agent.DefaultModel != nil {
 		for _, c := range protoMatches {
 			if c.key.ID == agent.DefaultModel.KeyID && c.model.ID == agent.DefaultModel.ModelID {
-				return &c, nil
+				return &c, http.StatusOK, nil
 			}
 		}
 	}
-	return &protoMatches[0], nil
+	return &protoMatches[0], http.StatusOK, nil
 }
 
 // exposeModelID returns the model ID exposed to an agent. If multiple keys in

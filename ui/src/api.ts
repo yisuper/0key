@@ -21,6 +21,7 @@ export interface KeyItem {
   secret_ref: string
   last4: string
   models: ModelItem[]
+  disabled?: boolean
 }
 
 export interface ProviderItem {
@@ -29,6 +30,7 @@ export interface ProviderItem {
   url: string
   keys: KeyItem[]
   is_new?: boolean
+  disabled?: boolean
 }
 
 export interface AgentItem {
@@ -161,7 +163,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ name, url }),
     }),
-  updateProvider: (id: string, body: { name?: string }) =>
+  updateProvider: (id: string, body: { name?: string; disabled?: boolean }) =>
     req<ProviderItem>(`/0key/api/providers/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
@@ -186,7 +188,7 @@ export const api = {
     }),
   deleteKey: (provId: string, keyId: string) =>
     req(`/0key/api/providers/${encodeURIComponent(provId)}/keys/${encodeURIComponent(keyId)}`, { method: 'DELETE' }),
-  updateKey: (keyId: string, body: { name?: string; group?: string }) =>
+  updateKey: (keyId: string, body: { name?: string; group?: string; disabled?: boolean }) =>
     req<KeyItem>(`/0key/api/keys/${encodeURIComponent(keyId)}`, {
       method: 'PATCH',
       body: JSON.stringify(body),

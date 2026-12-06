@@ -920,7 +920,9 @@ function AgentDetailPage({
       model: ModelItem
     }[] = []
     for (const p of providers) {
+      if (p.disabled) continue
       for (const k of p.keys) {
+        if (k.disabled) continue
         for (const m of k.models) {
           if (!m.enabled) continue
           if (!m.protocols.some((pr) => allowed.has(pr))) continue
@@ -1379,6 +1381,22 @@ function ProvidersPage({
               </div>
               <div className="row-actions" onClick={(e) => e.stopPropagation()}>
                 <button
+                  type="button"
+                  role="switch"
+                  aria-checked={!p.disabled}
+                  aria-label={p.disabled ? `Enable ${p.name}` : `Disable ${p.name}`}
+                  className={`switch ${!p.disabled ? 'on' : ''}`}
+                  onClick={async () => {
+                    try {
+                      await api.updateProvider(p.id, { disabled: !p.disabled })
+                      onNotify(`${p.disabled ? 'Enabled' : 'Disabled'} ${p.name}`)
+                      onRefresh()
+                    } catch (err) { onError(err) }
+                  }}
+                >
+                  <span className="switch-thumb" />
+                </button>
+                <button
                   className="btn ellipsis"
                   aria-label="More actions"
                   onClick={(e) => {
@@ -1605,6 +1623,22 @@ function ProviderDetailPage({
                 </div>
               </div>
               <div className="row-actions" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={!k.disabled}
+                  aria-label={k.disabled ? `Enable ${k.name}` : `Disable ${k.name}`}
+                  className={`switch ${!k.disabled ? 'on' : ''}`}
+                  onClick={async () => {
+                    try {
+                      await api.updateKey(k.id, { disabled: !k.disabled })
+                      onNotify(`${k.disabled ? 'Enabled' : 'Disabled'} key ${k.name}`)
+                      onRefresh()
+                    } catch (err) { onError(err) }
+                  }}
+                >
+                  <span className="switch-thumb" />
+                </button>
                 <button
                   className="btn ellipsis"
                   aria-label="More actions"

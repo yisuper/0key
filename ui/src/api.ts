@@ -55,6 +55,7 @@ export interface AgentItem {
   models?: ModelRef[]
   model_order?: ModelRef[]
   hidden_models?: ModelRef[]
+  dismissed_warnings?: string[]
   tier_map?: Record<string, ModelRef>
   default_model_display?: string
   default_model_group?: string

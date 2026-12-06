@@ -181,9 +181,10 @@ type AgentConfig struct {
 	GatewayKeyRef string              `json:"gateway_key_ref,omitempty"`
 	DefaultModel  *ModelRef           `json:"default_model,omitempty"`
 	Models        []ModelRef          `json:"models,omitempty"`
-	ModelOrder    []ModelRef          `json:"model_order,omitempty"`
-	HiddenModels  []ModelRef          `json:"hidden_models,omitempty"`
-	TierMap       map[string]ModelRef `json:"tier_map,omitempty"`
+	ModelOrder        []ModelRef          `json:"model_order,omitempty"`
+	HiddenModels      []ModelRef          `json:"hidden_models,omitempty"`
+	DismissedWarnings []string            `json:"dismissed_warnings,omitempty"`
+	TierMap           map[string]ModelRef `json:"tier_map,omitempty"`
 }
 
 // IsManual reports whether the agent instance was added manually by the user.

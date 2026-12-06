@@ -1565,10 +1565,11 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 		ConfigPath   *string                    `json:"config_path"`
 		Managed      *bool                      `json:"managed"`
 		Hidden       *bool                      `json:"hidden"`
-		Models       *[]store.ModelRef          `json:"models"`
-		ModelOrder   *[]store.ModelRef          `json:"model_order"`
-		HiddenModels *[]store.ModelRef          `json:"hidden_models"`
-		DefaultModel *store.ModelRef            `json:"default_model"`
+		Models            *[]store.ModelRef          `json:"models"`
+		ModelOrder        *[]store.ModelRef          `json:"model_order"`
+		HiddenModels      *[]store.ModelRef          `json:"hidden_models"`
+		DismissedWarnings *[]string                  `json:"dismissed_warnings"`
+		DefaultModel      *store.ModelRef            `json:"default_model"`
 		ClearDefault bool                       `json:"clear_default"`
 		TierMap      map[string]store.ModelRef  `json:"tier_map"`
 		GatewayKey   *string                    `json:"gateway_key"`
@@ -1703,6 +1704,9 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 	if body.TierMap != nil {
 		d.FindAgentByID(a.ID).TierMap = body.TierMap
 		changeNotes = append(changeNotes, "Updated tier mapping")
+	}
+	if body.DismissedWarnings != nil {
+		d.FindAgentByID(a.ID).DismissedWarnings = *body.DismissedWarnings
 	}
 	if body.GatewayKey != nil {
 		if err := s.store.SetGatewayKey(a.GatewayKeyRef, *body.GatewayKey); err != nil {

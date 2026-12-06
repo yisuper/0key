@@ -115,7 +115,7 @@ func CheckAgent(s *store.Store, d *store.Data, a *store.AgentConfig, env Env) Re
 
 	// 3. Skip config-file checks if ConfigPath is empty (user manages config manually).
 	if a.ConfigPath == "" {
-		return rep
+		return filterDismissedWarnings(rep, a.DismissedWarnings)
 	}
 
 	if _, err := os.Stat(a.ConfigPath); err != nil {
@@ -125,7 +125,7 @@ func CheckAgent(s *store.Store, d *store.Data, a *store.AgentConfig, env Env) Re
 			Message:  fmt.Sprintf("Config path %s does not exist", a.ConfigPath),
 			Fix:      fmt.Sprintf("Update it with `agent-0key agent set %s --config-path <path>` or clear it with `--config-path \"\"`", a.Ref()),
 		})
-		return rep
+		return filterDismissedWarnings(rep, a.DismissedWarnings)
 	}
 
 	switch a.Type {
@@ -140,6 +140,25 @@ func CheckAgent(s *store.Store, d *store.Data, a *store.AgentConfig, env Env) Re
 	case store.AgentDSH:
 		checkDSH(&rep, a, env)
 	}
+	return filterDismissedWarnings(rep, a.DismissedWarnings)
+}
+
+func filterDismissedWarnings(rep Report, dismissed []string) Report {
+	if len(dismissed) == 0 || len(rep.Issues) == 0 {
+		return rep
+	}
+	skip := make(map[string]bool, len(dismissed))
+	for _, code := range dismissed {
+		skip[code] = true
+	}
+	out := make([]Issue, 0, len(rep.Issues))
+	for _, iss := range rep.Issues {
+		if skip[iss.Code] {
+			continue
+		}
+		out = append(out, iss)
+	}
+	rep.Issues = out
 	return rep
 }
 

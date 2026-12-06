@@ -1242,6 +1242,8 @@ function AgentDetailPage({
   const [revealedKey, setRevealedKey] = useState<string | null>(null)
   const [showHiddenModels, setShowHiddenModels] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
+  const [sessionDismissed, setSessionDismissed] = useState<string[]>([])
+  const [dismissingIssue, setDismissingIssue] = useState<DoctorIssue | null>(null)
   const [dragIdx, setDragIdx] = useState<number | null>(null)
   const [overIdx, setOverIdx] = useState<number | null>(null)
   const [testingKey, setTestingKey] = useState<string | null>(null)
@@ -1252,7 +1254,7 @@ function AgentDetailPage({
     if (agent) {
       api.doctorAgent(agent.id).then(setDoctor).catch(() => {})
     }
-  }, [agent?.id, agent?.config_path, agent?.models?.length, agent?.default_model?.model_id])
+  }, [agent?.id, agent?.config_path, agent?.models?.length, agent?.default_model?.model_id, agent?.dismissed_warnings?.length])
 
   const allCompatible = useMemo(() => {
     if (!agent) return []
@@ -1430,19 +1432,44 @@ function AgentDetailPage({
         </div>
       </div>
 
-      {doctor && doctor.issues.length > 0 && (
-        <div className="banner">
-          {doctor.issues.map((iss, i) => {
-            const fix = uiDoctorFix(iss)
-            return (
-              <div key={i} style={{ marginBottom: i < doctor.issues.length - 1 ? 6 : 0 }}>
-                <strong>{iss.severity === 'error' ? '✗' : '⚠'} {iss.message}</strong>
-                {fix && <div className="row-sub">Fix: {fix}</div>}
-              </div>
-            )
-          })}
-        </div>
-      )}
+      {(() => {
+        const visibleIssues = (doctor?.issues || []).filter((iss) => !sessionDismissed.includes(iss.code))
+        if (visibleIssues.length === 0) return null
+        return (
+          <div className="banner">
+            {visibleIssues.map((iss, i) => {
+              const fix = uiDoctorFix(iss)
+              return (
+                <div
+                  key={iss.code + i}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    marginBottom: i < visibleIssues.length - 1 ? 8 : 0,
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <strong>{iss.severity === 'error' ? '✗' : '⚠'} {iss.message}</strong>
+                    {fix && <div className="row-sub" style={{ whiteSpace: 'normal' }}>Fix: {fix}</div>}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn ellipsis"
+                    style={{ width: 24, height: 24, fontSize: 14, flexShrink: 0 }}
+                    aria-label="Dismiss warning"
+                    data-tip="Dismiss"
+                    onClick={() => setDismissingIssue(iss)}
+                  >
+                    ×
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        )
+      })()}
 
       <div className="section" style={{ marginTop: 0 }}>
         <div className="header" style={{ marginBottom: 10 }}>
@@ -1622,9 +1649,74 @@ function AgentDetailPage({
                 <button className="btn" onClick={rotateKey}>Rotate</button>
               </div>
             </div>
+
+            {(agent.dismissed_warnings?.length || 0) > 0 && (
+              <div className="field-group">
+                <h3 className="section-title" style={{ margin: 0 }}>Dismissed Warnings</h3>
+                <div className="form-row">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={async () => {
+                      try {
+                        await api.updateAgent(agent.id, { dismissed_warnings: [] })
+                        setSessionDismissed([])
+                        onRefresh()
+                      } catch (e) { onError(e) }
+                    }}
+                  >
+                    Reset Dismissed Warnings ({agent.dismissed_warnings!.length})
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
+
+      {dismissingIssue && (
+        <div className="modal-backdrop" onClick={() => setDismissingIssue(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>Hide Warning?</h2>
+            <p style={{ margin: 0 }}>{dismissingIssue.message}</p>
+            <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>
+              This only applies to this warning for <strong>{agent.name}</strong>. Other agents and warnings will not be affected.
+            </p>
+            <div className="modal-footer">
+              <button type="button" className="btn" onClick={() => setDismissingIssue(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  const code = dismissingIssue.code
+                  setSessionDismissed((prev) => (prev.includes(code) ? prev : [...prev, code]))
+                  setDismissingIssue(null)
+                }}
+              >
+                Hide for Now
+              </button>
+              <button
+                type="button"
+                className="btn primary"
+                onClick={async () => {
+                  const code = dismissingIssue.code
+                  const cur = agent.dismissed_warnings || []
+                  const next = cur.includes(code) ? cur : [...cur, code]
+                  setDismissingIssue(null)
+                  try {
+                    await api.updateAgent(agent.id, { dismissed_warnings: next })
+                    onRefresh()
+                  } catch (e) { onError(e) }
+                }}
+              >
+                Don&apos;t Show Again
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

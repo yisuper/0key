@@ -12,11 +12,10 @@ import (
 func TestWebUIAuthAndCSRFAndKeyGuard(t *testing.T) {
 	st := &store.Store{Dir: t.TempDir()}
 	srv, err := New(Options{
-		Bind:           "127.0.0.1",
-		Port:           4101,
-		Store:          st,
-		AllowKeyAccess: false,
-		UIHandler:      http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }),
+		Bind:      "127.0.0.1",
+		Port:      4101,
+		Store:     st,
+		UIHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -50,8 +49,8 @@ func TestWebUIAuthAndCSRFAndKeyGuard(t *testing.T) {
 	req := httptest.NewRequest("GET", "/0key/api/status", nil)
 	req.AddCookie(cookies[0])
 	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"allow_key_access":false`) {
-		t.Fatalf("expected 200 status, got %d: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"allow_key_access":true`) {
+		t.Fatalf("expected 200 status with allow_key_access=true, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// 4. Cross-site mutating request is blocked by Sec-Fetch-Site.

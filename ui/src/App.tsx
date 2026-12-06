@@ -3158,10 +3158,6 @@ function BackupPage({
   }
 
   const doRestoreAppBackup = (id: string) => {
-    if (!allowKeys) {
-      onNotify('WebUI blocks key access by default. Restart with `agent-0key web --allow-key-access` (trusted networks only).')
-      return
-    }
     setConfirmAction({
       title: 'Restore 0key Config',
       message: 'Restore 0key configuration from this backup? A safety backup of your current config will be saved first.',

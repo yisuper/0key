@@ -17,10 +17,9 @@ func webCmd() *cobra.Command {
 	var bind string
 	var port int
 	var key string
-	var allowKeyAccess bool
 
 	cmd := &cobra.Command{
-		Use:   "web [--bind 127.0.0.1] [--port 4101] [--key <key>] [--allow-key-access]",
+		Use:   "web [--bind 127.0.0.1] [--port 4101] [--key <key>]",
 		Short: "Start the WebUI server",
 		Args:  cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
@@ -30,24 +29,18 @@ func webCmd() *cobra.Command {
 			}
 			keyWasGenerated := key == ""
 			srv, err := webui.New(webui.Options{
-				Bind:           bind,
-				Port:           port,
-				Key:            key,
-				AllowKeyAccess: allowKeyAccess,
-				Store:          s,
+				Bind:  bind,
+				Port:  port,
+				Key:   key,
+				Store: s,
 			})
 			if err != nil {
 				return err
 			}
 
-			fmt.Fprintf(os.Stderr, "WARNING: Only use agent-0key WebUI on a trusted/secure network.\n")
+			fmt.Fprintf(os.Stderr, "WARNING: Only use agent-0key WebUI on a trusted/secure network. WebUI can read and write API keys.\n")
 			if bind != "127.0.0.1" && bind != "localhost" && bind != "::1" {
 				fmt.Fprintf(os.Stderr, "WARNING: WebUI is bound to %s (non-loopback). Traffic is plain HTTP; use a trusted LAN, VPN, or SSH tunnel.\n", bind)
-			}
-			if allowKeyAccess {
-				fmt.Fprintf(os.Stderr, "WARNING: --allow-key-access is enabled: WebUI can read and write API keys.\n")
-			} else {
-				fmt.Fprintf(os.Stderr, "Key read/write is disabled by default in WebUI (pass --allow-key-access to enable).\n")
 			}
 
 			displayHost := bind
@@ -68,6 +61,5 @@ func webCmd() *cobra.Command {
 	cmd.Flags().StringVar(&bind, "bind", "127.0.0.1", "IP address to bind (e.g. 127.0.0.1, 0.0.0.0, or a specific IP)")
 	cmd.Flags().IntVar(&port, "port", 4101, "port to listen on")
 	cmd.Flags().StringVar(&key, "key", "", "access key (auto-generated and printed if omitted)")
-	cmd.Flags().BoolVar(&allowKeyAccess, "allow-key-access", false, "allow reading and writing provider/gateway keys from WebUI")
 	return cmd
 }

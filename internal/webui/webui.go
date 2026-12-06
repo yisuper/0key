@@ -24,24 +24,22 @@ const sessionCookieName = "0key_session"
 
 // Options configures the WebUI HTTP server.
 type Options struct {
-	Bind           string // e.g. "127.0.0.1", "0.0.0.0", or specific IP
-	Port           int    // e.g. 4101
-	Key            string // access key; auto-generated if empty
-	AllowKeyAccess bool   // default false: blocks reading/writing provider & gateway keys
-	Store          *store.Store
-	Gateway        *gateway.Gateway // optional live gateway reference
-	UIHandler      http.Handler     // optional override for tests; defaults to uiassets.FileServer()
+	Bind      string // e.g. "127.0.0.1", "0.0.0.0", or specific IP
+	Port      int    // e.g. 4101
+	Key       string // access key; auto-generated if empty
+	Store     *store.Store
+	Gateway   *gateway.Gateway // optional live gateway reference
+	UIHandler http.Handler     // optional override for tests; defaults to uiassets.FileServer()
 }
 
 // Server serves the shared SPA and authenticated /0key/api endpoints for WebUI.
 type Server struct {
-	bind           string
-	port           int
-	accessKey      string
-	sessionToken   string
-	allowKeyAccess bool
-	apiHandler     http.Handler
-	uiHandler      http.Handler
+	bind         string
+	port         int
+	accessKey    string
+	sessionToken string
+	apiHandler   http.Handler
+	uiHandler    http.Handler
 }
 
 // New creates a WebUI Server, auto-generating an access key if opts.Key is empty.
@@ -69,7 +67,7 @@ func New(opts Options) (*Server, error) {
 		Store:          opts.Store,
 		Gateway:        opts.Gateway,
 		Host:           api.HeadlessHost{},
-		AllowKeyAccess: opts.AllowKeyAccess,
+		AllowKeyAccess: true,
 	})
 
 	uiH := opts.UIHandler
@@ -78,13 +76,12 @@ func New(opts Options) (*Server, error) {
 	}
 
 	return &Server{
-		bind:           bind,
-		port:           port,
-		accessKey:      key,
-		sessionToken:   sessionTok,
-		allowKeyAccess: opts.AllowKeyAccess,
-		apiHandler:     apiSrv.Handler(),
-		uiHandler:      uiH,
+		bind:         bind,
+		port:         port,
+		accessKey:    key,
+		sessionToken: sessionTok,
+		apiHandler:   apiSrv.Handler(),
+		uiHandler:    uiH,
 	}, nil
 }
 

@@ -472,13 +472,13 @@ func (g *Gateway) proxyHandler(proto store.Protocol) http.HandlerFunc {
 		copyHeaders(w.Header(), resp.Header)
 		w.WriteHeader(resp.StatusCode)
 
-		var inTok, outTok int64
+		var u tokenUsage
 		var copyErr error
 		ct := strings.ToLower(resp.Header.Get("Content-Type"))
 		if strings.Contains(ct, "text/event-stream") {
-			inTok, outTok, copyErr = streamSSE(w, resp.Body)
+			u, copyErr = streamSSE(w, resp.Body)
 		} else {
-			inTok, outTok, copyErr = copyAndExtractUsage(w, resp.Body)
+			u, copyErr = copyAndExtractUsage(w, resp.Body)
 		}
 
 		errMsg := ""
@@ -488,20 +488,22 @@ func (g *Gateway) proxyHandler(proto store.Protocol) http.HandlerFunc {
 			errMsg = copyErr.Error()
 		}
 		g.activity.Record(ActivityEntry{
-			Timestamp:     start,
-			AgentID:       agent.ID,
-			AgentName:     agent.Ref(),
-			Model:         reqModel,
-			UpstreamModel: route.model.ID,
-			ProviderName:  route.provider.Name,
-			KeyName:       route.key.Name,
-			Protocol:      string(proto),
-			Path:          r.URL.Path,
-			StatusCode:    resp.StatusCode,
-			LatencyMs:     time.Since(start).Milliseconds(),
-			InputTokens:   inTok,
-			OutputTokens:  outTok,
-			Error:         errMsg,
+			Timestamp:        start,
+			AgentID:          agent.ID,
+			AgentName:        agent.Ref(),
+			Model:            reqModel,
+			UpstreamModel:    route.model.ID,
+			ProviderName:     route.provider.Name,
+			KeyName:          route.key.Name,
+			Protocol:         string(proto),
+			Path:             r.URL.Path,
+			StatusCode:       resp.StatusCode,
+			LatencyMs:        time.Since(start).Milliseconds(),
+			InputTokens:      u.inTok,
+			OutputTokens:     u.outTok,
+			CacheReadTokens:  u.cacheRead,
+			CacheWriteTokens: u.cacheWrite,
+			Error:            errMsg,
 		})
 	}
 }
@@ -680,14 +682,36 @@ func copyHeaders(dst, src http.Header) {
 	}
 }
 
-func streamSSE(w http.ResponseWriter, body io.Reader) (inTok, outTok int64, err error) {
+type tokenUsage struct {
+	inTok      int64
+	outTok     int64
+	cacheRead  int64
+	cacheWrite int64
+}
+
+func (u *tokenUsage) merge(other tokenUsage) {
+	if other.inTok > 0 {
+		u.inTok = other.inTok
+	}
+	if other.outTok > 0 {
+		u.outTok = other.outTok
+	}
+	if other.cacheRead > 0 {
+		u.cacheRead = other.cacheRead
+	}
+	if other.cacheWrite > 0 {
+		u.cacheWrite = other.cacheWrite
+	}
+}
+
+func streamSSE(w http.ResponseWriter, body io.Reader) (u tokenUsage, err error) {
 	flusher, _ := w.(http.Flusher)
 	reader := bufio.NewReaderSize(body, 32*1024)
 	for {
 		line, readErr := reader.ReadBytes('\n')
 		if len(line) > 0 {
 			if _, wErr := w.Write(line); wErr != nil {
-				return inTok, outTok, wErr
+				return u, wErr
 			}
 			if flusher != nil {
 				flusher.Flush()
@@ -696,35 +720,27 @@ func streamSSE(w http.ResponseWriter, body io.Reader) (inTok, outTok int64, err 
 			if bytes.HasPrefix(trimmed, []byte("data:")) {
 				payload := bytes.TrimSpace(trimmed[5:])
 				if len(payload) > 0 && !bytes.Equal(payload, []byte("[DONE]")) {
-					if i, o := sniffUsage(payload); i > 0 || o > 0 {
-						if i > 0 {
-							inTok = i
-						}
-						if o > 0 {
-							outTok = o
-						}
-					}
+					u.merge(sniffUsage(payload))
 				}
 			}
 		}
 		if readErr != nil {
 			if readErr == io.EOF {
-				return inTok, outTok, nil
+				return u, nil
 			}
-			return inTok, outTok, readErr
+			return u, readErr
 		}
 	}
 }
 
-func copyAndExtractUsage(w http.ResponseWriter, body io.Reader) (inTok, outTok int64, err error) {
+func copyAndExtractUsage(w http.ResponseWriter, body io.Reader) (tokenUsage, error) {
 	var buf bytes.Buffer
 	const maxCapture = 2 << 20 // capture up to 2 MiB for usage sniffing
 	tee := io.TeeReader(body, &limitedWriter{w: &buf, remain: maxCapture})
 	if _, err := io.Copy(w, tee); err != nil {
-		return 0, 0, err
+		return tokenUsage{}, err
 	}
-	inTok, outTok = sniffUsage(buf.Bytes())
-	return inTok, outTok, nil
+	return sniffUsage(buf.Bytes()), nil
 }
 
 type limitedWriter struct {
@@ -747,17 +763,24 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// sniffUsage extracts input/output token counts from Anthropic, OpenAI Responses,
-// or OpenAI Chat Completions JSON payloads / SSE events.
-func sniffUsage(payload []byte) (inTok, outTok int64) {
+// sniffUsage extracts input/output/cache token counts from Anthropic, OpenAI
+// Responses, or OpenAI Chat Completions JSON payloads / SSE events.
+func sniffUsage(payload []byte) tokenUsage {
 	if !bytes.Contains(payload, []byte("usage")) {
-		return 0, 0
+		return tokenUsage{}
+	}
+	type tokenDetails struct {
+		CachedTokens int64 `json:"cached_tokens"`
 	}
 	type usageObj struct {
-		InputTokens      int64 `json:"input_tokens"`
-		OutputTokens     int64 `json:"output_tokens"`
-		PromptTokens     int64 `json:"prompt_tokens"`
-		CompletionTokens int64 `json:"completion_tokens"`
+		InputTokens              int64         `json:"input_tokens"`
+		OutputTokens             int64         `json:"output_tokens"`
+		PromptTokens             int64         `json:"prompt_tokens"`
+		CompletionTokens         int64         `json:"completion_tokens"`
+		CacheReadInputTokens     int64         `json:"cache_read_input_tokens"`
+		CacheCreationInputTokens int64         `json:"cache_creation_input_tokens"`
+		InputTokensDetails       *tokenDetails `json:"input_tokens_details"`
+		PromptTokensDetails      *tokenDetails `json:"prompt_tokens_details"`
 	}
 	var root struct {
 		Usage   *usageObj `json:"usage"`
@@ -769,8 +792,9 @@ func sniffUsage(payload []byte) (inTok, outTok int64) {
 		} `json:"response"`
 	}
 	if err := json.Unmarshal(payload, &root); err != nil {
-		return 0, 0
+		return tokenUsage{}
 	}
+	var out tokenUsage
 	for _, u := range []*usageObj{
 		root.Usage,
 		func() *usageObj {
@@ -790,17 +814,27 @@ func sniffUsage(payload []byte) (inTok, outTok int64) {
 			continue
 		}
 		if u.InputTokens > 0 {
-			inTok = u.InputTokens
+			out.inTok = u.InputTokens
 		} else if u.PromptTokens > 0 {
-			inTok = u.PromptTokens
+			out.inTok = u.PromptTokens
 		}
 		if u.OutputTokens > 0 {
-			outTok = u.OutputTokens
+			out.outTok = u.OutputTokens
 		} else if u.CompletionTokens > 0 {
-			outTok = u.CompletionTokens
+			out.outTok = u.CompletionTokens
+		}
+		if u.CacheReadInputTokens > 0 {
+			out.cacheRead = u.CacheReadInputTokens
+		} else if u.InputTokensDetails != nil && u.InputTokensDetails.CachedTokens > 0 {
+			out.cacheRead = u.InputTokensDetails.CachedTokens
+		} else if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens > 0 {
+			out.cacheRead = u.PromptTokensDetails.CachedTokens
+		}
+		if u.CacheCreationInputTokens > 0 {
+			out.cacheWrite = u.CacheCreationInputTokens
 		}
 	}
-	return inTok, outTok
+	return out
 }
 
 func writeJSONResponse(w http.ResponseWriter, status int, v any) {

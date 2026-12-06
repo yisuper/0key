@@ -27,9 +27,11 @@ type ActivityEntry struct {
 	Path          string    `json:"path"`
 	StatusCode    int       `json:"status_code"`
 	LatencyMs     int64     `json:"latency_ms"`
-	InputTokens   int64     `json:"input_tokens,omitempty"`
-	OutputTokens  int64     `json:"output_tokens,omitempty"`
-	Error         string    `json:"error,omitempty"`
+	InputTokens      int64     `json:"input_tokens,omitempty"`
+	OutputTokens     int64     `json:"output_tokens,omitempty"`
+	CacheReadTokens  int64     `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int64     `json:"cache_write_tokens,omitempty"`
+	Error            string    `json:"error,omitempty"`
 }
 
 // ActivityFilter filters activity entries returned by List.

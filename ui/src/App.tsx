@@ -577,15 +577,15 @@ export default function App() {
         <button className={`nav-item ${tab === 'providers' ? 'active' : ''}`} onClick={() => switchTab('providers')}>
           Providers
         </button>
+        <div className="sidebar-spacer" />
+        <button className={`nav-item ${tab === 'activity' ? 'active' : ''}`} onClick={() => switchTab('activity')}>
+          Activity
+        </button>
         {showGateway && (
           <button className={`nav-item ${tab === 'gateway' ? 'active' : ''}`} onClick={() => switchTab('gateway')}>
             Gateway
           </button>
         )}
-        <div className="sidebar-spacer" />
-        <button className={`nav-item ${tab === 'activity' ? 'active' : ''}`} onClick={() => switchTab('activity')}>
-          Activity
-        </button>
         <button className={`nav-item ${tab === 'backup' ? 'active' : ''}`} onClick={() => switchTab('backup')}>
           Backup
         </button>
@@ -2906,29 +2906,45 @@ function ActivityPage({
             <th>Route</th>
             <th>Status</th>
             <th>Latency</th>
-            <th>Tokens</th>
+            <th>In</th>
+            <th>Out</th>
+            <th>Cache Read</th>
+            <th>Cache Write</th>
+            <th>Cache Hit</th>
           </tr>
         </thead>
         <tbody>
           {filtered.length === 0 && (
-            <tr><td colSpan={7} className="row-sub">No activity recorded yet.</td></tr>
+            <tr><td colSpan={11} className="row-sub">No activity recorded yet.</td></tr>
           )}
-          {filtered.map((e) => (
-            <tr key={e.id}>
-              <td className="mono">{new Date(e.timestamp).toLocaleTimeString()}</td>
-              <td>{e.agent_name}</td>
-              <td className="mono">{e.model}</td>
-              <td>{e.provider_name ? `${e.provider_name}/${e.key_name}` : '-'}</td>
-              <td
-                style={{ color: e.status_code === 0 || e.status_code >= 400 ? 'var(--danger)' : 'var(--ok)' }}
-                title={e.error || undefined}
-              >
-                {e.status_code || 'ERR'}
-              </td>
-              <td>{e.latency_ms}ms</td>
-              <td className="mono">{e.input_tokens || e.output_tokens ? `${e.input_tokens || 0}/${e.output_tokens || 0}` : '-'}</td>
-            </tr>
-          ))}
+          {filtered.map((e) => {
+            const inTok = e.input_tokens || 0
+            const outTok = e.output_tokens || 0
+            const cRead = e.cache_read_tokens || 0
+            const cWrite = e.cache_write_tokens || 0
+            const denom = e.protocol === 'anthropic' ? inTok + cRead + cWrite : Math.max(inTok, cRead)
+            const hitRate = denom > 0 && cRead > 0 ? `${Math.round((cRead / denom) * 100)}%` : '-'
+            return (
+              <tr key={e.id}>
+                <td className="mono">{new Date(e.timestamp).toLocaleTimeString()}</td>
+                <td>{e.agent_name}</td>
+                <td className="mono">{e.model}</td>
+                <td>{e.provider_name ? `${e.provider_name}/${e.key_name}` : '-'}</td>
+                <td
+                  style={{ color: e.status_code === 0 || e.status_code >= 400 ? 'var(--danger)' : 'var(--ok)' }}
+                  title={e.error || undefined}
+                >
+                  {e.status_code || 'ERR'}
+                </td>
+                <td>{e.latency_ms}ms</td>
+                <td className="mono">{inTok ? inTok.toLocaleString() : '-'}</td>
+                <td className="mono">{outTok ? outTok.toLocaleString() : '-'}</td>
+                <td className="mono">{cRead ? cRead.toLocaleString() : '-'}</td>
+                <td className="mono">{cWrite ? cWrite.toLocaleString() : '-'}</td>
+                <td className="mono">{hitRate}</td>
+              </tr>
+            )
+          })}
         </tbody>
       </table>
     </div>
@@ -2943,7 +2959,14 @@ function GatewayPage({ status }: { status: StatusResponse }) {
       <div className="row-list">
         <div className="row">
           <span className="row-sub">Status</span>
-          <span>{status.gateway.running ? `● Running on 127.0.0.1:${status.gateway.port} (pid ${h?.pid ?? '-'})` : '○ Stopped'}</span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <span className={`dot ${status.gateway.running ? 'ok' : 'err'}`} />
+            <span>
+              {status.gateway.running
+                ? `Running on 127.0.0.1:${status.gateway.port} (pid ${h?.pid ?? '-'})`
+                : 'Stopped'}
+            </span>
+          </span>
         </div>
         {h && (
           <div className="row">

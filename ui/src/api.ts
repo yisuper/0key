@@ -36,6 +36,8 @@ export interface AgentItem {
   name: string
   type: string
   config_path?: string
+  config_path_display?: string
+  config_dir?: string
   profile?: string
   source?: string
   managed: boolean

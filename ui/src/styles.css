@@ -367,6 +367,14 @@ html, body, #root {
   flex-shrink: 0;
 }
 
+.agent-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
 .row-left {
   display: flex;
   align-items: center;

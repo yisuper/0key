@@ -233,15 +233,15 @@ func checkClaude(rep *Report, a *store.AgentConfig, env Env) {
 		}
 	}
 
-	// Project-level overrides
-	if env.Cwd != "" {
+	// Project-level overrides (skip when cwd/.claude is the user's own config dir, e.g. cwd == $HOME)
+	if env.Cwd != "" && !sameDir(filepath.Join(env.Cwd, ".claude"), configDirOf(a.ConfigPath)) {
 		for _, rel := range []string{".claude/settings.local.json", ".claude/settings.json"} {
 			p := filepath.Join(env.Cwd, rel)
 			if fileExists(p) {
 				rep.Issues = append(rep.Issues, Issue{
 					Severity: SeverityWarning,
 					Code:     "claude_project_settings",
-					Message:  fmt.Sprintf("project config %s may override user settings.json", p),
+					Message:  fmt.Sprintf("project config %s may override user settings.json", shortenHome(p, env.HomeDir)),
 					Fix:      "verify it does not override env.ANTHROPIC_BASE_URL or model",
 				})
 			}
@@ -401,8 +401,8 @@ func checkPi(rep *Report, a *store.AgentConfig, env Env) {
 		}
 	}
 
-	// Check project .pi/settings.json
-	if env.Cwd != "" {
+	// Check project .pi/settings.json (skip if cwd/.pi is the same as agentDir)
+	if env.Cwd != "" && !sameDir(filepath.Join(env.Cwd, ".pi"), agentDir) {
 		projSettings := filepath.Join(env.Cwd, ".pi", "settings.json")
 		if b, err := os.ReadFile(projSettings); err == nil {
 			var doc map[string]any
@@ -411,7 +411,7 @@ func checkPi(rep *Report, a *store.AgentConfig, env Env) {
 					rep.Issues = append(rep.Issues, Issue{
 						Severity: SeverityWarning,
 						Code:     "pi_project_settings",
-						Message:  fmt.Sprintf("project %s sets defaultProvider and overrides global settings.json", projSettings),
+						Message:  fmt.Sprintf("project %s sets defaultProvider and overrides global settings.json", shortenHome(projSettings, env.HomeDir)),
 						Fix:      "remove defaultProvider/defaultModel from project .pi/settings.json if unintended",
 					})
 				}
@@ -579,6 +579,22 @@ func sameDir(a, b string) bool {
 		return filepath.Clean(a) == filepath.Clean(b)
 	}
 	return filepath.Clean(aa) == filepath.Clean(bb)
+}
+
+func shortenHome(path, homeDir string) string {
+	if path == "" || homeDir == "" {
+		return path
+	}
+	cleanHome := filepath.Clean(homeDir)
+	cleanPath := filepath.Clean(path)
+	if cleanPath == cleanHome {
+		return "~"
+	}
+	prefix := cleanHome + string(filepath.Separator)
+	if strings.HasPrefix(cleanPath, prefix) {
+		return "~" + string(filepath.Separator) + strings.TrimPrefix(cleanPath, prefix)
+	}
+	return path
 }
 
 func extractTOMLSection(src, name string) string {

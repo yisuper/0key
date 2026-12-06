@@ -396,10 +396,43 @@ func MergeScanned(d *store.Data, found []Discovered, getSecret func(ref string) 
 		if err != nil {
 			return report, fmt.Errorf("register scanned %s (%s): %w", item.Type, item.ConfigPath, err)
 		}
+		placeAgentAdjacently(d, cfg.ID, item.Type, item.ConfigDir)
 		matchedAgentIDs[cfg.ID] = true
 		report.Added = append(report.Added, cfg)
 	}
 	return report, nil
+}
+
+// placeAgentAdjacently moves the newly appended agent (with id) right after
+// the last existing agent sharing the same (type, configDir), or falling back
+// to the last agent of the same type, so same-type paths and same-path profiles
+// stay grouped by default without overriding later manual reordering.
+func placeAgentAdjacently(d *store.Data, id string, agentType store.AgentType, configDir string) {
+	n := len(d.Agents)
+	if n <= 1 || d.Agents[n-1].ID != id {
+		return
+	}
+	insertAfter := -1
+	sameTypeIdx := -1
+	for i := 0; i < n-1; i++ {
+		if d.Agents[i].Type != agentType {
+			continue
+		}
+		sameTypeIdx = i
+		existingDir := filepath.Dir(d.Agents[i].ConfigPath)
+		if d.Agents[i].ConfigPath == configDir || existingDir == configDir {
+			insertAfter = i
+		}
+	}
+	if insertAfter == -1 {
+		insertAfter = sameTypeIdx
+	}
+	if insertAfter == -1 || insertAfter == n-2 {
+		return
+	}
+	added := d.Agents[n-1]
+	copy(d.Agents[insertAfter+2:], d.Agents[insertAfter+1:n-1])
+	d.Agents[insertAfter+1] = added
 }
 
 const maxEvidenceBytes = 2 << 20 // 2 MiB

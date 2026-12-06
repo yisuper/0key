@@ -100,4 +100,18 @@ func TestDoctorDetectsConflicts(t *testing.T) {
 			t.Errorf("dsh issues missing %q: %+v", want, dshRep.Issues)
 		}
 	}
+
+	// Regression check: when Cwd == HomeDir, ~/.claude/settings.json must NOT be flagged as project config.
+	homeEnv := Env{
+		HomeDir:       home,
+		Cwd:           home,
+		LookupEnv:     func(string) (string, bool) { return "", false },
+		GatewayOnline: &online,
+	}
+	ccHomeRep := CheckAgent(nil, d, d.FindAgentByID(cc.ID), homeEnv)
+	for _, iss := range ccHomeRep.Issues {
+		if iss.Code == "claude_project_settings" {
+			t.Fatalf("unexpected false positive claude_project_settings when Cwd==HomeDir: %+v", iss)
+		}
+	}
 }

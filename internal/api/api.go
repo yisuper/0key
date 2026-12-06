@@ -1090,11 +1090,14 @@ func (s *Server) handleListAgents(w http.ResponseWriter, _ *http.Request) {
 	}
 	type agentView struct {
 		store.AgentConfig
+		ConfigPathDisplay   string           `json:"config_path_display,omitempty"`
+		ConfigDir           string           `json:"config_dir,omitempty"`
 		DefaultModelDisplay string           `json:"default_model_display,omitempty"`
 		AllowedProtocols    []store.Protocol `json:"allowed_protocols"`
 		GatewayKeyMasked    string           `json:"gateway_key_masked,omitempty"`
 		IssuesCount         int              `json:"issues_count"`
 	}
+	homeDir, _ := os.UserHomeDir()
 	gwOnline := s.gw != nil
 	if !gwOnline {
 		port := d.GatewayPort
@@ -1122,8 +1125,21 @@ func (s *Server) handleListAgents(w http.ResponseWriter, _ *http.Request) {
 			rep := doctor.CheckAgent(s.store, d, &a, doctor.Env{GatewayOnline: &gwOnline})
 			issues = len(rep.Issues)
 		}
+		cfgDir := ""
+		if a.ConfigPath != "" {
+			if fi, err := os.Stat(a.ConfigPath); err == nil && fi.IsDir() {
+				cfgDir = a.ConfigPath
+			} else {
+				cfgDir = a.ConfigPath
+				if idx := strings.LastIndexAny(a.ConfigPath, "/\\"); idx > 0 {
+					cfgDir = a.ConfigPath[:idx]
+				}
+			}
+		}
 		views = append(views, agentView{
 			AgentConfig:         a,
+			ConfigPathDisplay:   agents.ShortenHome(a.ConfigPath, homeDir),
+			ConfigDir:           agents.ShortenHome(cfgDir, homeDir),
 			DefaultModelDisplay: def,
 			AllowedProtocols:    a.Type.AllowedProtocols(),
 			GatewayKeyMasked:    masked,

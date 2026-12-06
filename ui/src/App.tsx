@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import iconClaudeCode from './assets/icons/claude-code.svg'
+import iconCodex from './assets/icons/codex.svg'
+import iconDsh from './assets/icons/dsh.svg'
+import iconOpenCode from './assets/icons/opencode.svg'
+import iconPi from './assets/icons/pi.svg'
 import {
   api,
   APIError,
@@ -17,6 +22,22 @@ type NavTab = 'agents' | 'providers' | 'activity' | 'gateway' | 'settings'
 
 const AGENT_TYPES = ['claude-code', 'codex', 'opencode', 'pi', 'dsh']
 const ALL_PROTOCOLS = ['anthropic', 'responses', 'chat']
+
+const AGENT_ICONS: Record<string, string> = {
+  'claude-code': iconClaudeCode,
+  codex: iconCodex,
+  opencode: iconOpenCode,
+  pi: iconPi,
+  dsh: iconDsh,
+}
+
+function AgentIcon({ type }: { type: string }) {
+  const src = AGENT_ICONS[type]
+  if (!src) {
+    return <span className="model-icon" style={{ width: 24, height: 24, fontSize: 11 }}>{type[0]?.toUpperCase() || 'A'}</span>
+  }
+  return <img className="agent-icon" src={src} alt={type} title={type} />
+}
 
 interface CopiedModelMeta {
   fromName: string
@@ -483,6 +504,30 @@ function AgentsPage({
   const visible = agents.filter((a) => !a.hidden)
   const hidden = agents.filter((a) => a.hidden)
 
+  // Show path only when the same agent type has multiple distinct config directories.
+  // Show profile only when the same (type, config_dir) has multiple profiles.
+  const dirsByType = useMemo(() => {
+    const m = new Map<string, Set<string>>()
+    for (const a of visible) {
+      const dir = a.config_dir || a.config_path_display || a.config_path || ''
+      if (!dir) continue
+      if (!m.has(a.type)) m.set(a.type, new Set())
+      m.get(a.type)!.add(dir)
+    }
+    return m
+  }, [visible])
+
+  const profilesByTypeDir = useMemo(() => {
+    const m = new Map<string, Set<string>>()
+    for (const a of visible) {
+      if (!a.profile) continue
+      const key = `${a.type}::${a.config_dir || a.config_path || ''}`
+      if (!m.has(key)) m.set(key, new Set())
+      m.get(key)!.add(a.profile)
+    }
+    return m
+  }, [visible])
+
   const handleScan = async () => {
     try {
       await api.scanAgents()
@@ -536,28 +581,31 @@ function AgentsPage({
 
   const onAgentContextMenu = (e: React.MouseEvent, a: AgentItem) => {
     e.preventDefault()
-    onOpenCtxMenu({
-      x: e.clientX,
-      y: e.clientY,
-      items: [
-        {
-          label: 'Copy agent config',
-          onClick: () => onCopyAgent(a),
+    const items: CtxMenuState['items'] = [
+      {
+        label: 'Copy agent config',
+        onClick: () => onCopyAgent(a),
+      },
+      {
+        label: copiedAgent ? `Paste & merge from ${copiedAgent.name}` : 'Paste & merge config',
+        disabled: !copiedAgent || copiedAgent.id === a.id,
+        onClick: async () => {
+          if (!copiedAgent) return
+          try {
+            const res = await api.mergeModels(a.id, copiedAgent.id)
+            onNotify(`Merged ${res.added} model(s) into ${a.name}`, res.apply_result?.backup_id)
+            onRefresh()
+          } catch (err) { onError(err) }
         },
-        {
-          label: copiedAgent ? `Paste & merge from ${copiedAgent.name}` : 'Paste & merge config',
-          disabled: !copiedAgent || copiedAgent.id === a.id,
-          onClick: async () => {
-            if (!copiedAgent) return
-            try {
-              const res = await api.mergeModels(a.id, copiedAgent.id)
-              onNotify(`Merged ${res.added} model(s) into ${a.name}`, res.apply_result?.backup_id)
-              onRefresh()
-            } catch (err) { onError(err) }
-          },
-        },
-      ],
-    })
+      },
+    ]
+    if (a.source !== 'manual') {
+      items.push({
+        label: 'Hide',
+        onClick: () => toggleHidden(a),
+      })
+    }
+    onOpenCtxMenu({ x: e.clientX, y: e.clientY, items })
   }
 
   return (
@@ -587,48 +635,51 @@ function AgentsPage({
         {visible.length === 0 && (
           <div className="row"><span className="row-sub">No agents yet. Click Scan or + Add.</span></div>
         )}
-        {visible.map((a, idx) => (
-          <div
-            key={a.id}
-            className={`row clickable ${overIdx === idx ? 'drag-over' : ''}`}
-            draggable
-            onDragStart={() => setDragIdx(idx)}
-            onDragOver={(e) => { e.preventDefault(); setOverIdx(idx) }}
-            onDragLeave={() => setOverIdx(null)}
-            onDrop={() => handleDrop(idx)}
-            onContextMenu={(e) => onAgentContextMenu(e, a)}
-            onClick={() => onSelect(a.id)}
-          >
-            <div className="row-left">
-              <span className="drag-handle" title="Drag to reorder" onClick={(e) => e.stopPropagation()}>⋮⋮</span>
-              <div className="row-main">
-                <div className="row-title">
-                  <span>{a.name}{a.profile ? ` / ${a.profile}` : ''}</span>
-                  <span className="badge">{a.type}</span>
-                  {a.managed && a.issues_count === 0 && <span className="badge ok">Active</span>}
-                  {a.managed && a.issues_count > 0 && (
-                    <span className="badge warn">
-                      ⚠ {a.issues_count} {a.issues_count === 1 ? 'issue' : 'issues'}
-                    </span>
-                  )}
-                  {!a.managed && <span className="badge">Unmanaged</span>}
-                </div>
-                <div className="row-sub">
-                  {a.default_model_display ? `Default: ${a.default_model_display}` : 'No default model'}
-                  {a.config_path ? ` · ${a.config_path}` : ' · Manual config'}
+        {visible.map((a, idx) => {
+          const showPath = (dirsByType.get(a.type)?.size || 0) > 1
+          const profKey = `${a.type}::${a.config_dir || a.config_path || ''}`
+          const showProfile = Boolean(a.profile) && (profilesByTypeDir.get(profKey)?.size || 0) > 1
+          const pathDisplay = a.config_path_display || a.config_path || ''
+          return (
+            <div
+              key={a.id}
+              className={`row clickable ${overIdx === idx ? 'drag-over' : ''}`}
+              draggable
+              onDragStart={() => setDragIdx(idx)}
+              onDragOver={(e) => { e.preventDefault(); setOverIdx(idx) }}
+              onDragLeave={() => setOverIdx(null)}
+              onDrop={() => handleDrop(idx)}
+              onContextMenu={(e) => onAgentContextMenu(e, a)}
+              onClick={() => onSelect(a.id)}
+            >
+              <div className="row-left">
+                <span className="drag-handle" title="Drag to reorder" onClick={(e) => e.stopPropagation()}>⋮⋮</span>
+                <AgentIcon type={a.type} />
+                <div className="row-main">
+                  <div className="row-title">
+                    <span>{a.name}{showProfile ? ` / ${a.profile}` : ''}</span>
+                    {a.managed && a.issues_count === 0 && <span className="badge ok">Active</span>}
+                    {a.managed && a.issues_count > 0 && (
+                      <span className="badge warn">
+                        ⚠ {a.issues_count} {a.issues_count === 1 ? 'issue' : 'issues'}
+                      </span>
+                    )}
+                    {!a.managed && <span className="badge">Unmanaged</span>}
+                  </div>
+                  <div className="row-sub">
+                    {a.default_model_display ? `Default: ${a.default_model_display}` : 'No default model'}
+                    {showPath && pathDisplay ? ` · ${pathDisplay}` : ''}
+                  </div>
                 </div>
               </div>
+              <div className="row-actions" onClick={(e) => e.stopPropagation()}>
+                <button className="btn" onClick={() => toggleManaged(a)}>
+                  {a.managed ? 'Disable' : 'Manage'}
+                </button>
+              </div>
             </div>
-            <div className="row-actions" onClick={(e) => e.stopPropagation()}>
-              <button className="btn" onClick={() => toggleManaged(a)}>
-                {a.managed ? 'Disable' : 'Manage'}
-              </button>
-              {a.source !== 'manual' && (
-                <button className="btn" onClick={() => toggleHidden(a)}>Hide</button>
-              )}
-            </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
 
       {hidden.length > 0 && (
@@ -640,8 +691,11 @@ function AgentsPage({
             <div className="row-list" style={{ marginTop: 8 }}>
               {hidden.map((a) => (
                 <div key={a.id} className="row">
-                  <div className="row-main">
-                    <div className="row-title">{a.name} <span className="badge">{a.type}</span></div>
+                  <div className="row-left">
+                    <AgentIcon type={a.type} />
+                    <div className="row-main">
+                      <div className="row-title">{a.name}</div>
+                    </div>
                   </div>
                   <button className="btn" onClick={() => toggleHidden(a)}>Restore</button>
                 </div>
@@ -677,7 +731,7 @@ function AgentDetailPage({
 }) {
   const [doctor, setDoctor] = useState<DoctorReport | null>(null)
   const [search, setSearch] = useState('')
-  const [configPath, setConfigPath] = useState(agent?.config_path || '')
+  const [configPath, setConfigPath] = useState(agent?.config_path_display || agent?.config_path || '')
   const [revealedKey, setRevealedKey] = useState<string | null>(null)
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null)
   const [showHiddenModels, setShowHiddenModels] = useState(false)
@@ -687,7 +741,7 @@ function AgentDetailPage({
   const [testingKey, setTestingKey] = useState<string | null>(null)
 
   useEffect(() => {
-    setConfigPath(agent?.config_path || '')
+    setConfigPath(agent?.config_path_display || agent?.config_path || '')
     setRevealedKey(null)
     if (agent) {
       api.doctorAgent(agent.id).then(setDoctor).catch(() => {})
@@ -835,8 +889,8 @@ function AgentDetailPage({
       <div className="header">
         <div className="breadcrumb">
           <button className="btn ghost" onClick={onBack}>‹ Agents</button>
+          <AgentIcon type={agent.type} />
           <h1>{agent.name}{agent.profile ? ` / ${agent.profile}` : ''}</h1>
-          <span className="badge">{agent.type}</span>
         </div>
       </div>
 

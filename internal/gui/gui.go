@@ -16,6 +16,9 @@ import (
 	"github.com/agent-0key/agent-0key/internal/uiassets"
 )
 
+// Supported reports whether this binary includes the desktop GUI.
+const Supported = true
+
 type desktopHost struct{}
 
 func (desktopHost) IsDesktop() bool       { return true }

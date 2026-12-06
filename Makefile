@@ -24,13 +24,15 @@ endif
 
 OUT_GUI := $(DIST_DIR)/agent-0key-$(GOOS)-$(GOARCH)$(EXE)
 OUT_NOGUI := $(DIST_DIR)/agent-0key-$(GOOS)-$(GOARCH)-nogui$(EXE)
+OUT_APP := $(DIST_DIR)/agent-0key-$(GOOS)-$(GOARCH).app
 
-.PHONY: help ui build build-nogui cross-nogui test install clean
+.PHONY: help ui build build-nogui cross-nogui macos-app test install clean
 
 help:
 	@echo "Targets:"
 	@echo "  make ui           Build shared React/Vite frontend into internal/uiassets/dist"
 	@echo "  make build        Build full binary (CLI/TUI/Gateway/WebUI/GUI) -> $(OUT_GUI)"
+	@echo "  make macos-app    Build double-clickable macOS .app bundle      -> $(OUT_APP)"
 	@echo "  make build-nogui  Build pure-Go headless binary (no CGO)       -> $(OUT_NOGUI)"
 	@echo "  make cross-nogui  Cross-compile nogui binaries for macOS/Linux/Windows into $(DIST_DIR)/"
 	@echo "  make test         Run Go test suite (both GUI and nogui builds)"
@@ -44,6 +46,30 @@ build:
 	@mkdir -p $(DIST_DIR)
 	$(GO) build $(GUI_TAGS) $(BUILD_FLAGS) -o $(OUT_GUI) ./cmd/agent-0key
 	@echo "Built $(OUT_GUI)"
+
+macos-app: build
+	@if [ "$(GOOS)" != "darwin" ]; then echo "macos-app must be run on macOS (current GOOS=$(GOOS))"; exit 1; fi
+	@rm -rf $(OUT_APP)
+	@mkdir -p $(OUT_APP)/Contents/MacOS $(OUT_APP)/Contents/Resources
+	@cp $(OUT_GUI) $(OUT_APP)/Contents/MacOS/agent-0key
+	@chmod +x $(OUT_APP)/Contents/MacOS/agent-0key
+	@printf '%s\n' \
+		'<?xml version="1.0" encoding="UTF-8"?>' \
+		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+		'<plist version="1.0">' \
+		'<dict>' \
+		'  <key>CFBundleName</key><string>agent-0key</string>' \
+		'  <key>CFBundleDisplayName</key><string>agent-0key</string>' \
+		'  <key>CFBundleIdentifier</key><string>dev.agent-0key.app</string>' \
+		'  <key>CFBundleVersion</key><string>$(VERSION)</string>' \
+		'  <key>CFBundleShortVersionString</key><string>$(VERSION)</string>' \
+		'  <key>CFBundleExecutable</key><string>agent-0key</string>' \
+		'  <key>CFBundlePackageType</key><string>APPL</string>' \
+		'  <key>LSMinimumSystemVersion</key><string>13.0</string>' \
+		'  <key>NSHighResolutionCapable</key><true/>' \
+		'</dict>' \
+		'</plist>' > $(OUT_APP)/Contents/Info.plist
+	@echo "Built $(OUT_APP) (double-click in Finder to launch GUI without Terminal)"
 
 build-nogui:
 	@mkdir -p $(DIST_DIR)

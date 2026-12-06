@@ -81,6 +81,30 @@ jobs:
           go build $TAGS -trimpath -buildvcs=false \
             -ldflags "-s -w -buildid= -X main.version=${VERSION}" \
             -o "$OUT" ./cmd/agent-0key
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            APP="dist/agent-0key.app"
+            mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+            cp "$OUT" "$APP/Contents/MacOS/agent-0key"
+            cat > "$APP/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>agent-0key</string>
+            <key>CFBundleDisplayName</key><string>agent-0key</string>
+            <key>CFBundleIdentifier</key><string>dev.agent-0key.app</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+            <key>CFBundleExecutable</key><string>agent-0key</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>LSMinimumSystemVersion</key><string>13.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          EOF
+            ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/agent-0key-${{ matrix.os_name }}-${{ matrix.arch }}.app.zip"
+            rm -rf "$APP"
+          fi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

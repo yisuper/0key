@@ -4,21 +4,46 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/agent-0key/agent-0key/internal/gui"
 	"github.com/agent-0key/agent-0key/internal/store"
 )
 
 var jsonOutput bool
 
 func Main(version string) {
+	// Strip macOS Finder's -psn_* process serial number argument when launched as a .app bundle.
+	if len(os.Args) > 1 {
+		cleaned := make([]string, 0, len(os.Args))
+		cleaned = append(cleaned, os.Args[0])
+		for _, a := range os.Args[1:] {
+			if strings.HasPrefix(a, "-psn_") {
+				continue
+			}
+			cleaned = append(cleaned, a)
+		}
+		os.Args = cleaned
+	}
+
 	root := &cobra.Command{
 		Use:           "agent-0key",
 		Short:         "Manage LLM API keys and configure agents",
 		Version:       version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if gui.Supported {
+				s, err := store.Open()
+				if err != nil {
+					return err
+				}
+				return gui.Run(s)
+			}
+			return cmd.Help()
+		},
 	}
 	root.PersistentFlags().BoolVar(&jsonOutput, "json", false, "output JSON")
 	root.AddCommand(statusCmd(), guiCmd(), tuiCmd(), webCmd(), providerCmd(), keyCmd(), agentCmd(), historyCmd(), gatewayCmd(), tokenCmd())

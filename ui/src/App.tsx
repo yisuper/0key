@@ -194,6 +194,7 @@ export default function App() {
   const [selAgentId, setSelAgentId] = useState<string | null>(null)
   const [selProvId, setSelProvId] = useState<string | null>(null)
   const [selKeyId, setSelKeyId] = useState<string | null>(null)
+  const [autoTestKeyId, setAutoTestKeyId] = useState<string | null>(null)
 
   // In-app clipboard for right-click Copy/Paste
   const [copiedAgent, setCopiedAgent] = useState<{ id: string; name: string } | null>(null)
@@ -477,6 +478,10 @@ export default function App() {
             allowKeys={allowKeys}
             onBack={() => setSelProvId(null)}
             onSelectKey={setSelKeyId}
+            onSelectKeyAndTest={(kid) => {
+              setAutoTestKeyId(kid)
+              setSelKeyId(kid)
+            }}
             onOpenCtxMenu={setCtxMenu}
             onOpenRename={setRenameModal}
             onRefresh={loadAll}
@@ -488,6 +493,8 @@ export default function App() {
           <KeyDetailPage
             provider={providers.find((p) => p.id === selProvId) || null}
             keyId={selKeyId}
+            autoTest={autoTestKeyId === selKeyId}
+            onAutoTestStarted={() => setAutoTestKeyId(null)}
             allowKeys={allowKeys}
             onBack={() => setSelKeyId(null)}
             onEditModel={setEditingModel}
@@ -1512,6 +1519,7 @@ function ProviderDetailPage({
   allowKeys,
   onBack,
   onSelectKey,
+  onSelectKeyAndTest,
   onOpenCtxMenu,
   onOpenRename,
   onRefresh,
@@ -1522,6 +1530,7 @@ function ProviderDetailPage({
   allowKeys: boolean
   onBack: () => void
   onSelectKey: (id: string) => void
+  onSelectKeyAndTest: (id: string) => void
   onOpenCtxMenu: (m: CtxMenuState) => void
   onOpenRename: (m: RenameModalState) => void
   onRefresh: () => void
@@ -1533,6 +1542,7 @@ function ProviderDetailPage({
   const [group, setGroup] = useState('')
   const [secret, setSecret] = useState('')
   const [saving, setSaving] = useState(false)
+  const [testPromptKey, setTestPromptKey] = useState<{ id: string; name: string; modelCount: number } | null>(null)
   const [showDisabledKeys, setShowDisabledKeys] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [syncErrors, setSyncErrors] = useState<string[]>([])
@@ -1624,6 +1634,9 @@ function ProviderDetailPage({
         onNotify(`Added key (model sync failed: ${res.sync_error})`)
       } else {
         onNotify(`Added key & synced ${res.key.models.length} models`)
+        if (res.key.models.length > 0) {
+          setTestPromptKey({ id: res.key.id, name: res.key.name, modelCount: res.key.models.length })
+        }
       }
       onRefresh()
     } catch (err) {
@@ -1816,6 +1829,35 @@ function ProviderDetailPage({
       <div className="section">
         <button className="btn danger" onClick={handleDelete}>Delete Provider</button>
       </div>
+
+      {testPromptKey && (
+        <div className="modal-backdrop" onClick={() => setTestPromptKey(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>Test Models?</h2>
+            <p style={{ margin: 0 }}>
+              Synced {testPromptKey.modelCount} {testPromptKey.modelCount === 1 ? 'model' : 'models'} for <strong>{testPromptKey.name}</strong>.
+              We recommend testing availability now so unavailable models can be disabled.
+            </p>
+            <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>
+              Note: Testing sends a minimal request to each model and consumes a very small amount of tokens.
+            </p>
+            <div className="modal-footer">
+              <button type="button" className="btn" onClick={() => setTestPromptKey(null)}>Later</button>
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => {
+                  const id = testPromptKey.id
+                  setTestPromptKey(null)
+                  onSelectKeyAndTest(id)
+                }}
+              >
+                Test All
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -1823,6 +1865,8 @@ function ProviderDetailPage({
 function KeyDetailPage({
   provider,
   keyId,
+  autoTest,
+  onAutoTestStarted,
   allowKeys,
   onBack,
   onEditModel,
@@ -1834,6 +1878,8 @@ function KeyDetailPage({
 }: {
   provider: ProviderItem | null
   keyId: string
+  autoTest?: boolean
+  onAutoTestStarted?: () => void
   allowKeys: boolean
   onBack: () => void
   onEditModel: (m: EditingModelState) => void
@@ -1855,11 +1901,16 @@ function KeyDetailPage({
   const [disablingFailed, setDisablingFailed] = useState(false)
   const key = provider?.keys.find((k) => k.id === keyId)
 
-  // Auto-sync models when opening a key page.
+  // Auto-sync models when opening a key page (skip if arriving directly from Add Key -> Test All).
   useEffect(() => {
     if (!keyId) return
     let cancelled = false
     setSecret(null)
+    if (autoTest && key && key.models.length > 0) {
+      onAutoTestStarted?.()
+      void runTestAll(key.models)
+      return
+    }
     setSyncing(true)
     setSyncError(null)
     api.syncKey(keyId)
@@ -1873,7 +1924,7 @@ function KeyDetailPage({
         if (!cancelled) setSyncing(false)
       })
     return () => { cancelled = true }
-  }, [keyId])
+  }, [keyId, autoTest])
 
   if (!provider || !key) return null
 
@@ -1922,8 +1973,8 @@ function KeyDetailPage({
     }
   }
 
-  const runTestAll = async () => {
-    const targets = filtered
+  const runTestAll = async (overrideTargets?: ModelItem[]) => {
+    const targets = overrideTargets || filtered
     if (targets.length === 0) return
     setTestingAll(true)
     setTestAllResults(targets.map((m) => ({ modelId: m.id, status: 'pending' })))
@@ -2045,7 +2096,7 @@ function KeyDetailPage({
           <button className="btn" onClick={() => bulk(false)}>Select None</button>
         </div>
         <div className="row-actions">
-          <button className="btn" onClick={runTestAll} disabled={testingAll || filtered.length === 0}>
+          <button className="btn" onClick={() => runTestAll()} disabled={testingAll || filtered.length === 0}>
             {testingAll ? 'Testing...' : 'Test All'}
           </button>
           <input className="input" placeholder="Search models..." value={search} onChange={(e) => setSearch(e.target.value)} />

@@ -26,6 +26,11 @@ type NavTab = 'agents' | 'providers' | 'activity' | 'backup' | 'gateway' | 'sett
 const AGENT_TYPES = ['claude-code', 'codex', 'opencode', 'pi', 'dsh']
 const ALL_PROTOCOLS = ['anthropic', 'responses', 'chat']
 const ICON_COLORS = ['#1d1d1f', '#0071e3', '#34c759', '#ff9500', '#ff3b30', '#af52de', '#5856d6', '#00a3a3']
+const NO_AUTO_CAP = {
+  autoCapitalize: 'none',
+  autoCorrect: 'off',
+  spellCheck: false,
+} as const
 
 interface FriendlyError {
   summary: string
@@ -228,6 +233,7 @@ function InlineEditable({
   if (editing) {
     return (
       <input
+        {...NO_AUTO_CAP}
         className={variant === 'title' ? 'inline-input-title' : 'inline-input-badge'}
         value={draft}
         placeholder={placeholder}
@@ -485,6 +491,7 @@ export default function App() {
             Enter the access key shown in your terminal to open WebUI. Only use WebUI on a trusted network.
           </p>
           <input
+            {...NO_AUTO_CAP}
             className="input"
             type="password"
             placeholder="Access key"
@@ -1069,11 +1076,11 @@ function AgentsPage({
             </div>
             <div className="field-group">
               <div className="field-label"><span>Name</span></div>
-              <input className="input" placeholder={newType} value={newName} onChange={(e) => setNewName(e.target.value)} autoFocus />
+              <input {...NO_AUTO_CAP} className="input" placeholder={newType} value={newName} onChange={(e) => setNewName(e.target.value)} autoFocus />
             </div>
             <div className="field-group">
               <div className="field-label"><span>Config File Path (optional)</span></div>
-              <input className="input mono" placeholder="Leave empty to manage config manually" value={newPath} onChange={(e) => setNewPath(e.target.value)} />
+              <input {...NO_AUTO_CAP} className="input mono" placeholder="Leave empty to manage config manually" value={newPath} onChange={(e) => setNewPath(e.target.value)} />
             </div>
             <div className="modal-footer">
               <button type="button" className="btn" onClick={() => setAdding(false)}>Cancel</button>
@@ -1400,7 +1407,7 @@ function AgentDetailPage({
       <div className="section" style={{ marginTop: 0 }}>
         <div className="header" style={{ marginBottom: 10 }}>
           <h3 className="section-title" style={{ margin: 0 }}>Select Models</h3>
-          <input className="input" placeholder="Search models..." value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input {...NO_AUTO_CAP} className="input" placeholder="Search models..." value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
 
         <div className="row-list">
@@ -1535,6 +1542,7 @@ function AgentDetailPage({
               <h3 className="section-title" style={{ margin: 0 }}>Config File Path</h3>
               <div className="form-row">
                 <input
+                  {...NO_AUTO_CAP}
                   className="input mono"
                   style={{ flex: 1 }}
                   placeholder="Leave empty to manage config manually"
@@ -1695,11 +1703,11 @@ function ProvidersPage({
             <h2>Add Provider</h2>
             <div className="field-group">
               <div className="field-label"><span>Domain or URL</span></div>
-              <input className="input" placeholder="e.g. ai.example.com" value={url} onChange={(e) => setUrl(e.target.value)} required autoFocus />
+              <input {...NO_AUTO_CAP} className="input" placeholder="e.g. ai.example.com" value={url} onChange={(e) => setUrl(e.target.value)} required autoFocus />
             </div>
             <div className="field-group">
               <div className="field-label"><span>Name (optional, defaults to domain)</span></div>
-              <input className="input" placeholder="Optional" value={name} onChange={(e) => setName(e.target.value)} />
+              <input {...NO_AUTO_CAP} className="input" placeholder="Optional" value={name} onChange={(e) => setName(e.target.value)} />
             </div>
             <div className="modal-footer">
               <button type="button" className="btn" onClick={() => setAdding(false)}>Cancel</button>
@@ -2045,15 +2053,15 @@ function ProviderDetailPage({
             <h2>Add Key</h2>
             <div className="field-group">
               <div className="field-label"><span>Key Name</span></div>
-              <input className="input" placeholder="e.g. claude" value={name} onChange={(e) => setName(e.target.value)} required autoFocus />
+              <input {...NO_AUTO_CAP} className="input" placeholder="e.g. claude" value={name} onChange={(e) => setName(e.target.value)} required autoFocus />
             </div>
             <div className="field-group">
               <div className="field-label"><span>Group (optional)</span></div>
-              <input className="input" placeholder="e.g. claude" value={group} onChange={(e) => setGroup(e.target.value)} />
+              <input {...NO_AUTO_CAP} className="input" placeholder="e.g. claude" value={group} onChange={(e) => setGroup(e.target.value)} />
             </div>
             <div className="field-group">
               <div className="field-label"><span>API Key</span></div>
-              <input className="input mono" type="password" placeholder="sk-..." value={secret} onChange={(e) => setSecret(e.target.value)} required />
+              <input {...NO_AUTO_CAP} className="input mono" type="password" placeholder="sk-..." value={secret} onChange={(e) => setSecret(e.target.value)} required />
             </div>
             {!allowKeys && (
               <div className="row-sub">Requires desktop GUI or `agent-0key web --allow-key-access`.</div>
@@ -2446,7 +2454,7 @@ function KeyDetailPage({
           <button className="btn" onClick={() => runTestAll()} disabled={testingAll || filtered.length === 0}>
             {testingAll ? 'Testing...' : 'Test All'}
           </button>
-          <input className="input" placeholder="Search models..." value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input {...NO_AUTO_CAP} className="input" placeholder="Search models..." value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
       </div>
 
@@ -2650,7 +2658,7 @@ function ModelMetaModal({
             <span>Input Modalities (comma-separated)</span>
             <span className="badge">{overrides.input ? 'Custom' : 'models.dev'}</span>
           </div>
-          <input className="input mono" value={inputText} onChange={(e) => setInputText(e.target.value)} />
+          <input {...NO_AUTO_CAP} className="input mono" value={inputText} onChange={(e) => setInputText(e.target.value)} />
         </div>
 
         <div className="field-group">
@@ -2726,12 +2734,12 @@ function RenameModal({
         <h2>{state.title}</h2>
         <div className="field-group">
           <div className="field-label"><span>Name</span></div>
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} required autoFocus />
+          <input {...NO_AUTO_CAP} className="input" value={name} onChange={(e) => setName(e.target.value)} required autoFocus />
         </div>
         {state.withGroup && (
           <div className="field-group">
             <div className="field-label"><span>Group (optional)</span></div>
-            <input className="input" value={group} placeholder="e.g. claude" onChange={(e) => setGroup(e.target.value)} />
+            <input {...NO_AUTO_CAP} className="input" value={group} placeholder="e.g. claude" onChange={(e) => setGroup(e.target.value)} />
           </div>
         )}
         <div className="modal-footer">
@@ -2818,6 +2826,7 @@ function ProviderIconModal({
           <div className="field-label"><span>Letter &amp; Color</span></div>
           <div className="form-row">
             <input
+              {...NO_AUTO_CAP}
               className="input"
               style={{ width: 64, textAlign: 'center' }}
               maxLength={2}
@@ -3039,7 +3048,7 @@ function SettingsPage({
             <div className="row-sub">Local port for the LLM pass-through gateway</div>
           </div>
           <div className="row-actions">
-            <input className="input mono" style={{ width: 90 }} value={port} onChange={(e) => setPort(e.target.value)} />
+            <input {...NO_AUTO_CAP} className="input mono" style={{ width: 90 }} value={port} onChange={(e) => setPort(e.target.value)} />
             <button className="btn" onClick={() => update({ gateway_port: Number(port) })}>Save</button>
           </div>
         </div>

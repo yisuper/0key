@@ -937,14 +937,16 @@ function AgentDetailPage({
         }
       }
     }
-    // Order assigned models first in their saved order, followed by remaining compatible models.
-    const orderMap = new Map<string, number>()
-    ;(agent.models || []).forEach((r, i) => orderMap.set(`${r.key_id}/${r.model_id}`, i))
-    list.sort((a, b) => {
-      const ia = orderMap.has(a.uid) ? orderMap.get(a.uid)! : Number.MAX_SAFE_INTEGER
-      const ib = orderMap.has(b.uid) ? orderMap.get(b.uid)! : Number.MAX_SAFE_INTEGER
-      return ia - ib
-    })
+    // Keep natural provider/key/model order unless the user explicitly reordered via drag-and-drop.
+    if (agent.model_order && agent.model_order.length > 0) {
+      const orderMap = new Map<string, number>()
+      agent.model_order.forEach((r, i) => orderMap.set(`${r.key_id}/${r.model_id}`, i))
+      list.sort((a, b) => {
+        const ia = orderMap.has(a.uid) ? orderMap.get(a.uid)! : Number.MAX_SAFE_INTEGER
+        const ib = orderMap.has(b.uid) ? orderMap.get(b.uid)! : Number.MAX_SAFE_INTEGER
+        return ia - ib
+      })
+    }
     return list
   }, [agent, providers])
 
@@ -1010,7 +1012,7 @@ function AgentDetailPage({
     setDragIdx(null)
     setOverIdx(null)
     try {
-      await api.updateAgent(agent.id, { models: reordered.map((m) => m.ref) })
+      await api.updateAgent(agent.id, { model_order: reordered.map((m) => m.ref) })
       onRefresh()
     } catch (e) { onError(e) }
   }

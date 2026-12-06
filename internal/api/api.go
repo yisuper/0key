@@ -1374,6 +1374,7 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 		Managed      *bool                      `json:"managed"`
 		Hidden       *bool                      `json:"hidden"`
 		Models       *[]store.ModelRef          `json:"models"`
+		ModelOrder   *[]store.ModelRef          `json:"model_order"`
 		HiddenModels *[]store.ModelRef          `json:"hidden_models"`
 		DefaultModel *store.ModelRef            `json:"default_model"`
 		ClearDefault bool                       `json:"clear_default"`
@@ -1449,6 +1450,9 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 				a.DefaultModel = nil
 			}
 		}
+	}
+	if body.ModelOrder != nil {
+		d.FindAgentByID(a.ID).ModelOrder = *body.ModelOrder
 	}
 	if body.HiddenModels != nil {
 		cur := d.FindAgentByID(a.ID)

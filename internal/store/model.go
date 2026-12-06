@@ -170,6 +170,7 @@ type AgentConfig struct {
 	GatewayKeyRef string              `json:"gateway_key_ref,omitempty"`
 	DefaultModel  *ModelRef           `json:"default_model,omitempty"`
 	Models        []ModelRef          `json:"models,omitempty"`
+	ModelOrder    []ModelRef          `json:"model_order,omitempty"`
 	HiddenModels  []ModelRef          `json:"hidden_models,omitempty"`
 	TierMap       map[string]ModelRef `json:"tier_map,omitempty"`
 }

@@ -85,15 +85,32 @@ jobs:
             APP="dist/0key.app"
             mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
             cp "$OUT" "$APP/Contents/MacOS/0key"
-            ICONSET="dist/AppIcon.iconset"
-            rm -rf "$ICONSET" && mkdir -p "$ICONSET"
-            for sz in 16 32 128 256 512; do
-              sips -z "$sz" "$sz" internal/gui/icon.png --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
-              sz2=$((sz * 2))
-              sips -z "$sz2" "$sz2" internal/gui/icon.png --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
-            done
-            iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
-            rm -rf "$ICONSET"
+            if [ -d design/0key.icon ] && command -v xcrun >/dev/null 2>&1; then
+              ACTOOL_OUT="dist/actool"
+              rm -rf "$ACTOOL_OUT" && mkdir -p "$ACTOOL_OUT"
+              if xcrun actool design/0key.icon --compile "$ACTOOL_OUT" \
+                --platform macosx --minimum-deployment-target 13.0 \
+                --app-icon 0key \
+                --output-partial-info-plist "$ACTOOL_OUT/partial.plist" >/dev/null 2>&1 \
+                && [ -f "$ACTOOL_OUT/Assets.car" ]; then
+                cp "$ACTOOL_OUT/Assets.car" "$APP/Contents/Resources/Assets.car"
+                if [ -f "$ACTOOL_OUT/0key.icns" ]; then
+                  cp "$ACTOOL_OUT/0key.icns" "$APP/Contents/Resources/0key.icns"
+                fi
+              fi
+              rm -rf "$ACTOOL_OUT"
+            fi
+            if [ ! -f "$APP/Contents/Resources/0key.icns" ]; then
+              ICONSET="dist/0key.iconset"
+              rm -rf "$ICONSET" && mkdir -p "$ICONSET"
+              for sz in 16 32 128 256 512; do
+                sips -z "$sz" "$sz" internal/gui/icon.png --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
+                sz2=$((sz * 2))
+                sips -z "$sz2" "$sz2" internal/gui/icon.png --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
+              done
+              iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/0key.icns"
+              rm -rf "$ICONSET"
+            fi
             cat > "$APP/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -105,7 +122,8 @@ jobs:
             <key>CFBundleVersion</key><string>${VERSION}</string>
             <key>CFBundleShortVersionString</key><string>${VERSION}</string>
             <key>CFBundleExecutable</key><string>0key</string>
-            <key>CFBundleIconFile</key><string>AppIcon.icns</string>
+            <key>CFBundleIconName</key><string>0key</string>
+            <key>CFBundleIconFile</key><string>0key.icns</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>LSMinimumSystemVersion</key><string>13.0</string>
             <key>NSHighResolutionCapable</key><true/>

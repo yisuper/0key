@@ -3,10 +3,16 @@
 package gui
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"fmt"
+	"image"
+	"image/draw"
+	"image/png"
 	"net/http"
+	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -27,6 +33,46 @@ const Supported = true
 
 //go:embed icon.png
 var appIcon []byte
+
+// hasMacBundleIcon reports whether this process is running from a macOS .app
+// bundle that ships its own icon (Assets.car / .icns). Returning true avoids
+// overwriting the bundle's native macOS Dock icon with the raw runtime PNG.
+func hasMacBundleIcon() bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	resDir := filepath.Join(filepath.Dir(exe), "..", "Resources")
+	for _, name := range []string{"Assets.car", "0key.icns", "AppIcon.icns"} {
+		if _, err := os.Stat(filepath.Join(resDir, name)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// paddedTrayIcon adds transparent margin around a PNG so the glyph matches
+// native macOS menu bar icon proportions (~16pt glyph inside 22pt status bar).
+func paddedTrayIcon(src []byte, marginRatio float64) []byte {
+	img, err := png.Decode(bytes.NewReader(src))
+	if err != nil {
+		return src
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	padX := int(float64(w) * marginRatio)
+	padY := int(float64(h) * marginRatio)
+	dst := image.NewNRGBA(image.Rect(0, 0, w+2*padX, h+2*padY))
+	draw.Draw(dst, image.Rect(padX, padY, padX+w, padY+h), img, b.Min, draw.Src)
+	var out bytes.Buffer
+	if err := png.Encode(&out, dst); err != nil {
+		return src
+	}
+	return out.Bytes()
+}
 
 type desktopHost struct {
 	app            *application.App
@@ -207,10 +253,15 @@ func Run(s *store.Store) error {
 	mux.Handle("/0key/api/", desktopAPI.Handler())
 	mux.Handle("/", uiassets.FileServer())
 
+	var runtimeAppIcon []byte
+	if !hasMacBundleIcon() {
+		runtimeAppIcon = appIcon
+	}
+
 	app := application.New(application.Options{
 		Name:        "0key",
 		Description: "Manage LLM API keys and configure agents",
-		Icon:        appIcon,
+		Icon:        runtimeAppIcon,
 		Assets: application.AssetOptions{
 			Handler: mux,
 		},
@@ -255,9 +306,9 @@ func Run(s *store.Store) error {
 		},
 	})
 	host.app = app
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" && len(runtimeAppIcon) > 0 {
 		app.Event.OnApplicationEvent(events.Mac.ApplicationDidFinishLaunching, func(_ *application.ApplicationEvent) {
-			app.SetIcon(appIcon)
+			app.SetIcon(runtimeAppIcon)
 		})
 	}
 	host.createWindow()
@@ -266,7 +317,7 @@ func Run(s *store.Store) error {
 		// SystemTray with quick model switching and Lite mode (primary instance only).
 		tray := app.SystemTray.New()
 		if runtime.GOOS == "darwin" {
-			tray.SetTemplateIcon(appIcon)
+			tray.SetTemplateIcon(paddedTrayIcon(appIcon, 0.16))
 		} else {
 			tray.SetIcon(appIcon)
 		}

@@ -134,6 +134,50 @@ html, body, #root {
   gap: 8px;
 }
 
+.breadcrumb-nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.breadcrumb-link {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.breadcrumb-link:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.breadcrumb-sep {
+  color: #c7c7cc;
+  user-select: none;
+  padding: 0 3px;
+  font-size: 12px;
+}
+
+.breadcrumb-current {
+  color: var(--text);
+  font-weight: 500;
+  padding: 2px 4px;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .btn {
   border: 1px solid var(--border);
   background: #fff;

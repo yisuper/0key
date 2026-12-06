@@ -255,6 +255,30 @@ interface RenameModalState {
   onSubmit: (name: string, group?: string) => Promise<void>
 }
 
+function BreadcrumbNav({ items }: { items: { label: string; onClick?: () => void }[] }) {
+  return (
+    <nav className="breadcrumb-nav" aria-label="Breadcrumb">
+      {items.map((item, idx) => {
+        const isLast = idx === items.length - 1
+        return (
+          <span key={`${item.label}-${idx}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            {idx > 0 && <span className="breadcrumb-sep" aria-hidden="true">/</span>}
+            {!isLast && item.onClick ? (
+              <button type="button" className="breadcrumb-link" onClick={item.onClick}>
+                {item.label}
+              </button>
+            ) : (
+              <span className="breadcrumb-current" aria-current={isLast ? 'page' : undefined}>
+                {item.label}
+              </span>
+            )}
+          </span>
+        )
+      })}
+    </nav>
+  )
+}
+
 function InlineEditable({
   value,
   placeholder,
@@ -736,6 +760,10 @@ export default function App() {
             onAutoTestStarted={() => setAutoTestKeyId(null)}
             allowKeys={allowKeys}
             onBack={() => setSelKeyId(null)}
+            onBackToProviders={() => {
+              setSelKeyId(null)
+              setSelProvId(null)
+            }}
             onEditModel={setEditingModel}
             onOpenCtxMenu={setCtxMenu}
             buildModelMetaMenuItems={buildModelMetaMenuItems}
@@ -1463,9 +1491,14 @@ function AgentDetailPage({
 
   return (
     <div>
+      <BreadcrumbNav
+        items={[
+          { label: 'Agents', onClick: onBack },
+          { label: agent.profile ? `${agent.name} (${agent.profile})` : agent.name },
+        ]}
+      />
       <div className="header">
         <div className="breadcrumb">
-          <button className="btn ghost" onClick={onBack}>‹ Agents</button>
           <AgentIcon type={agent.type} />
           <InlineEditable
             value={agent.name}
@@ -2325,9 +2358,14 @@ function ProviderDetailPage({
 
   return (
     <div>
+      <BreadcrumbNav
+        items={[
+          { label: 'Providers', onClick: onBack },
+          { label: provider.name },
+        ]}
+      />
       <div className="header">
         <div className="breadcrumb">
-          <button className="btn ghost" onClick={onBack}>‹ Providers</button>
           <button
             type="button"
             className="provider-icon-btn"
@@ -2536,6 +2574,7 @@ function KeyDetailPage({
   onAutoTestStarted,
   allowKeys,
   onBack,
+  onBackToProviders,
   onEditModel,
   onOpenCtxMenu,
   buildModelMetaMenuItems,
@@ -2549,6 +2588,7 @@ function KeyDetailPage({
   onAutoTestStarted?: () => void
   allowKeys: boolean
   onBack: () => void
+  onBackToProviders: () => void
   onEditModel: (m: EditingModelState) => void
   onOpenCtxMenu: (m: CtxMenuState) => void
   buildModelMetaMenuItems: (keyId: string, model: ModelItem) => CtxMenuState['items']
@@ -2711,9 +2751,15 @@ function KeyDetailPage({
 
   return (
     <div>
+      <BreadcrumbNav
+        items={[
+          { label: 'Providers', onClick: onBackToProviders },
+          { label: provider.name, onClick: onBack },
+          { label: key.name },
+        ]}
+      />
       <div className="header">
         <div className="breadcrumb">
-          <button className="btn ghost" onClick={onBack}>‹ {provider.name}</button>
           <InlineEditable
             value={key.name}
             onSave={async (nextName) => {

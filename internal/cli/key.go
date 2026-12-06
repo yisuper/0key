@@ -10,6 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/agent-0key/agent-0key/internal/catalog"
+	"github.com/agent-0key/agent-0key/internal/provider"
 	"github.com/agent-0key/agent-0key/internal/store"
 )
 
@@ -22,7 +24,7 @@ func keyCmd() *cobra.Command {
 		Use:   "add <provider> <key-name> [--group g] --key-stdin",
 		Short: "Add a key; the secret is read from stdin",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			if !fromStdin {
 				return errors.New("pass the key on stdin with --key-stdin, so it stays out of shell history")
 			}
@@ -31,6 +33,15 @@ func keyCmd() *cobra.Command {
 				return err
 			}
 			return withData(func(s *store.Store, d *store.Data) error {
+				p := d.FindProvider(args[0])
+				if p == nil {
+					return fmt.Errorf("provider %q not found", args[0])
+				}
+				cat, _ := catalog.EnsureFresh(cmd.Context(), s.CatalogPath(), catalog.Options{})
+				models, err := provider.VerifyKeyAndFetchModels(cmd.Context(), p.URL, secret, cat)
+				if err != nil {
+					return err
+				}
 				ref, err := d.AddKey(args[0], args[1], group, secret)
 				if err != nil {
 					return err
@@ -38,7 +49,10 @@ func keyCmd() *cobra.Command {
 				if err := s.SetSecret(ref, secret); err != nil {
 					return err
 				}
-				fmt.Printf("added key %s/%s (%s)\n", args[0], args[1], store.Mask(secret))
+				if k := p.FindKey(args[1]); k != nil {
+					k.Models = models
+				}
+				fmt.Printf("added key %s/%s (%s, %d models)\n", args[0], args[1], store.Mask(secret), len(models))
 				return nil
 			})
 		},

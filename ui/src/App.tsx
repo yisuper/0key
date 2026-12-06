@@ -273,7 +273,14 @@ export default function App() {
       }
       if (err.code === 'https_required') {
         setAlertModal({
-          title: 'HTTPS Required',
+          title: 'Cannot Add Provider',
+          message: err.message,
+        })
+        return
+      }
+      if (err.code === 'key_verification_failed') {
+        setAlertModal({
+          title: 'Key Verification Failed',
           message: err.message,
         })
         return

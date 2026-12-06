@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agent-0key/agent-0key/internal/catalog"
 	"github.com/agent-0key/agent-0key/internal/store"
 )
 
@@ -69,9 +70,24 @@ func TestAPIKeyAccessGuardAndCRUD(t *testing.T) {
 		t.Fatalf("expected hint about --allow-key-access, got: %s", rec.Body.String())
 	}
 
-	// 2. With AllowKeyAccess=true, adding & reading key secret succeeds.
+	// 2. With AllowKeyAccess=true, invalid key verification must block adding the key.
 	fullSrv := New(Options{Store: st, AllowKeyAccess: true})
+	fullSrv.verifyKey = func(_ context.Context, _, _ string, _ *catalog.Catalog) ([]store.Model, error) {
+		return nil, context.DeadlineExceeded
+	}
 	fh := fullSrv.Handler()
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest("POST", "/0key/api/providers/"+prov.ID+"/keys", strings.NewReader(`{"name":"bad","secret":"sk-invalid"}`))
+	fh.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "key_verification_failed") {
+		t.Fatalf("expected 400 key_verification_failed, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Valid key verification succeeds and saves the key.
+	fullSrv.verifyKey = func(_ context.Context, _, _ string, _ *catalog.Catalog) ([]store.Model, error) {
+		return []store.Model{{ID: "claude-sonnet-5-5", Protocols: []store.Protocol{store.ProtoAnthropic}, Enabled: true}}, nil
+	}
 
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest("POST", "/0key/api/providers/"+prov.ID+"/keys", strings.NewReader(`{"name":"main","group":"g1","secret":"sk-secret-1234567890"}`))

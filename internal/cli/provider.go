@@ -28,9 +28,16 @@ func providerCmd() *cobra.Command {
 		Use:   "add <name> --url <url>",
 		Short: "Add a provider",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
+			normalizedURL, upgraded, err := provider.ValidateProviderURL(cmd.Context(), url)
+			if err != nil {
+				return err
+			}
+			if upgraded && !jsonOutput {
+				fmt.Fprintf(os.Stderr, "note: upgraded provider URL to HTTPS (%s)\n", normalizedURL)
+			}
 			return withData(func(_ *store.Store, d *store.Data) error {
-				if err := d.AddProvider(args[0], url); err != nil {
+				if err := d.AddProvider(args[0], normalizedURL); err != nil {
 					return err
 				}
 				fmt.Println("added provider", args[0])

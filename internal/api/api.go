@@ -52,6 +52,7 @@ type Server struct {
 	host           Host
 	allowKeyAccess bool
 	probeHTTPS     func(ctx context.Context, rawURL string) bool
+	verifyKey      func(ctx context.Context, baseURL, secret string, cat *catalog.Catalog) ([]store.Model, error)
 
 	mu     sync.Mutex // serializes store mutations
 	evMu   sync.Mutex
@@ -76,7 +77,8 @@ func New(opts Options) *Server {
 		gw:             opts.Gateway,
 		host:           host,
 		allowKeyAccess: allowKeys,
-		probeHTTPS:     defaultProbeHTTPS,
+		probeHTTPS:     provider.ProbeHTTPS,
+		verifyKey:      provider.VerifyKeyAndFetchModels,
 		evSubs:         make(map[uint64]chan sseEvent),
 	}
 }
@@ -290,20 +292,15 @@ func (s *Server) handleAddProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// If user entered http:// or omitted scheme, probe HTTPS reachability.
-	upgradedToHTTPS := false
-	if wasHTTP || !hadScheme {
-		if !s.probeHTTPS(r.Context(), httpsURL) {
-			writeJSON(w, http.StatusBadRequest, map[string]any{
-				"error": fmt.Sprintf("Only HTTPS is supported. %s is not reachable over HTTPS.", httpsURL),
-				"code":  "https_required",
-			})
-			return
-		}
-		if wasHTTP {
-			upgradedToHTTPS = true
-		}
+	// Always verify HTTPS reachability before allowing provider creation.
+	if !s.probeHTTPS(r.Context(), httpsURL) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error": fmt.Sprintf("Only reachable HTTPS providers are supported. Cannot reach %s.", httpsURL),
+			"code":  "https_required",
+		})
+		return
 	}
+	upgradedToHTTPS := wasHTTP
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -814,12 +811,20 @@ type ImportPayload struct {
 	SyncNow  *bool  `json:"sync,omitempty"`
 }
 
-// ImportKey imports a provider + key into store and optionally syncs its models.
+// ImportKey imports a provider + key into store after verifying reachability and key validity.
 func ImportKey(ctx context.Context, st *store.Store, payload ImportPayload) (*store.Provider, *store.Key, error) {
-	baseURL := store.NormalizeProviderURL(payload.URL)
+	baseURL, _, err := provider.ValidateProviderURL(ctx, payload.URL)
+	if err != nil {
+		return nil, nil, err
+	}
 	secret := strings.TrimSpace(payload.Key)
-	if baseURL == "" || secret == "" {
+	if secret == "" {
 		return nil, nil, fmt.Errorf("both url and key are required")
+	}
+	cat, _ := catalog.EnsureFresh(ctx, st.CatalogPath(), catalog.Options{})
+	models, err := provider.VerifyKeyAndFetchModels(ctx, baseURL, secret, cat)
+	if err != nil {
+		return nil, nil, err
 	}
 	d, err := st.Load()
 	if err != nil {
@@ -847,6 +852,9 @@ func ImportKey(ctx context.Context, st *store.Store, payload ImportPayload) (*st
 		}
 		p = d.FindProvider(provName)
 		p.IsNew = true
+		if fav := fetchFaviconDataURL(ctx, baseURL); fav != "" {
+			p.Icon = &store.ProviderIcon{DataURL: fav}
+		}
 	}
 
 	keyName := strings.TrimSpace(payload.KeyName)
@@ -869,14 +877,8 @@ func ImportKey(ctx context.Context, st *store.Store, payload ImportPayload) (*st
 		return nil, nil, err
 	}
 	k := p.FindKey(keyName)
-
-	shouldSync := payload.SyncNow == nil || *payload.SyncNow
-	if shouldSync {
-		cat, _ := catalog.EnsureFresh(ctx, st.CatalogPath(), catalog.Options{})
-		client := provider.NewClient()
-		if res, err := client.FetchModels(ctx, p.URL, secret); err == nil {
-			k.Models = provider.MergeModels(k.Models, res.Models, cat)
-		}
+	if k != nil {
+		k.Models = models
 	}
 
 	if err := st.Save(d); err != nil {
@@ -944,6 +946,18 @@ func (s *Server) handleAddKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, fmt.Errorf("provider %q not found", provID))
 		return
 	}
+
+	// Verify key works by fetching /v1/models BEFORE saving.
+	cat, _ := catalog.EnsureFresh(r.Context(), s.store.CatalogPath(), catalog.Options{})
+	models, err := s.verifyKey(r.Context(), p.URL, body.Secret, cat)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error": err.Error(),
+			"code":  "key_verification_failed",
+		})
+		return
+	}
+
 	ref, err := d.AddKey(p.Name, body.Name, body.Group, body.Secret)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -954,15 +968,8 @@ func (s *Server) handleAddKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	k := p.FindKey(body.Name)
-	var syncErr string
 	if k != nil {
-		cat, _ := catalog.EnsureFresh(r.Context(), s.store.CatalogPath(), catalog.Options{})
-		client := provider.NewClient()
-		if res, err := client.FetchModels(r.Context(), p.URL, body.Secret); err != nil {
-			syncErr = err.Error()
-		} else {
-			k.Models = provider.MergeModels(k.Models, res.Models, cat)
-		}
+		k.Models = models
 	}
 	if err := s.store.Save(d); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -970,8 +977,7 @@ func (s *Server) handleAddKey(w http.ResponseWriter, r *http.Request) {
 	}
 	s.broadcast("state_changed", map[string]string{"scope": "providers"})
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"key":        k,
-		"sync_error": syncErr,
+		"key": k,
 	})
 }
 

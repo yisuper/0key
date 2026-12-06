@@ -88,6 +88,14 @@ function reorderList<T>(items: T[], fromIdx: number, toIdx: number): T[] {
   return next
 }
 
+function menuPosFromButton(el: HTMLElement): { x: number; y: number } {
+  const rect = el.getBoundingClientRect()
+  const menuW = 200
+  const x = Math.max(8, Math.min(rect.right - menuW, window.innerWidth - menuW - 8))
+  const y = Math.min(rect.bottom + 4, window.innerHeight - 180)
+  return { x, y }
+}
+
 export default function App() {
   const [needsAuth, setNeedsAuth] = useState(false)
   const [authInput, setAuthInput] = useState('')
@@ -263,48 +271,41 @@ export default function App() {
     setSelKeyId(null)
   }
 
-  const openModelContextMenu = (e: React.MouseEvent, keyId: string, model: ModelItem) => {
-    e.preventDefault()
-    setCtxMenu({
-      x: e.clientX,
-      y: e.clientY,
-      items: [
-        {
-          label: 'Copy model metadata',
-          onClick: () => {
-            setCopiedModelMeta({
-              fromName: model.id,
-              context_window: model.context_window,
-              max_tokens: model.max_tokens,
-              reasoning: model.reasoning,
-              input: model.input,
-              protocols: model.protocols,
-            })
-            notify(`Copied metadata from ${model.id}`)
-          },
-        },
-        {
-          label: copiedModelMeta ? `Paste metadata (from ${copiedModelMeta.fromName})` : 'Paste model metadata',
-          disabled: !copiedModelMeta,
-          onClick: async () => {
-            if (!copiedModelMeta) return
-            try {
-              await api.updateModelMeta(keyId, {
-                model_id: model.id,
-                context_window: copiedModelMeta.context_window,
-                max_tokens: copiedModelMeta.max_tokens,
-                reasoning: copiedModelMeta.reasoning,
-                input: copiedModelMeta.input,
-                protocols: copiedModelMeta.protocols,
-              })
-              notify(`Pasted metadata to ${model.id}`)
-              loadAll()
-            } catch (err) { handleErr(err) }
-          },
-        },
-      ],
-    })
-  }
+  const buildModelMetaMenuItems = (keyId: string, model: ModelItem): CtxMenuState['items'] => [
+    {
+      label: 'Copy model metadata',
+      onClick: () => {
+        setCopiedModelMeta({
+          fromName: model.id,
+          context_window: model.context_window,
+          max_tokens: model.max_tokens,
+          reasoning: model.reasoning,
+          input: model.input,
+          protocols: model.protocols,
+        })
+        notify(`Copied metadata from ${model.id}`)
+      },
+    },
+    {
+      label: copiedModelMeta ? `Paste metadata (from ${copiedModelMeta.fromName})` : 'Paste model metadata',
+      disabled: !copiedModelMeta,
+      onClick: async () => {
+        if (!copiedModelMeta) return
+        try {
+          await api.updateModelMeta(keyId, {
+            model_id: model.id,
+            context_window: copiedModelMeta.context_window,
+            max_tokens: copiedModelMeta.max_tokens,
+            reasoning: copiedModelMeta.reasoning,
+            input: copiedModelMeta.input,
+            protocols: copiedModelMeta.protocols,
+          })
+          notify(`Pasted metadata to ${model.id}`)
+          loadAll()
+        } catch (err) { handleErr(err) }
+      },
+    },
+  ]
 
   return (
     <div className="layout">
@@ -360,7 +361,8 @@ export default function App() {
             allowKeys={allowKeys}
             onBack={() => setSelAgentId(null)}
             onEditModel={setEditingModel}
-            onModelContextMenu={openModelContextMenu}
+            onOpenCtxMenu={setCtxMenu}
+            buildModelMetaMenuItems={buildModelMetaMenuItems}
             onRefresh={loadAll}
             onNotify={notify}
             onError={handleErr}
@@ -394,7 +396,8 @@ export default function App() {
             allowKeys={allowKeys}
             onBack={() => setSelKeyId(null)}
             onEditModel={setEditingModel}
-            onModelContextMenu={openModelContextMenu}
+            onOpenCtxMenu={setCtxMenu}
+            buildModelMetaMenuItems={buildModelMetaMenuItems}
             onRefresh={loadAll}
             onNotify={notify}
             onError={handleErr}
@@ -579,8 +582,7 @@ function AgentsPage({
     } catch (e) { onError(e) }
   }
 
-  const onAgentContextMenu = (e: React.MouseEvent, a: AgentItem) => {
-    e.preventDefault()
+  const buildAgentMenuItems = (a: AgentItem): CtxMenuState['items'] => {
     const items: CtxMenuState['items'] = [
       {
         label: 'Copy agent config',
@@ -605,7 +607,12 @@ function AgentsPage({
         onClick: () => toggleHidden(a),
       })
     }
-    onOpenCtxMenu({ x: e.clientX, y: e.clientY, items })
+    return items
+  }
+
+  const onAgentContextMenu = (e: React.MouseEvent, a: AgentItem) => {
+    e.preventDefault()
+    onOpenCtxMenu({ x: e.clientX, y: e.clientY, items: buildAgentMenuItems(a) })
   }
 
   return (
@@ -676,6 +683,17 @@ function AgentsPage({
                 <button className="btn" onClick={() => toggleManaged(a)}>
                   {a.managed ? 'Disable' : 'Manage'}
                 </button>
+                <button
+                  className="btn ellipsis"
+                  aria-label="More actions"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    const pos = menuPosFromButton(e.currentTarget)
+                    onOpenCtxMenu({ ...pos, items: buildAgentMenuItems(a) })
+                  }}
+                >
+                  ⋯
+                </button>
               </div>
             </div>
           )
@@ -714,7 +732,8 @@ function AgentDetailPage({
   allowKeys,
   onBack,
   onEditModel,
-  onModelContextMenu,
+  onOpenCtxMenu,
+  buildModelMetaMenuItems,
   onRefresh,
   onNotify,
   onError,
@@ -724,7 +743,8 @@ function AgentDetailPage({
   allowKeys: boolean
   onBack: () => void
   onEditModel: (m: EditingModelState) => void
-  onModelContextMenu: (e: React.MouseEvent, keyId: string, model: ModelItem) => void
+  onOpenCtxMenu: (m: CtxMenuState) => void
+  buildModelMetaMenuItems: (keyId: string, model: ModelItem) => CtxMenuState['items']
   onRefresh: () => void
   onNotify: (msg: string, bak?: string) => void
   onError: (e: unknown) => void
@@ -733,7 +753,6 @@ function AgentDetailPage({
   const [search, setSearch] = useState('')
   const [configPath, setConfigPath] = useState(agent?.config_path_display || agent?.config_path || '')
   const [revealedKey, setRevealedKey] = useState<string | null>(null)
-  const [openMenuKey, setOpenMenuKey] = useState<string | null>(null)
   const [showHiddenModels, setShowHiddenModels] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [dragIdx, setDragIdx] = useState<number | null>(null)
@@ -747,13 +766,6 @@ function AgentDetailPage({
       api.doctorAgent(agent.id).then(setDoctor).catch(() => {})
     }
   }, [agent?.id, agent?.config_path, agent?.models?.length, agent?.default_model?.model_id])
-
-  useEffect(() => {
-    if (!openMenuKey) return
-    const close = () => setOpenMenuKey(null)
-    window.addEventListener('click', close)
-    return () => window.removeEventListener('click', close)
-  }, [openMenuKey])
 
   const allCompatible = useMemo(() => {
     if (!agent) return []
@@ -923,6 +935,21 @@ function AgentDetailPage({
           {visibleModels.map((m, idx) => {
             const active = isDefault(m.ref)
             const iconChar = (m.providerName[0] || 'M').toUpperCase()
+            const buildRowMenu = (): CtxMenuState['items'] => [
+              {
+                label: 'Edit',
+                onClick: () => onEditModel({ keyId: m.ref.key_id, providerName: m.providerName, keyName: m.keyName, model: m.model }),
+              },
+              {
+                label: 'Test',
+                onClick: () => testModel(m.ref.key_id, m.model),
+              },
+              ...buildModelMetaMenuItems(m.ref.key_id, m.model),
+              {
+                label: 'Hide',
+                onClick: () => toggleHideModel(m.ref, true),
+              },
+            ]
             return (
               <div
                 key={m.uid}
@@ -932,7 +959,10 @@ function AgentDetailPage({
                 onDragOver={(e) => { e.preventDefault(); setOverIdx(idx) }}
                 onDragLeave={() => setOverIdx(null)}
                 onDrop={() => handleModelDrop(idx)}
-                onContextMenu={(e) => onModelContextMenu(e, m.ref.key_id, m.model)}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  onOpenCtxMenu({ x: e.clientX, y: e.clientY, items: buildRowMenu() })
+                }}
               >
                 <div className="row-left">
                   <span className="drag-handle" title="Drag to reorder">⋮⋮</span>
@@ -963,44 +993,16 @@ function AgentDetailPage({
                     {active ? 'Active' : 'Switch'}
                   </button>
                   <button
-                    className="btn"
-                    onClick={() => onEditModel({ keyId: m.ref.key_id, providerName: m.providerName, keyName: m.keyName, model: m.model })}
+                    className="btn ellipsis"
+                    aria-label="More actions"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      const pos = menuPosFromButton(e.currentTarget)
+                      onOpenCtxMenu({ ...pos, items: buildRowMenu() })
+                    }}
                   >
-                    Edit
+                    ⋯
                   </button>
-                  <div className="dropdown-wrap">
-                    <button
-                      className="btn"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setOpenMenuKey(openMenuKey === m.uid ? null : m.uid)
-                      }}
-                    >
-                      More ▾
-                    </button>
-                    {openMenuKey === m.uid && (
-                      <div className="dropdown-menu">
-                        <button
-                          className="dropdown-item"
-                          onClick={() => {
-                            setOpenMenuKey(null)
-                            testModel(m.ref.key_id, m.model)
-                          }}
-                        >
-                          Test
-                        </button>
-                        <button
-                          className="dropdown-item"
-                          onClick={() => {
-                            setOpenMenuKey(null)
-                            toggleHideModel(m.ref, true)
-                          }}
-                        >
-                          Hide
-                        </button>
-                      </div>
-                    )}
-                  </div>
                 </div>
               </div>
             )
@@ -1331,7 +1333,8 @@ function KeyDetailPage({
   allowKeys,
   onBack,
   onEditModel,
-  onModelContextMenu,
+  onOpenCtxMenu,
+  buildModelMetaMenuItems,
   onRefresh,
   onNotify,
   onError,
@@ -1341,7 +1344,8 @@ function KeyDetailPage({
   allowKeys: boolean
   onBack: () => void
   onEditModel: (m: EditingModelState) => void
-  onModelContextMenu: (e: React.MouseEvent, keyId: string, model: ModelItem) => void
+  onOpenCtxMenu: (m: CtxMenuState) => void
+  buildModelMetaMenuItems: (keyId: string, model: ModelItem) => CtxMenuState['items']
   onRefresh: () => void
   onNotify: (msg: string) => void
   onError: (e: unknown) => void
@@ -1418,28 +1422,49 @@ function KeyDetailPage({
       </div>
 
       <div className="row-list">
-        {filtered.map((m) => (
-          <div key={m.id} className="row" onContextMenu={(e) => onModelContextMenu(e, key.id, m)}>
-            <div className="row-left">
-              <input type="checkbox" checked={m.enabled} onChange={() => toggle(m.id, !m.enabled)} />
-              <button
-                className="link-btn mono"
-                onClick={() => onEditModel({ keyId: key.id, providerName: provider.name, keyName: key.name, model: m })}
-              >
-                {m.id}
-              </button>
+        {filtered.map((m) => {
+          const buildRowMenu = (): CtxMenuState['items'] => [
+            {
+              label: 'Edit',
+              onClick: () => onEditModel({ keyId: key.id, providerName: provider.name, keyName: key.name, model: m }),
+            },
+            ...buildModelMetaMenuItems(key.id, m),
+          ]
+          return (
+            <div
+              key={m.id}
+              className="row"
+              onContextMenu={(e) => {
+                e.preventDefault()
+                onOpenCtxMenu({ x: e.clientX, y: e.clientY, items: buildRowMenu() })
+              }}
+            >
+              <div className="row-left">
+                <input type="checkbox" checked={m.enabled} onChange={() => toggle(m.id, !m.enabled)} />
+                <button
+                  className="link-btn mono"
+                  onClick={() => onEditModel({ keyId: key.id, providerName: provider.name, keyName: key.name, model: m })}
+                >
+                  {m.id}
+                </button>
+              </div>
+              <div className="row-actions">
+                <span className="badge">{m.protocols.join(', ')}</span>
+                <button
+                  className="btn ellipsis"
+                  aria-label="More actions"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    const pos = menuPosFromButton(e.currentTarget)
+                    onOpenCtxMenu({ ...pos, items: buildRowMenu() })
+                  }}
+                >
+                  ⋯
+                </button>
+              </div>
             </div>
-            <div className="row-actions">
-              <span className="badge">{m.protocols.join(', ')}</span>
-              <button
-                className="btn"
-                onClick={() => onEditModel({ keyId: key.id, providerName: provider.name, keyName: key.name, model: m })}
-              >
-                Edit
-              </button>
-            </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
     </div>
   )

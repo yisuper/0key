@@ -280,6 +280,8 @@ export const api = {
   history: (agentId?: string) => req<{ history: HistoryEntry[] }>(`/0key/api/history${agentId ? `?agent=${encodeURIComponent(agentId)}` : ''}`),
   restoreHistory: (id: string) => req(`/0key/api/history/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
   deleteHistory: (id: string) => req<{ deleted: boolean }>(`/0key/api/history/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  deleteAllHistory: (agentId: string) =>
+    req<{ deleted: number }>(`/0key/api/history?agent=${encodeURIComponent(agentId)}`, { method: 'DELETE' }),
 
   backups: (agentId?: string) =>
     req<BackupsOverview>(`/0key/api/backups${agentId ? `?agent=${encodeURIComponent(agentId)}` : ''}`),

@@ -132,4 +132,12 @@ func TestAgentBackupDeleteAndPrunePreservesOldest(t *testing.T) {
 	if err := mgr.Delete(remaining[0].ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
+	deleted, err := mgr.DeleteAll("agt_1")
+	if err != nil || deleted != 1 {
+		t.Fatalf("expected DeleteAll to remove 1 remaining snapshot, got %d err=%v", deleted, err)
+	}
+	after, _ := mgr.List("agt_1")
+	if len(after) != 0 {
+		t.Fatalf("expected 0 remaining after DeleteAll, got %d", len(after))
+	}
 }

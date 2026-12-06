@@ -1304,8 +1304,8 @@ function AgentDetailPage({
       ? [...cur.filter((r) => `${r.key_id}/${r.model_id}` !== uid), ref]
       : cur.filter((r) => `${r.key_id}/${r.model_id}` !== uid)
     try {
-      await api.updateAgent(agent.id, { hidden_models: next })
-      onNotify(hide ? `Hidden ${ref.model_id}` : `Restored ${ref.model_id}`)
+      const res = await api.updateAgent(agent.id, { hidden_models: next })
+      onNotify(hide ? `Hidden ${ref.model_id}` : `Restored ${ref.model_id}`, res.apply_result?.backup_id)
       onRefresh()
     } catch (e) { onError(e) }
   }
@@ -3099,6 +3099,13 @@ function BackupPage({
   const [overview, setOverview] = useState<BackupsOverview | null>(null)
   const [includeKeys, setIncludeKeys] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [confirmAction, setConfirmAction] = useState<{
+    title: string
+    message: string
+    confirmLabel: string
+    danger?: boolean
+    run: () => Promise<void>
+  } | null>(null)
   const importRef = useRef<HTMLInputElement | null>(null)
 
   const load = useCallback(async () => {
@@ -3148,22 +3155,26 @@ function BackupPage({
     }
   }
 
-  const doImportFile = async (file: File) => {
-    if (!window.confirm(`Restore 0key configuration from "${file.name}"? A safety backup of your current config will be saved first.`)) {
-      return
-    }
-    setBusy(true)
-    try {
-      const text = await file.text()
-      const res = await api.importAppBackup(text)
-      onNotify(`Restored 0key config (${res.providers} providers, ${res.agents} agents)`)
-      await load()
-      onRefreshAll()
-    } catch (e) {
-      onError(e)
-    } finally {
-      setBusy(false)
-    }
+  const doImportFile = (file: File) => {
+    setConfirmAction({
+      title: 'Import & Restore Config',
+      message: `Restore 0key configuration from "${file.name}"? A safety backup of your current config will be saved first.`,
+      confirmLabel: 'Restore',
+      run: async () => {
+        setBusy(true)
+        try {
+          const text = await file.text()
+          const res = await api.importAppBackup(text)
+          onNotify(`Restored 0key config (${res.providers} providers, ${res.agents} agents)`)
+          await load()
+          onRefreshAll()
+        } catch (e) {
+          onError(e)
+        } finally {
+          setBusy(false)
+        }
+      },
+    })
   }
 
   const doCreateAppBackup = async () => {
@@ -3179,31 +3190,37 @@ function BackupPage({
     }
   }
 
-  const doRestoreAppBackup = async (id: string) => {
-    if (!window.confirm('Restore 0key configuration from this backup? A safety backup of your current config will be saved first.')) {
-      return
-    }
-    setBusy(true)
-    try {
-      await api.restoreAppBackup(id)
-      onNotify(`Restored 0key backup ${id}`)
-      await load()
-      onRefreshAll()
-    } catch (e) {
-      onError(e)
-    } finally {
-      setBusy(false)
-    }
+  const doRestoreAppBackup = (id: string) => {
+    setConfirmAction({
+      title: 'Restore 0key Config',
+      message: 'Restore 0key configuration from this backup? A safety backup of your current config will be saved first.',
+      confirmLabel: 'Restore',
+      run: async () => {
+        setBusy(true)
+        try {
+          await api.restoreAppBackup(id)
+          onNotify(`Restored 0key backup ${id}`)
+          await load()
+          onRefreshAll()
+        } catch (e) {
+          onError(e)
+        } finally {
+          setBusy(false)
+        }
+      },
+    })
   }
 
   const doDeleteAppBackup = async (id: string) => {
-    if (!window.confirm('Delete this 0key config backup?')) return
+    setBusy(true)
     try {
       await api.deleteAppBackup(id)
       onNotify('Deleted backup')
       await load()
     } catch (e) {
       onError(e)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -3404,9 +3421,7 @@ function BackupPage({
             <div className="row">
               <div className="row-main">
                 <div className="row-title">Snapshot Retention</div>
-                <div className="row-sub">
-                  The earliest pre-takeover backup for each agent is always preserved. View or restore snapshots from each agent&apos;s History menu.
-                </div>
+                <div className="row-sub">The earliest pre-takeover backup for each agent is always preserved</div>
               </div>
               <select
                 className="input"
@@ -3423,7 +3438,38 @@ function BackupPage({
             </div>
           </div>
         )}
+        <p className="row-sub" style={{ marginTop: 8, whiteSpace: 'normal' }}>
+          To view, restore, or delete config history for an agent, open Agents → ⋯ → History, or click History on the agent&apos;s detail page.
+        </p>
       </div>
+
+      {confirmAction && (
+        <div className="modal-backdrop" onClick={() => !busy && setConfirmAction(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>{confirmAction.title}</h2>
+            <p className="row-sub" style={{ whiteSpace: 'normal', fontSize: 13, margin: 0 }}>
+              {confirmAction.message}
+            </p>
+            <div className="modal-footer">
+              <button type="button" className="btn" disabled={busy} onClick={() => setConfirmAction(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={`btn ${confirmAction.danger ? 'danger' : 'primary'}`}
+                disabled={busy}
+                onClick={async () => {
+                  const fn = confirmAction.run
+                  setConfirmAction(null)
+                  await fn()
+                }}
+              >
+                {confirmAction.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -3455,6 +3501,13 @@ function AgentHistoryModal({
   const [entries, setEntries] = useState<HistoryEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [confirmState, setConfirmState] = useState<{
+    title: string
+    message: string
+    confirmLabel: string
+    danger?: boolean
+    run: () => Promise<void>
+  } | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -3485,25 +3538,28 @@ function AgentHistoryModal({
     }
   }
 
-  const doRestore = async (id: string) => {
-    if (!window.confirm(`Restore ${agent.name} config from this snapshot? A safety backup of the current files will be saved first.`)) {
-      return
-    }
-    setBusy(true)
-    try {
-      await api.restoreHistory(id)
-      onNotify(`Restored ${agent.name} config`)
-      await load()
-      onRefresh()
-    } catch (e) {
-      onError(e)
-    } finally {
-      setBusy(false)
-    }
+  const doRestore = (id: string) => {
+    setConfirmState({
+      title: `Restore ${agent.name}`,
+      message: `Restore ${agent.name} config from this snapshot? A safety backup of the current files will be saved first.`,
+      confirmLabel: 'Restore',
+      run: async () => {
+        setBusy(true)
+        try {
+          await api.restoreHistory(id)
+          onNotify(`Restored ${agent.name} config`)
+          await load()
+          onRefresh()
+        } catch (e) {
+          onError(e)
+        } finally {
+          setBusy(false)
+        }
+      },
+    })
   }
 
   const doDelete = async (id: string) => {
-    if (!window.confirm('Delete this history snapshot?')) return
     setBusy(true)
     try {
       await api.deleteHistory(id)
@@ -3514,6 +3570,27 @@ function AgentHistoryModal({
     } finally {
       setBusy(false)
     }
+  }
+
+  const doDeleteAll = () => {
+    setConfirmState({
+      title: `Delete All History · ${agent.name}`,
+      message: `Delete all ${entries.length} config history snapshot${entries.length === 1 ? '' : 's'} for ${agent.name}? This cannot be undone.`,
+      confirmLabel: 'Delete All',
+      danger: true,
+      run: async () => {
+        setBusy(true)
+        try {
+          const res = await api.deleteAllHistory(agent.id)
+          onNotify(`Deleted ${res.deleted} snapshot${res.deleted === 1 ? '' : 's'}`)
+          await load()
+        } catch (e) {
+          onError(e)
+        } finally {
+          setBusy(false)
+        }
+      },
+    })
   }
 
   return (
@@ -3527,38 +3604,72 @@ function AgentHistoryModal({
                 Backup Now
               </button>
             )}
+            <button
+              type="button"
+              className="btn danger"
+              disabled={busy || entries.length === 0}
+              onClick={doDeleteAll}
+            >
+              Delete All
+            </button>
             <button type="button" className="btn ghost" onClick={onClose}>Close</button>
           </div>
         </div>
 
-        <div className="row-list" style={{ maxHeight: 420, overflowY: 'auto' }}>
-          {loading && (
-            <div className="row">
-              <span className="row-sub">Loading history...</span>
+        {confirmState ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ fontWeight: 600 }}>{confirmState.title}</div>
+            <p className="row-sub" style={{ whiteSpace: 'normal', fontSize: 13, margin: 0 }}>
+              {confirmState.message}
+            </p>
+            <div className="modal-footer">
+              <button type="button" className="btn" disabled={busy} onClick={() => setConfirmState(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={`btn ${confirmState.danger ? 'danger' : 'primary'}`}
+                disabled={busy}
+                onClick={async () => {
+                  const fn = confirmState.run
+                  setConfirmState(null)
+                  await fn()
+                }}
+              >
+                {confirmState.confirmLabel}
+              </button>
             </div>
-          )}
-          {!loading && entries.length === 0 && (
-            <div className="row">
-              <span className="row-sub">No config history for {agent.name} yet.</span>
-            </div>
-          )}
-          {!loading && entries.map((h) => (
-            <div key={h.id} className="row">
-              <div className="row-main">
-                <div className="row-title">{formatHistoryAction(h)}</div>
-                <div className="row-sub">{new Date(h.timestamp).toLocaleString()}</div>
+          </div>
+        ) : (
+          <div className="row-list" style={{ maxHeight: 420, overflowY: 'auto' }}>
+            {loading && (
+              <div className="row">
+                <span className="row-sub">Loading history...</span>
               </div>
-              <div className="row-actions">
-                <button type="button" className="btn" disabled={busy} onClick={() => doRestore(h.id)}>
-                  Restore
-                </button>
-                <button type="button" className="btn danger" disabled={busy} onClick={() => doDelete(h.id)}>
-                  Delete
-                </button>
+            )}
+            {!loading && entries.length === 0 && (
+              <div className="row">
+                <span className="row-sub">No config history for {agent.name} yet.</span>
               </div>
-            </div>
-          ))}
-        </div>
+            )}
+            {!loading && entries.map((h) => (
+              <div key={h.id} className="row">
+                <div className="row-main">
+                  <div className="row-title">{formatHistoryAction(h)}</div>
+                  <div className="row-sub">{new Date(h.timestamp).toLocaleString()}</div>
+                </div>
+                <div className="row-actions">
+                  <button type="button" className="btn" disabled={busy} onClick={() => doRestore(h.id)}>
+                    Restore
+                  </button>
+                  <button type="button" className="btn danger" disabled={busy} onClick={() => doDelete(h.id)}>
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   )

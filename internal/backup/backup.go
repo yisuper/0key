@@ -280,6 +280,26 @@ func (m *Manager) Delete(id string) error {
 	return os.RemoveAll(target)
 }
 
+// DeleteAll removes all backup snapshots matching agentID (or all snapshots if
+// agentID is empty), returning the number of deleted snapshots.
+func (m *Manager) DeleteAll(agentID string) (int, error) {
+	entries, err := m.List(agentID)
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	for _, e := range entries {
+		if !isSafeID(e.ID) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(m.Dir, e.ID)); err != nil {
+			return removed, err
+		}
+		removed++
+	}
+	return removed, nil
+}
+
 // Prune removes the oldest snapshots when the total count exceeds maxCount
 // (when maxCount > 0). The earliest non-pre-restore snapshot for each agent is
 // always preserved so RestoreOriginal can still restore the pre-takeover config.

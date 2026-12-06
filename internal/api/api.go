@@ -149,6 +149,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /0key/api/doctor", s.handleDoctorAll)
 
 	mux.HandleFunc("GET /0key/api/history", s.handleListHistory)
+	mux.HandleFunc("DELETE /0key/api/history", s.handleDeleteAllHistory)
 	mux.HandleFunc("POST /0key/api/history/{id}/restore", s.handleRestoreHistory)
 	mux.HandleFunc("DELETE /0key/api/history/{id}", s.handleDeleteHistory)
 
@@ -2023,6 +2024,20 @@ func (s *Server) handleDeleteHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	s.broadcast("state_changed", map[string]string{"scope": "history"})
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handleDeleteAllHistory(w http.ResponseWriter, r *http.Request) {
+	agentID := strings.TrimSpace(r.URL.Query().Get("agent"))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mgr := backup.NewManager(s.store.Dir)
+	removed, err := mgr.DeleteAll(agentID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "history"})
+	writeJSON(w, http.StatusOK, map[string]int{"deleted": removed})
 }
 
 func (s *Server) handleGetBackups(w http.ResponseWriter, r *http.Request) {

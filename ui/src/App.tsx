@@ -133,6 +133,14 @@ export default function App() {
     loadAll()
   }, [loadAll])
 
+  // Auto-dismiss toast (slightly longer when Undo is offered)
+  useEffect(() => {
+    if (!toast) return
+    const ms = toast.backupId ? 6000 : 3500
+    const timer = window.setTimeout(() => setToast(null), ms)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+
   // Close context menu on any global click or Escape
   useEffect(() => {
     if (!ctxMenu) return
@@ -1661,12 +1669,13 @@ function SettingsPage({
           <div className="row-main">
             <div className="row-title">Model Metadata Catalog</div>
             <div className="row-sub">
-              Auto-syncs every 24h from models.dev (user-edited fields are preserved)
-              {status.settings.catalog_synced_at ? ` · Last synced: ${new Date(status.settings.catalog_synced_at).toLocaleString()}` : ''}
+              {status.settings.catalog_synced_at
+                ? `Last synced: ${new Date(status.settings.catalog_synced_at).toLocaleString()}`
+                : 'Not synced yet'}
             </div>
           </div>
           <button className="btn" onClick={syncCatalog} disabled={syncingCatalog}>
-            {syncingCatalog ? 'Syncing...' : 'Sync model metadata from models.dev'}
+            {syncingCatalog ? 'Syncing...' : 'Sync Now'}
           </button>
         </div>
         <div className="row">

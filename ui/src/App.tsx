@@ -575,11 +575,10 @@ export default function App() {
             Gateway
           </button>
         )}
-        <div className="nav-divider" />
+        <div className="sidebar-spacer" />
         <button className={`nav-item ${tab === 'settings' ? 'active' : ''}`} onClick={() => switchTab('settings')}>
           Settings
         </button>
-        <div className="sidebar-spacer" />
         <div className="status-pill">
           <span className={`dot ${status?.gateway.running ? 'ok' : 'err'}`} />
           <span>
@@ -1436,24 +1435,26 @@ function AgentDetailPage({
                 </div>
 
                 <div className="row-actions" onClick={(e) => e.stopPropagation()}>
-                  {active ? (
-                    <span className="in-use-indicator">
-                      <span className="dot ok" />
-                      In use
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="play-btn"
-                      aria-label={`Switch to ${m.model.id}`}
-                      data-tip="Switch"
-                      onClick={() => switchModel(m.ref)}
-                    >
-                      <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                        <path d="M4 2.5v11l9.5-5.5L4 2.5z" />
-                      </svg>
-                    </button>
-                  )}
+                  <div className="row-primary-slot">
+                    {active ? (
+                      <span className="in-use-indicator">
+                        <span className="dot ok" />
+                        In use
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="play-btn"
+                        aria-label={`Switch to ${m.model.id}`}
+                        data-tip="Switch"
+                        onClick={() => switchModel(m.ref)}
+                      >
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <polygon points="6 3 20 12 6 21 6 3" />
+                        </svg>
+                      </button>
+                    )}
+                  </div>
                   <button
                     className="btn ellipsis"
                     aria-label="More actions"

@@ -613,6 +613,7 @@ export default function App() {
       </aside>
 
       <main className="main">
+        <div className="main-inner">
         {tab === 'agents' && !selAgentId && (
           <AgentsPage
             agents={agents}
@@ -712,6 +713,7 @@ export default function App() {
             onError={handleErr}
           />
         )}
+        </div>
       </main>
 
       {ctxMenu && (

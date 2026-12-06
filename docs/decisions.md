@@ -91,3 +91,18 @@
   - 环境变量：`$ZEROKEY_HOME`（兼容旧的 `$AGENT_0KEY_HOME`）
   - 包名（如不支持数字开头）：`zerokey`（如前端包名 `zerokey-ui`）
 
+## 12. 本地化与主题（i18n & Dark Mode）
+
+- 采用轻量化、零第三方重依赖的可扩展本地化方案（`ui/src/i18n/`）：以英文 `en.ts` 作为类型基准定义 `MessageKey`，新增语言只需在 `locales/` 新增一个类型受检的字典文件并在 `locales/index.ts` 注册即可自动出现在设置页语言列表中。
+- 首批内置 8 种语言：简体中文（`zh-CN`）、繁体中文（`zh-TW`）、English（`en`）、Deutsch（`de`）、日本語（`ja`）、한국어（`ko`）、Русский（`ru`）、Türkçe（`tr`）。
+- 外观（`Appearance`）支持 `auto`（默认跟随系统）、`light`、`dark`，通过 CSS 变量 `:root[data-theme="dark"]` 与 `index.html` 首屏内联脚本实现无闪烁切换。
+
+## 13. 出站网络代理与开机启动
+
+- **网络代理（`internal/netproxy`）**：直接利用 Go 标准库 `net/http` 原生支持的 `http://`、`https://`、`socks5://`、`socks5h://` 代理能力，不引入额外第三方依赖；对 `localhost`/`127.0.0.1`/`::1` 强制直连绕过。
+  - 代理密码作为敏感凭据存放在 `secrets.json`（键名 `proxy:password`），不写入 `data.json`。
+  - 未启用自定义代理时默认回退到 `http.ProxyFromEnvironment`，尊重系统/终端环境变量代理。
+  - 跨平台检测操作系统代理（macOS `scutil --proxy`、Windows 注册表、环境变量），支持一键导入与启动提醒（可勾选“不再提醒”）。
+- **开机启动（`internal/autostart`）**：不引入额外依赖，按平台原生机制实现——macOS 写入 `~/Library/LaunchAgents/dev.zerokey.app.plist`，Linux 写入 `~/.config/autostart/0key.desktop`，Windows 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`。
+
+

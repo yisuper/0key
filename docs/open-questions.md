@@ -17,7 +17,7 @@
 ### 1.3 Linux 下 Wails v3 构建标签
 - 当前环境安装了 `gtk+-3.0` + `webkit2gtk-4.1`，而 `github.com/wailsapp/wails/v3 v3.0.0-beta.24` 在 Linux 上默认链接 `gtk4` + `webkitgtk-6.0`。
 - 使用 `go build -tags gtk3 ./cmd/0key` 可在当前 Linux 环境正常编译出带桌面 GUI 和 SystemTray 的完整 binary；使用 `go build -tags nogui ./cmd/0key` 可编译纯 Go（无 CGO/WebKit 依赖）版本。
-- **待确认**：是否需要增加一个 `Makefile` 或 `Taskfile` 来固化 `build-gui`（Linux 自动判断 `gtk4` / `gtk3`）、`build-nogui`、`build-ui` 等常用构建目标？
+- **已解决**：已在项目根目录提供 `Makefile`（固化 `build-gui`、`build-nogui`、`build-ui`、`test`、`package-mac` 等目标，并支持 macOS Icon Composer `design/0key.icon` 编译）。
 
 ---
 

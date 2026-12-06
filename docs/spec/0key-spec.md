@@ -38,7 +38,8 @@
   - **配置目录移动**：当已写入 0key 配置的 agent 目录被移动到另一合规位置（原路径已不存在）时，扫描通过新配置文件中的 **0key 指纹**（不可变 Agent ID 如 `0key token <agt_xxx>`，或该实例独立的网关密钥）自动识别为原实例移动，仅更新 `ConfigPath` 并保留原有 ID、名称、管理/隐藏状态、网关密钥与模型配置；未写入过 0key 配置的目录不做猜测配对，按新发现处理。
   - **配置目录复制**：当配置目录被复制到另一合规位置且原目录仍存在时，扫描优先按路径匹配保留原实例，将新目录作为独立的新实例加入（分配新的不可变 ID 与独立网关密钥），两份配置同时保留。
 - **纳入管理与隐藏**：对于自动扫描发现的每个 agent 实例，用户可以选择**纳入管理**，也可以选择**隐藏**（隐藏后不再在常规列表显示，随时可取消隐藏）。
-- **手动添加**：用户也可以手动添加 agent 实例；添加时**先选择 agent 类型**（Claude Code / Codex / opencode / pi / dsh），再填写实例配置。
+- **手动添加**：用户也可以手动添加 agent 实例；添加时**先选择 agent 类型**（Claude Code / Codex / opencode / pi / dsh / Other），再填写实例配置。
+  - **Other（通用/自定义客户端）**：创建时可指定支持的协议集合（Anthropic / Responses / Chat Completions 任意组合），系统自动筛选所有已启用且匹配协议的模型（后续新增或启用的符合条件的模型会自动纳入），并支持在 Agent 详情页随时调整协议集合。
 - **可自定义项**：
   - **Agent 名称**：用户可自定义（保持唯一；改名不影响不可变 ID、历史记录或 `0key token <agent-id>` 引用）。
   - **配置文件路径**：用户可自定义，也可以**留空**：
@@ -92,6 +93,7 @@
 | opencode | `A` / `R` / `C` 均可 | 同一个 `providers.0key` 下**按模型级 `package` 分别指定**：`A` → `@opencode/ai/providers/anthropic-compatible`、`R` → `@opencode/ai/providers/openai`（或 `@opencode/ai/providers/openai-compatible-responses`）、`C` → `@opencode/ai/providers/openai-compatible`；三者共用带 `/v1` 的 `settings.baseURL` |
 | pi | `A` / `R` / `C` 均可 | 同一个 `providers.0key` 下**按模型级 `api` 分别指定**：`A` → `anthropic-messages`（模型级 `baseUrl` **不带 `/v1`**）、`R` → `openai-responses`（`baseUrl` **带 `/v1`**）、`C` → `openai-completions`（`baseUrl` **带 `/v1`**） |
 | dsh | `A` / `R` / `C` 均可 | `PiAiModelProfile` 不支持模型级 `api`，必须**按原生协议拆成独立 provider 路由**：`0key-anthropic`（`anthropic-messages`，`baseURL` **不带 `/v1`**）、`0key-responses`（`openai-responses`，`baseURL` **带 `/v1`**）、`0key-chat`（`openai-completions`，`baseURL` **带 `/v1`**） |
+| Other | 自定义（默认 `A` / `R` / `C`） | 由用户自由指定允许的协议组合，按协议自动筛选所有已启用模型；配置路径通常留空，由第三方/自定义客户端直接连本机网关 |
 
 ### 3.5 “配置不生效”检测（doctor）
 
@@ -119,7 +121,17 @@
 - **软件自身通讯端点（自定义 `/0key/*` 前缀）**：
   - `/0key/api/...`：管理 HTTP/JSON API（GUI、Web UI、浏览器插件调用）。
   - `/0key/catalog/<agent>`：返回带元数据的模型目录（上下文、输出上限、能力、协议）。Codex 通过 `model_catalog_url` 读取；opencode、pi、dsh 的模型列表由 App 用同一份数据生成后写入配置。
-- 记录每个请求：agent、模型、实际走的供应商和 Key、延迟、状态码、token 数。供“活动”页和“网关”页使用。
+- **访问控制（强制隔离）**：
+  - 禁止 Agent 访问在其详情页中未勾选（隐藏/未授权）的模型（返回 `403`）；
+  - 禁止 Agent 访问在供应商/Key/模型管理页中被禁用的供应商、Key 或模型（返回 `403`）；
+  - 禁止 Agent 通过未被其允许的协议端点发起请求（例如 `Other` 仅允许 `A` 时拒绝 `R`/`C` 请求，返回 `403`）。
+- **出站网络代理**：
+  - 网关上游转发、供应商模型同步/连通性测试、`models.dev` 目录拉取等所有出站 HTTP 请求统一经过网络代理模块（`internal/netproxy`）；
+  - 支持 `http://`、`https://`、`socks5://`、`socks5h://` 及可选用户名/密码（密码保存在 `secrets.json` 的 `proxy:password`）；
+  - 本机回环地址（`localhost`、`127.0.0.1`、`::1`）始终直连绕过代理；
+  - 未开启自定义代理时默认尊重环境变量代理（`HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`）；
+  - 支持检测操作系统代理（macOS `scutil --proxy`、Windows 注册表、环境变量），可在设置中一键导入；启动时检测到系统代理时弹窗询问是否应用，并提供“不再提醒”选项。
+- 记录每个请求：agent、模型、实际走的供应商和 Key、延迟、状态码、token 数。供“记录”页和“网关”页使用。
 - 运行状态显示在侧边栏底部：正常时只有一个绿点，异常时展开提示。
 
 ## 5. 交互原则
@@ -147,19 +159,25 @@
 
 ## 6. GUI
 
-### 6.1 侧边栏
+### 6.1 侧边栏与整体视觉
 
 ```
+ 0key
+ ──────
  Agents
  供应商
- 活动
+ 记录
+ 备份
  (网关)      ← 默认隐藏，在 设置 → 高级 中打开
  ──────
  设置
  ● 运行中
 ```
 
-没有“导入记录”页。刚导入的 Key 在供应商列表里显示“新”标记，导入确认用系统通知或 App 内提示。
+- 没有“导入记录”页。刚导入的 Key 在供应商列表里显示“新”标记，导入确认用系统通知或 App 内提示。
+- **布局与导航**：宽屏下主内容区限制最大宽度并水平居中，侧边栏固定在左侧；详情页顶部使用面包屑导航（`BreadcrumbNav`）；所有本机路径展示自动将 `$HOME` 缩写为 `~`。
+- **桌面端集成**：macOS 桌面端隐藏系统标题栏并使用内嵌交通灯（`MacTitleBarHiddenInset`）与顶部可拖拽区域；应用图标由 Icon Composer（`design/0key.icon`）编译生成，托盘使用单色模板图标。
+- **外观与多语言**：支持浅色 / 深色 / 跟随系统（默认 `auto`）主题切换与首屏防闪烁加载；采用可扩展的本地化架构，内置 8 种语言（简体中文、繁体中文、English、Deutsch、日本語、한국어、Русский、Türkçe）。
 
 ### 6.2 Agent 页
 
@@ -212,6 +230,8 @@
 
 ### 6.4 供应商：三层全屏逐级进入
 
+支持手动添加，也支持**从剪贴板/文本一键导入**（兼容 New API 导出的 `newapi_channel_conn` JSON 格式，自动合并已有供应商与 Key，并在导入完成后询问是否立即测试可用模型）。
+
 第一层，供应商列表：
 
 ```
@@ -250,12 +270,12 @@
 │   [ ] gpt-6.1-mini          400k   Responses        │
 ```
 
-### 6.5 活动页
+### 6.5 记录页（Activity）
 
-列出最近的请求，用于排查问题（例如“为什么 Claude Code 报错” → 看到“newapi-公司 返回 429”）。
+列出最近的请求，用于排查问题（例如“为什么 Claude Code 报错” → 看到“newapi-公司 返回 429”），路由列展示为“供应商/Key”。
 
 ```
-│ 活动                          筛选 [全部 agent ▾] [仅错误 □] │
+│ 记录                          筛选 [全部 agent ▾] [仅错误 □] │
 │ 17:02:11  Claude Code  claude-sonnet-5-5  newapi-公司/claude  429  1.2s │
 │ 17:01:58  Codex        gpt-6.1-sol        openai-a/main       401  0.3s │
 │ 17:01:40  opencode     deepseek-v4        deepseek/main       200  2.1s  3.4k tok │
@@ -275,12 +295,22 @@
 │ 日志    [ 打开日志 ] [ 导出 ]                         │
 ```
 
-### 6.7 设置页
+### 6.7 设置页与备份页
 
+**备份页（独立导航页）**：
+- 立即备份全部 Agent（单行操作栏）
+- 导出 / 导入 0key 配置备份
+- 快照保留策略（Snapshot Retention）
+- 各 Agent 历史版本管理（查看、恢复、删除）
+
+**设置页**：
+- 外观（Appearance）：自动（默认）/ 浅色 / 深色
+- 语言（Language）：简体中文、繁体中文、English、Deutsch、日本語、한국어、Русский、Türkçe
+- 开机启动（Launch at Login）：跨平台滑动开关（macOS LaunchAgents / Linux XDG autostart / Windows HKCU Run）
+- 网络代理（Network Proxy）：滑动开关 + 配置弹窗（支持 `http`/`https`/`socks5`/`socks5h`、可选用户名/密码、从系统代理一键导入）
 - 网关端口
-- 历史版本（备份与恢复）
+- 高级：直连配置模式（滑动开关）、显示网关页（滑动开关）
 - 浏览器插件连接状态
-- 高级：显示网关页
 
 ### 6.8 浏览器插件
 
@@ -336,7 +366,7 @@
 ├── provider
 │   ├── list
 │   ├── add    <name> --url <u>
-│   ├── import --from-clipboard
+│   ├── import [json | --from-clipboard]
 │   ├── sync   <name>
 │   ├── test   <name>
 │   └── rm     <name>

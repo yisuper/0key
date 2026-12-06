@@ -231,7 +231,7 @@ export const api = {
     ),
   deleteAgent: (id: string) => req(`/0key/api/agents/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   mergeModels: (dstId: string, sourceId: string) =>
-    req<{ agent: AgentItem; added: number; skipped: number; apply_result?: { backup_id?: string } }>(
+    req<{ agent: AgentItem; added: number; skipped: number; apply_result?: { backup_id?: string; needs_restart?: boolean } }>(
       `/0key/api/agents/${encodeURIComponent(dstId)}/merge-models`,
       { method: 'POST', body: JSON.stringify({ source_id: sourceId }) },
     ),

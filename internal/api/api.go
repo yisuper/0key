@@ -1156,6 +1156,7 @@ func (s *Server) handleListAgents(w http.ResponseWriter, _ *http.Request) {
 		ConfigPathDisplay   string           `json:"config_path_display,omitempty"`
 		ConfigDir           string           `json:"config_dir,omitempty"`
 		DefaultModelDisplay string           `json:"default_model_display,omitempty"`
+		DefaultModelGroup   string           `json:"default_model_group,omitempty"`
 		AllowedProtocols    []store.Protocol `json:"allowed_protocols"`
 		GatewayKeyMasked    string           `json:"gateway_key_masked,omitempty"`
 		IssuesCount         int              `json:"issues_count"`
@@ -1174,8 +1175,12 @@ func (s *Server) handleListAgents(w http.ResponseWriter, _ *http.Request) {
 	for i := range d.Agents {
 		a := d.Agents[i]
 		def := ""
+		defGroup := ""
 		if a.DefaultModel != nil {
 			def = d.FormatModelRef(*a.DefaultModel)
+			if _, k := d.FindKeyByID(a.DefaultModel.KeyID); k != nil {
+				defGroup = k.Group
+			}
 		}
 		masked := ""
 		if a.GatewayKeyRef != "" {
@@ -1204,6 +1209,7 @@ func (s *Server) handleListAgents(w http.ResponseWriter, _ *http.Request) {
 			ConfigPathDisplay:   agents.ShortenHome(a.ConfigPath, homeDir),
 			ConfigDir:           agents.ShortenHome(cfgDir, homeDir),
 			DefaultModelDisplay: def,
+			DefaultModelGroup:   defGroup,
 			AllowedProtocols:    a.Type.AllowedProtocols(),
 			GatewayKeyMasked:    masked,
 			IssuesCount:         issues,

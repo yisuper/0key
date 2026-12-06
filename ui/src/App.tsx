@@ -796,6 +796,7 @@ function AgentsPage({
                   </div>
                   <div className="row-sub">
                     {a.default_model_display ? `Default: ${a.default_model_display}` : 'No default model'}
+                    {a.default_model_group ? ` · ${a.default_model_group}` : ''}
                     {showPath && pathDisplay ? ` · ${pathDisplay}` : ''}
                   </div>
                 </div>
@@ -895,8 +896,8 @@ function AgentDetailPage({
       ref: ModelRef
       uid: string
       providerName: string
-      providerURL: string
       keyName: string
+      keyGroup?: string
       model: ModelItem
     }[] = []
     for (const p of providers) {
@@ -908,8 +909,8 @@ function AgentDetailPage({
             ref: { key_id: k.id, model_id: m.id },
             uid: `${k.id}/${m.id}`,
             providerName: p.name,
-            providerURL: p.url,
             keyName: k.name,
+            keyGroup: k.group,
             model: m,
           })
         }
@@ -932,7 +933,7 @@ function AgentDetailPage({
   const q = search.trim().toLowerCase()
   const visibleModels = allCompatible.filter((m) => {
     if (hiddenSet.has(m.uid)) return false
-    if (q && !`${m.providerName}/${m.keyName}/${m.model.id} ${m.providerURL}`.toLowerCase().includes(q)) return false
+    if (q && !`${m.providerName}/${m.keyName}/${m.keyGroup || ''}/${m.model.id}`.toLowerCase().includes(q)) return false
     return true
   })
   const hiddenModels = allCompatible.filter((m) => hiddenSet.has(m.uid))
@@ -1001,7 +1002,11 @@ function AgentDetailPage({
     } catch (e) { onError(e) }
   }
 
-  const revealGatewayKey = async () => {
+  const toggleGatewayKeyReveal = async () => {
+    if (revealedKey) {
+      setRevealedKey(null)
+      return
+    }
     try {
       const res = await api.getAgentGatewayKey(agent.id)
       setRevealedKey(res.gateway_key)
@@ -1110,7 +1115,8 @@ function AgentDetailPage({
                       {testingKey === m.uid && <span className="badge">Testing...</span>}
                     </div>
                     <div className="row-sub">
-                      {m.providerName} / {m.keyName} · {m.providerURL}
+                      {m.providerName} / {m.keyName}
+                      {m.keyGroup ? ` · ${m.keyGroup}` : ''}
                     </div>
                   </div>
                 </div>
@@ -1185,8 +1191,13 @@ function AgentDetailPage({
             <div className="field-group">
               <h3 className="section-title" style={{ margin: 0 }}>Gateway Key</h3>
               <div className="form-row">
-                <span className="mono">{revealedKey || agent.gateway_key_masked || 'Not generated yet'}</span>
-                <button className="btn" onClick={revealGatewayKey}>Reveal</button>
+                <span
+                  className="mono inline-editable"
+                  title={revealedKey ? 'Click to hide' : 'Click to reveal'}
+                  onClick={toggleGatewayKeyReveal}
+                >
+                  {revealedKey || agent.gateway_key_masked || 'Not generated yet'}
+                </span>
                 <button className="btn" onClick={rotateKey}>Rotate</button>
                 {!allowKeys && <span className="row-sub">Key read/write disabled in default WebUI</span>}
               </div>
@@ -1300,16 +1311,6 @@ function ProvidersPage({
                 }),
             },
             {
-              label: 'Sync Models',
-              onClick: async () => {
-                try {
-                  await api.syncProvider(p.id)
-                  onNotify(`Synced models for ${p.name}`)
-                  onRefresh()
-                } catch (err) { onError(err) }
-              },
-            },
-            {
               label: 'Delete Provider',
               onClick: async () => {
                 try {
@@ -1394,8 +1395,37 @@ function ProviderDetailPage({
   const [group, setGroup] = useState('')
   const [secret, setSecret] = useState('')
   const [saving, setSaving] = useState(false)
+  const [syncing, setSyncing] = useState(false)
+  const [syncErrors, setSyncErrors] = useState<string[]>([])
   const [dragIdx, setDragIdx] = useState<number | null>(null)
   const [overIdx, setOverIdx] = useState<number | null>(null)
+
+  const provId = provider?.id
+  const keyCount = provider?.keys.length ?? 0
+
+  // Auto-sync models when opening a provider page.
+  useEffect(() => {
+    if (!provId || keyCount === 0) return
+    let cancelled = false
+    setSyncing(true)
+    setSyncErrors([])
+    api.syncProvider(provId)
+      .then((res) => {
+        if (cancelled) return
+        const errs = (res.results || [])
+          .filter((r) => r.error)
+          .map((r) => `${r.key_name}: ${r.error}`)
+        setSyncErrors(errs)
+        onRefresh()
+      })
+      .catch((err) => {
+        if (!cancelled) setSyncErrors([err instanceof Error ? err.message : String(err)])
+      })
+      .finally(() => {
+        if (!cancelled) setSyncing(false)
+      })
+    return () => { cancelled = true }
+  }, [provId])
 
   if (!provider) return null
 
@@ -1419,14 +1449,6 @@ function ProviderDetailPage({
     } finally {
       setSaving(false)
     }
-  }
-
-  const handleSync = async () => {
-    try {
-      await api.syncProvider(provider.id)
-      onNotify(`Synced models for ${provider.name}`)
-      onRefresh()
-    } catch (err) { onError(err) }
   }
 
   const handleDelete = async () => {
@@ -1468,13 +1490,22 @@ function ProviderDetailPage({
               } catch (e) { onError(e) }
             }}
           />
+          {syncing && <span className="badge">Syncing...</span>}
         </div>
         <div className="row-actions">
-          <button className="btn" onClick={handleSync}>Sync Models</button>
           <button className="btn primary" onClick={() => setAdding(!adding)}>+ Add Key</button>
         </div>
       </div>
       <div className="row-sub" style={{ marginBottom: 16 }}>{provider.url}</div>
+
+      {syncErrors.length > 0 && (
+        <div className="banner">
+          <strong>⚠ Auto-sync encountered issues:</strong>
+          {syncErrors.map((msg, i) => (
+            <div key={i} className="row-sub">{msg}</div>
+          ))}
+        </div>
+      )}
 
       {adding && (
         <form className="card-form" onSubmit={handleAddKey}>
@@ -1507,16 +1538,6 @@ function ProviderDetailPage({
                     onRefresh()
                   },
                 }),
-            },
-            {
-              label: 'Sync Models',
-              onClick: async () => {
-                try {
-                  const res = await api.syncKey(k.id)
-                  onNotify(`Synced ${res.models} models for ${k.name}`)
-                  onRefresh()
-                } catch (err) { onError(err) }
-              },
             },
             {
               label: 'Delete Key',
@@ -1605,7 +1626,29 @@ function KeyDetailPage({
   const [search, setSearch] = useState('')
   const [secret, setSecret] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
+  const [syncError, setSyncError] = useState<string | null>(null)
   const key = provider?.keys.find((k) => k.id === keyId)
+
+  // Auto-sync models when opening a key page.
+  useEffect(() => {
+    if (!keyId) return
+    let cancelled = false
+    setSecret(null)
+    setSyncing(true)
+    setSyncError(null)
+    api.syncKey(keyId)
+      .then(() => {
+        if (!cancelled) onRefresh()
+      })
+      .catch((err) => {
+        if (!cancelled) setSyncError(err instanceof Error ? err.message : String(err))
+      })
+      .finally(() => {
+        if (!cancelled) setSyncing(false)
+      })
+    return () => { cancelled = true }
+  }, [keyId])
+
   if (!provider || !key) return null
 
   const filtered = key.models.filter((m) => !search.trim() || m.id.toLowerCase().includes(search.trim().toLowerCase()))
@@ -1626,20 +1669,11 @@ function KeyDetailPage({
     } catch (e) { onError(e) }
   }
 
-  const syncModels = async () => {
-    setSyncing(true)
-    try {
-      const res = await api.syncKey(key.id)
-      onNotify(`Synced ${res.models} models for ${key.name}`)
-      onRefresh()
-    } catch (e) {
-      onError(e)
-    } finally {
-      setSyncing(false)
+  const toggleReveal = async () => {
+    if (secret) {
+      setSecret(null)
+      return
     }
-  }
-
-  const reveal = async () => {
     try {
       const r = await api.getKeySecret(key.id)
       setSecret(r.secret)
@@ -1673,16 +1707,25 @@ function KeyDetailPage({
               } catch (e) { onError(e) }
             }}
           />
+          {syncing && <span className="badge">Syncing...</span>}
         </div>
-        <button className="btn" onClick={syncModels} disabled={syncing}>
-          {syncing ? 'Syncing...' : 'Sync Models'}
-        </button>
       </div>
 
+      {syncError && (
+        <div className="banner">
+          <strong>⚠ Auto-sync failed:</strong> {syncError}
+        </div>
+      )}
+
       <div className="form-row" style={{ marginBottom: 20 }}>
-        <span className="mono">{secret || `sk-************${key.last4}`}</span>
-        <button className="btn" onClick={reveal}>Reveal</button>
-        {!allowKeys && <span className="row-sub">Disabled in default WebUI</span>}
+        <span
+          className="mono inline-editable"
+          title={secret ? 'Click to hide' : 'Click to reveal'}
+          onClick={toggleReveal}
+        >
+          {secret || `sk-************${key.last4}`}
+        </span>
+        {!allowKeys && <span className="row-sub">Click-to-reveal disabled in default WebUI</span>}
       </div>
 
       <div className="header" style={{ marginBottom: 10 }}>

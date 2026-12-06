@@ -47,6 +47,7 @@ export interface AgentItem {
   hidden_models?: ModelRef[]
   tier_map?: Record<string, ModelRef>
   default_model_display?: string
+  default_model_group?: string
   allowed_protocols: string[]
   gateway_key_masked?: string
   issues_count: number
@@ -168,7 +169,11 @@ export const api = {
   reorderProviders: (ids: string[]) =>
     req('/0key/api/providers/reorder', { method: 'PUT', body: JSON.stringify({ ids }) }),
   deleteProvider: (id: string) => req(`/0key/api/providers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  syncProvider: (id: string) => req(`/0key/api/providers/${encodeURIComponent(id)}/sync`, { method: 'POST' }),
+  syncProvider: (id: string) =>
+    req<{ provider: ProviderItem; results: { key_id: string; key_name: string; status: number; models: number; error?: string }[] }>(
+      `/0key/api/providers/${encodeURIComponent(id)}/sync`,
+      { method: 'POST' },
+    ),
   addKey: (provId: string, name: string, group: string, secret: string) =>
     req<{ key: KeyItem; sync_error?: string }>(`/0key/api/providers/${encodeURIComponent(provId)}/keys`, {
       method: 'POST',

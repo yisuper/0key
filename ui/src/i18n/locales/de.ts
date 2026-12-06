@@ -315,4 +315,10 @@ export const de: Messages = {
   'settings.sysProxyApply': 'Proxy anwenden',
   'settings.sysProxyNotNow': 'Nicht jetzt',
   'settings.sysProxyDontRemind': 'Nicht mehr erinnern',
+  'error.keyVerificationFailed': 'Schlüsselprüfung fehlgeschlagen',
+  'error.modelInUseTitle': 'Modell wird verwendet',
+  'error.cannotDisableProvider': 'Anbieter „{name}“ kann nicht deaktiviert werden, da er als Standardmodell für {agents} verwendet wird. Wechseln Sie zuerst zu einem anderen Modell.',
+  'error.cannotDisableKey': 'Schlüssel „{name}“ kann nicht deaktiviert werden, da er als Standardmodell für {agents} verwendet wird. Wechseln Sie zuerst zu einem anderen Modell.',
+  'error.cannotDisableModel': '„{name}“ kann nicht deaktiviert werden, da es das Standardmodell für {agents} ist. Wechseln Sie zuerst zu einem anderen Modell.',
+  'error.cannotHideModel': '„{name}“ kann nicht ausgeblendet werden, da es das Standardmodell für {agents} ist. Wechseln Sie zuerst zu einem anderen Modell.',
 }

@@ -315,4 +315,10 @@ export const tr: Messages = {
   'settings.sysProxyApply': 'Proxy Uygula',
   'settings.sysProxyNotNow': 'Şimdi Değil',
   'settings.sysProxyDontRemind': 'Bir Daha Hatırlatma',
+  'error.keyVerificationFailed': 'Anahtar Doğrulama Başarısız',
+  'error.modelInUseTitle': 'Model Kullanımda',
+  'error.cannotDisableProvider': '"{name}" sağlayıcısı {agents} için varsayılan model olarak kullanıldığından devre dışı bırakılamaz. Önce başka bir modele geçin.',
+  'error.cannotDisableKey': '"{name}" anahtarı {agents} için varsayılan model olarak kullanıldığından devre dışı bırakılamaz. Önce başka bir modele geçin.',
+  'error.cannotDisableModel': '"{name}" modeli {agents} için varsayılan model olduğundan devre dışı bırakılamaz. Önce başka bir modele geçin.',
+  'error.cannotHideModel': '"{name}" modeli {agents} için varsayılan model olduğundan gizlenemez. Önce başka bir modele geçin.',
 }

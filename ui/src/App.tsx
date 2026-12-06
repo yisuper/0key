@@ -688,7 +688,7 @@ export default function App() {
       if (err.code === 'key_verification_failed') {
         const fe = formatFriendlyError(err.message)
         setAlertModal({
-          title: 'Key Verification Failed',
+          title: t('error.keyVerificationFailed'),
           message: fe.summary,
           action: fe.action,
           detail: fe.detail,
@@ -696,9 +696,25 @@ export default function App() {
         return
       }
       if (err.code === 'model_in_use') {
+        const d = err.data || {}
+        const targetType = typeof d.target_type === 'string' ? d.target_type : ''
+        const targetName = typeof d.target_name === 'string' ? d.target_name : ''
+        const agentsList = Array.isArray(d.agents) ? d.agents.join(', ') : ''
+        let msg = shortenHome(err.message, homeDirRef.current)
+        if (targetName && agentsList) {
+          if (targetType === 'provider') {
+            msg = t('error.cannotDisableProvider', { name: targetName, agents: agentsList })
+          } else if (targetType === 'key') {
+            msg = t('error.cannotDisableKey', { name: targetName, agents: agentsList })
+          } else if (targetType === 'model') {
+            msg = t('error.cannotDisableModel', { name: targetName, agents: agentsList })
+          } else if (targetType === 'hide') {
+            msg = t('error.cannotHideModel', { name: targetName, agents: agentsList })
+          }
+        }
         setAlertModal({
-          title: 'Model In Use',
-          message: shortenHome(err.message, homeDirRef.current),
+          title: t('error.modelInUseTitle'),
+          message: msg,
         })
         return
       }
@@ -706,7 +722,7 @@ export default function App() {
       return
     }
     notify(String(err))
-  }, [notify])
+  }, [notify, t])
 
   const loadAll = useCallback(async () => {
     try {

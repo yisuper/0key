@@ -315,4 +315,10 @@ export const zhCN: Messages = {
   'settings.sysProxyApply': '应用代理',
   'settings.sysProxyNotNow': '暂不应用',
   'settings.sysProxyDontRemind': '不再提醒',
+  'error.keyVerificationFailed': 'Key 验证失败',
+  'error.modelInUseTitle': '模型正在使用中',
+  'error.cannotDisableProvider': '无法禁用供应商“{name}”，因为它被 {agents} 设为默认模型。请先切换至其他模型。',
+  'error.cannotDisableKey': '无法禁用 Key“{name}”，因为它被 {agents} 设为默认模型。请先切换至其他模型。',
+  'error.cannotDisableModel': '无法禁用模型“{name}”，因为它是 {agents} 的默认模型。请先切换至其他模型。',
+  'error.cannotHideModel': '无法隐藏模型“{name}”，因为它是 {agents} 的默认模型。请先切换至其他模型。',
 }

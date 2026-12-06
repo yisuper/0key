@@ -315,4 +315,10 @@ export const ru: Messages = {
   'settings.sysProxyApply': 'Применить прокси',
   'settings.sysProxyNotNow': 'Не сейчас',
   'settings.sysProxyDontRemind': 'Больше не напоминать',
+  'error.keyVerificationFailed': 'Ошибка проверки ключа',
+  'error.modelInUseTitle': 'Модель используется',
+  'error.cannotDisableProvider': 'Невозможно отключить провайдера «{name}», так как он используется как модель по умолчанию для {agents}. Сначала переключитесь на другую модель.',
+  'error.cannotDisableKey': 'Невозможно отключить ключ «{name}», так как он используется как модель по умолчанию для {agents}. Сначала переключитесь на другую модель.',
+  'error.cannotDisableModel': 'Невозможно отключить «{name}», так как это модель по умолчанию для {agents}. Сначала переключитесь на другую модель.',
+  'error.cannotHideModel': 'Невозможно скрыть «{name}», так как это модель по умолчанию для {agents}. Сначала переключитесь на другую модель.',
 }

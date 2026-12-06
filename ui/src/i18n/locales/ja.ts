@@ -315,4 +315,10 @@ export const ja: Messages = {
   'settings.sysProxyApply': 'プロキシを適用',
   'settings.sysProxyNotNow': '後で',
   'settings.sysProxyDontRemind': '今後表示しない',
+  'error.keyVerificationFailed': 'キーの検証に失敗しました',
+  'error.modelInUseTitle': '使用中のモデル',
+  'error.cannotDisableProvider': 'プロバイダー「{name}」は {agents} のデフォルトモデルとして使用されているため無効にできません。先に別のモデルに切り替えてください。',
+  'error.cannotDisableKey': 'キー「{name}」は {agents} のデフォルトモデルとして使用されているため無効にできません。先に別のモデルに切り替えてください。',
+  'error.cannotDisableModel': 'モデル「{name}」は {agents} のデフォルトモデルのため無効にできません。先に別のモデルに切り替えてください。',
+  'error.cannotHideModel': 'モデル「{name}」は {agents} のデフォルトモデルのため非表示にできません。先に別のモデルに切り替えてください。',
 }

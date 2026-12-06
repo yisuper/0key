@@ -177,11 +177,13 @@ export class APIError extends Error {
   status: number
   code?: string
   hint?: string
-  constructor(status: number, message: string, code?: string, hint?: string) {
+  data?: Record<string, unknown>
+  constructor(status: number, message: string, code?: string, hint?: string, data?: Record<string, unknown>) {
     super(message)
     this.status = status
     this.code = code
     this.hint = hint
+    this.data = data
   }
 }
 
@@ -194,7 +196,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const text = await res.text()
   const data = text ? JSON.parse(text) : {}
   if (!res.ok) {
-    throw new APIError(res.status, data.error || res.statusText, data.code, data.hint)
+    throw new APIError(res.status, data.error || res.statusText, data.code, data.hint, data)
   }
   return data as T
 }

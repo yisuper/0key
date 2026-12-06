@@ -315,4 +315,10 @@ export const ko: Messages = {
   'settings.sysProxyApply': '프록시 적용',
   'settings.sysProxyNotNow': '나중에',
   'settings.sysProxyDontRemind': '다시 알리지 않음',
+  'error.keyVerificationFailed': '키 확인 실패',
+  'error.modelInUseTitle': '사용 중인 모델',
+  'error.cannotDisableProvider': '공급자 "{name}"은(는) {agents}의 기본 모델로 사용 중이므로 비활성화할 수 없습니다. 먼저 다른 모델로 전환하세요.',
+  'error.cannotDisableKey': '키 "{name}"은(는) {agents}의 기본 모델로 사용 중이므로 비활성화할 수 없습니다. 먼저 다른 모델로 전환하세요.',
+  'error.cannotDisableModel': '모델 "{name}"은(는) {agents}의 기본 모델이므로 비활성화할 수 없습니다. 먼저 다른 모델로 전환하세요.',
+  'error.cannotHideModel': '모델 "{name}"은(는) {agents}의 기본 모델이므로 숨길 수 없습니다. 먼저 다른 모델로 전환하세요.',
 }

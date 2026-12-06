@@ -328,6 +328,12 @@ export const en = {
   'settings.sysProxyApply': 'Apply Proxy',
   'settings.sysProxyNotNow': 'Not Now',
   'settings.sysProxyDontRemind': "Don't Remind Again",
+  'error.keyVerificationFailed': 'Key Verification Failed',
+  'error.modelInUseTitle': 'Model In Use',
+  'error.cannotDisableProvider': 'Cannot disable provider "{name}" because it is used as the default model for {agents}. Switch to another model first.',
+  'error.cannotDisableKey': 'Cannot disable key "{name}" because it is used as the default model for {agents}. Switch to another model first.',
+  'error.cannotDisableModel': 'Cannot disable "{name}" because it is the default model for {agents}. Switch to another model first.',
+  'error.cannotHideModel': 'Cannot hide "{name}" because it is the default model for {agents}. Switch to another model first.',
 } as const
 
 export type MessageKey = keyof typeof en

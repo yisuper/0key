@@ -790,9 +790,11 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(usedBy) > 0 {
 			writeJSON(w, http.StatusConflict, map[string]any{
-				"error":  fmt.Sprintf("Cannot disable provider %q because it is used as the default model for %s. Switch to another model first.", p.Name, strings.Join(usedBy, ", ")),
-				"code":   "model_in_use",
-				"agents": usedBy,
+				"error":       fmt.Sprintf("Cannot disable provider %q because it is used as the default model for %s. Switch to another model first.", p.Name, strings.Join(usedBy, ", ")),
+				"code":        "model_in_use",
+				"target_type": "provider",
+				"target_name": p.Name,
+				"agents":      usedBy,
 			})
 			return
 		}
@@ -862,9 +864,11 @@ func (s *Server) handleUpdateKey(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(usedBy) > 0 {
 			writeJSON(w, http.StatusConflict, map[string]any{
-				"error":  fmt.Sprintf("Cannot disable key %q because it is used as the default model for %s. Switch to another model first.", existingKey.Name, strings.Join(usedBy, ", ")),
-				"code":   "model_in_use",
-				"agents": usedBy,
+				"error":       fmt.Sprintf("Cannot disable key %q because it is used as the default model for %s. Switch to another model first.", existingKey.Name, strings.Join(usedBy, ", ")),
+				"code":        "model_in_use",
+				"target_type": "key",
+				"target_name": existingKey.Name,
+				"agents":      usedBy,
 			})
 			return
 		}
@@ -1585,9 +1589,11 @@ func (s *Server) handleUpdateKeyModels(w http.ResponseWriter, r *http.Request) {
 			}
 			if len(usedBy) > 0 {
 				writeJSON(w, http.StatusConflict, map[string]any{
-					"error":  fmt.Sprintf("Cannot disable %q because it is the default model for %s. Switch to another model first.", mid, strings.Join(usedBy, ", ")),
-					"code":   "model_in_use",
-					"agents": usedBy,
+					"error":       fmt.Sprintf("Cannot disable %q because it is the default model for %s. Switch to another model first.", mid, strings.Join(usedBy, ", ")),
+					"code":        "model_in_use",
+					"target_type": "model",
+					"target_name": mid,
+					"agents":      usedBy,
 				})
 				return
 			}
@@ -1916,8 +1922,11 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 			for _, h := range *body.HiddenModels {
 				if h == *cur.DefaultModel {
 					writeJSON(w, http.StatusConflict, map[string]any{
-						"error": fmt.Sprintf("Cannot hide %q because it is the default model for %s. Switch to another model first.", h.ModelID, cur.Ref()),
-						"code":  "model_in_use",
+						"error":       fmt.Sprintf("Cannot hide %q because it is the default model for %s. Switch to another model first.", h.ModelID, cur.Ref()),
+						"code":        "model_in_use",
+						"target_type": "hide",
+						"target_name": h.ModelID,
+						"agents":      []string{cur.Ref()},
 					})
 					return
 				}

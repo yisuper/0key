@@ -315,4 +315,10 @@ export const zhTW: Messages = {
   'settings.sysProxyApply': '套用代理',
   'settings.sysProxyNotNow': '暫不套用',
   'settings.sysProxyDontRemind': '不再提醒',
+  'error.keyVerificationFailed': 'Key 驗證失敗',
+  'error.modelInUseTitle': '模型正在使用中',
+  'error.cannotDisableProvider': '無法停用供應商「{name}」，因為它被 {agents} 設為預設模型。請先切換至其他模型。',
+  'error.cannotDisableKey': '無法停用 Key「{name}」，因為它被 {agents} 設為預設模型。請先切換至其他模型。',
+  'error.cannotDisableModel': '無法停用模型「{name}」，因為它是 {agents} 的預設模型。請先切換至其他模型。',
+  'error.cannotHideModel': '無法隱藏模型「{name}」，因為它是 {agents} 的預設模型。請先切換至其他模型。',
 }

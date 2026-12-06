@@ -1263,8 +1263,12 @@ function ProvidersPage({
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [saving, setSaving] = useState(false)
+  const [showDisabled, setShowDisabled] = useState(false)
   const [dragIdx, setDragIdx] = useState<number | null>(null)
   const [overIdx, setOverIdx] = useState<number | null>(null)
+
+  const enabledProviders = providers.filter((p) => !p.disabled)
+  const disabledProviders = providers.filter((p) => p.disabled)
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -1293,14 +1297,53 @@ function ProvidersPage({
       setOverIdx(null)
       return
     }
-    const next = reorderList(providers, dragIdx, targetIdx)
+    const nextEnabled = reorderList(enabledProviders, dragIdx, targetIdx)
+    const ids = [...nextEnabled.map((p) => p.id), ...disabledProviders.map((p) => p.id)]
     setDragIdx(null)
     setOverIdx(null)
     try {
-      await api.reorderProviders(next.map((p) => p.id))
+      await api.reorderProviders(ids)
       onRefresh()
     } catch (e) { onError(e) }
   }
+
+  const toggleProviderDisabled = async (p: ProviderItem) => {
+    try {
+      await api.updateProvider(p.id, { disabled: !p.disabled })
+      onNotify(`${p.disabled ? 'Enabled' : 'Disabled'} ${p.name}`)
+      onRefresh()
+    } catch (err) { onError(err) }
+  }
+
+  const buildProvMenu = (p: ProviderItem): CtxMenuState['items'] => [
+    {
+      label: 'Rename',
+      onClick: () =>
+        onOpenRename({
+          title: 'Rename Provider',
+          name: p.name,
+          onSubmit: async (nextName) => {
+            await api.updateProvider(p.id, { name: nextName })
+            onNotify(`Renamed to ${nextName}`)
+            onRefresh()
+          },
+        }),
+    },
+    {
+      label: p.disabled ? 'Enable Provider' : 'Disable Provider',
+      onClick: () => toggleProviderDisabled(p),
+    },
+    {
+      label: 'Delete Provider',
+      onClick: async () => {
+        try {
+          await api.deleteProvider(p.id)
+          onNotify(`Deleted ${p.name}`)
+          onRefresh()
+        } catch (err) { onError(err) }
+      },
+    },
+  ]
 
   return (
     <div>
@@ -1324,34 +1367,9 @@ function ProvidersPage({
         </form>
       )}
       <div className="row-list">
-        {providers.length === 0 && <div className="row"><span className="row-sub">No providers yet.</span></div>}
-        {providers.map((p, idx) => {
+        {enabledProviders.length === 0 && <div className="row"><span className="row-sub">No enabled providers.</span></div>}
+        {enabledProviders.map((p, idx) => {
           const enabled = p.keys.reduce((acc, k) => acc + k.models.filter((m) => m.enabled).length, 0)
-          const buildProvMenu = (): CtxMenuState['items'] => [
-            {
-              label: 'Rename',
-              onClick: () =>
-                onOpenRename({
-                  title: 'Rename Provider',
-                  name: p.name,
-                  onSubmit: async (nextName) => {
-                    await api.updateProvider(p.id, { name: nextName })
-                    onNotify(`Renamed to ${nextName}`)
-                    onRefresh()
-                  },
-                }),
-            },
-            {
-              label: 'Delete Provider',
-              onClick: async () => {
-                try {
-                  await api.deleteProvider(p.id)
-                  onNotify(`Deleted ${p.name}`)
-                  onRefresh()
-                } catch (err) { onError(err) }
-              },
-            },
-          ]
           return (
             <div
               key={p.id}
@@ -1363,7 +1381,7 @@ function ProvidersPage({
               onDrop={() => handleDrop(idx)}
               onContextMenu={(e) => {
                 e.preventDefault()
-                onOpenCtxMenu({ x: e.clientX, y: e.clientY, items: buildProvMenu() })
+                onOpenCtxMenu({ x: e.clientX, y: e.clientY, items: buildProvMenu(p) })
               }}
               onClick={() => onSelect(p.id)}
             >
@@ -1381,28 +1399,12 @@ function ProvidersPage({
               </div>
               <div className="row-actions" onClick={(e) => e.stopPropagation()}>
                 <button
-                  type="button"
-                  role="switch"
-                  aria-checked={!p.disabled}
-                  aria-label={p.disabled ? `Enable ${p.name}` : `Disable ${p.name}`}
-                  className={`switch ${!p.disabled ? 'on' : ''}`}
-                  onClick={async () => {
-                    try {
-                      await api.updateProvider(p.id, { disabled: !p.disabled })
-                      onNotify(`${p.disabled ? 'Enabled' : 'Disabled'} ${p.name}`)
-                      onRefresh()
-                    } catch (err) { onError(err) }
-                  }}
-                >
-                  <span className="switch-thumb" />
-                </button>
-                <button
                   className="btn ellipsis"
                   aria-label="More actions"
                   onClick={(e) => {
                     e.stopPropagation()
                     const pos = menuPosFromButton(e.currentTarget)
-                    onOpenCtxMenu({ ...pos, items: buildProvMenu() })
+                    onOpenCtxMenu({ ...pos, items: buildProvMenu(p) })
                   }}
                 >
                   ⋯
@@ -1412,6 +1414,48 @@ function ProvidersPage({
           )
         })}
       </div>
+
+      {disabledProviders.length > 0 && (
+        <div className="section">
+          <button className="btn ghost" onClick={() => setShowDisabled(!showDisabled)}>
+            {showDisabled ? '▾' : '▸'} Disabled ({disabledProviders.length})
+          </button>
+          {showDisabled && (
+            <div className="row-list" style={{ marginTop: 8 }}>
+              {disabledProviders.map((p) => (
+                <div
+                  key={p.id}
+                  className="row clickable"
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    onOpenCtxMenu({ x: e.clientX, y: e.clientY, items: buildProvMenu(p) })
+                  }}
+                  onClick={() => onSelect(p.id)}
+                >
+                  <div className="row-main">
+                    <div className="row-title">{p.name}</div>
+                    <div className="row-sub">{p.url}</div>
+                  </div>
+                  <div className="row-actions" onClick={(e) => e.stopPropagation()}>
+                    <button className="btn" onClick={() => toggleProviderDisabled(p)}>Enable</button>
+                    <button
+                      className="btn ellipsis"
+                      aria-label="More actions"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        const pos = menuPosFromButton(e.currentTarget)
+                        onOpenCtxMenu({ ...pos, items: buildProvMenu(p) })
+                      }}
+                    >
+                      ⋯
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -1442,6 +1486,7 @@ function ProviderDetailPage({
   const [group, setGroup] = useState('')
   const [secret, setSecret] = useState('')
   const [saving, setSaving] = useState(false)
+  const [showDisabledKeys, setShowDisabledKeys] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [syncErrors, setSyncErrors] = useState<string[]>([])
   const [dragIdx, setDragIdx] = useState<number | null>(null)
@@ -1475,6 +1520,49 @@ function ProviderDetailPage({
   }, [provId])
 
   if (!provider) return null
+
+  const enabledKeys = provider.keys.filter((k) => !k.disabled)
+  const disabledKeys = provider.keys.filter((k) => k.disabled)
+
+  const toggleKeyDisabled = async (k: ProviderItem['keys'][number]) => {
+    try {
+      await api.updateKey(k.id, { disabled: !k.disabled })
+      onNotify(`${k.disabled ? 'Enabled' : 'Disabled'} key ${k.name}`)
+      onRefresh()
+    } catch (err) { onError(err) }
+  }
+
+  const buildKeyMenu = (k: ProviderItem['keys'][number]): CtxMenuState['items'] => [
+    {
+      label: 'Edit Name & Group',
+      onClick: () =>
+        onOpenRename({
+          title: 'Edit Key',
+          name: k.name,
+          withGroup: true,
+          group: k.group || '',
+          onSubmit: async (nextName, nextGroup) => {
+            await api.updateKey(k.id, { name: nextName, group: nextGroup ?? '' })
+            onNotify(`Updated key ${nextName}`)
+            onRefresh()
+          },
+        }),
+    },
+    {
+      label: k.disabled ? 'Enable Key' : 'Disable Key',
+      onClick: () => toggleKeyDisabled(k),
+    },
+    {
+      label: 'Delete Key',
+      onClick: async () => {
+        try {
+          await api.deleteKey(provider.id, k.id)
+          onNotify(`Deleted key ${k.name}`)
+          onRefresh()
+        } catch (err) { onError(err) }
+      },
+    },
+  ]
 
   const handleAddKey = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -1513,11 +1601,12 @@ function ProviderDetailPage({
       setOverIdx(null)
       return
     }
-    const next = reorderList(provider.keys, dragIdx, targetIdx)
+    const nextEnabled = reorderList(enabledKeys, dragIdx, targetIdx)
+    const ids = [...nextEnabled.map((k) => k.id), ...disabledKeys.map((k) => k.id)]
     setDragIdx(null)
     setOverIdx(null)
     try {
-      await api.reorderKeys(provider.id, next.map((k) => k.id))
+      await api.reorderKeys(provider.id, ids)
       onRefresh()
     } catch (e) { onError(e) }
   }
@@ -1567,36 +1656,9 @@ function ProviderDetailPage({
       )}
 
       <div className="row-list">
-        {provider.keys.length === 0 && <div className="row"><span className="row-sub">No keys yet.</span></div>}
-        {provider.keys.map((k, idx) => {
+        {enabledKeys.length === 0 && <div className="row"><span className="row-sub">No enabled keys.</span></div>}
+        {enabledKeys.map((k, idx) => {
           const enabled = k.models.filter((m) => m.enabled).length
-          const buildKeyMenu = (): CtxMenuState['items'] => [
-            {
-              label: 'Edit Name & Group',
-              onClick: () =>
-                onOpenRename({
-                  title: 'Edit Key',
-                  name: k.name,
-                  withGroup: true,
-                  group: k.group || '',
-                  onSubmit: async (nextName, nextGroup) => {
-                    await api.updateKey(k.id, { name: nextName, group: nextGroup ?? '' })
-                    onNotify(`Updated key ${nextName}`)
-                    onRefresh()
-                  },
-                }),
-            },
-            {
-              label: 'Delete Key',
-              onClick: async () => {
-                try {
-                  await api.deleteKey(provider.id, k.id)
-                  onNotify(`Deleted key ${k.name}`)
-                  onRefresh()
-                } catch (err) { onError(err) }
-              },
-            },
-          ]
           return (
             <div
               key={k.id}
@@ -1608,7 +1670,7 @@ function ProviderDetailPage({
               onDrop={() => handleDrop(idx)}
               onContextMenu={(e) => {
                 e.preventDefault()
-                onOpenCtxMenu({ x: e.clientX, y: e.clientY, items: buildKeyMenu() })
+                onOpenCtxMenu({ x: e.clientX, y: e.clientY, items: buildKeyMenu(k) })
               }}
               onClick={() => onSelectKey(k.id)}
             >
@@ -1624,28 +1686,12 @@ function ProviderDetailPage({
               </div>
               <div className="row-actions" onClick={(e) => e.stopPropagation()}>
                 <button
-                  type="button"
-                  role="switch"
-                  aria-checked={!k.disabled}
-                  aria-label={k.disabled ? `Enable ${k.name}` : `Disable ${k.name}`}
-                  className={`switch ${!k.disabled ? 'on' : ''}`}
-                  onClick={async () => {
-                    try {
-                      await api.updateKey(k.id, { disabled: !k.disabled })
-                      onNotify(`${k.disabled ? 'Enabled' : 'Disabled'} key ${k.name}`)
-                      onRefresh()
-                    } catch (err) { onError(err) }
-                  }}
-                >
-                  <span className="switch-thumb" />
-                </button>
-                <button
                   className="btn ellipsis"
                   aria-label="More actions"
                   onClick={(e) => {
                     e.stopPropagation()
                     const pos = menuPosFromButton(e.currentTarget)
-                    onOpenCtxMenu({ ...pos, items: buildKeyMenu() })
+                    onOpenCtxMenu({ ...pos, items: buildKeyMenu(k) })
                   }}
                 >
                   ⋯
@@ -1655,6 +1701,51 @@ function ProviderDetailPage({
           )
         })}
       </div>
+
+      {disabledKeys.length > 0 && (
+        <div className="section">
+          <button className="btn ghost" onClick={() => setShowDisabledKeys(!showDisabledKeys)}>
+            {showDisabledKeys ? '▾' : '▸'} Disabled ({disabledKeys.length})
+          </button>
+          {showDisabledKeys && (
+            <div className="row-list" style={{ marginTop: 8 }}>
+              {disabledKeys.map((k) => (
+                <div
+                  key={k.id}
+                  className="row clickable"
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    onOpenCtxMenu({ x: e.clientX, y: e.clientY, items: buildKeyMenu(k) })
+                  }}
+                  onClick={() => onSelectKey(k.id)}
+                >
+                  <div className="row-main">
+                    <div className="row-title">
+                      <span>{k.name}</span>
+                      {k.group && <span className="badge">{k.group}</span>}
+                    </div>
+                    <div className="row-sub mono">sk-****{k.last4}</div>
+                  </div>
+                  <div className="row-actions" onClick={(e) => e.stopPropagation()}>
+                    <button className="btn" onClick={() => toggleKeyDisabled(k)}>Enable</button>
+                    <button
+                      className="btn ellipsis"
+                      aria-label="More actions"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        const pos = menuPosFromButton(e.currentTarget)
+                        onOpenCtxMenu({ ...pos, items: buildKeyMenu(k) })
+                      }}
+                    >
+                      ⋯
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="section">
         <button className="btn danger" onClick={handleDelete}>Delete Provider</button>

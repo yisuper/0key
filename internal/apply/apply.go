@@ -186,6 +186,64 @@ func RestoreOriginal(s *store.Store, agent *store.AgentConfig) (string, error) {
 	return target.ID, nil
 }
 
+// RestoreAllManagedForQuit restores pre-takeover configs for all managed agents
+// before quitting, and records their IDs in d.PendingRetakeover so the next
+// startup silently re-takes them over.
+func RestoreAllManagedForQuit(s *store.Store, d *store.Data) ([]string, error) {
+	var restored []string
+	seen := map[string]bool{}
+	for _, id := range d.PendingRetakeover {
+		seen[id] = true
+	}
+	for i := range d.Agents {
+		a := &d.Agents[i]
+		if !a.Managed || a.Hidden || a.ConfigPath == "" {
+			continue
+		}
+		if bakID, err := RestoreOriginal(s, a); err == nil && bakID != "" {
+			restored = append(restored, a.ID)
+			if !seen[a.ID] {
+				d.PendingRetakeover = append(d.PendingRetakeover, a.ID)
+				seen[a.ID] = true
+			}
+		}
+	}
+	if err := s.Save(d); err != nil {
+		return restored, err
+	}
+	return restored, nil
+}
+
+// SilentRetakeover silently re-applies 0key configs for agents that were
+// temporarily restored on the previous quit, then clears PendingRetakeover.
+func SilentRetakeover(s *store.Store) (int, error) {
+	d, err := s.Load()
+	if err != nil {
+		return 0, err
+	}
+	if len(d.PendingRetakeover) == 0 {
+		return 0, nil
+	}
+	applied := 0
+	for _, id := range d.PendingRetakeover {
+		a := d.FindAgentByID(id)
+		if a == nil || !a.Managed || a.Hidden || a.ConfigPath == "" {
+			continue
+		}
+		if _, err := Apply(s, d, a, Options{
+			Action:  "retakeover",
+			Summary: "silent re-takeover on startup",
+		}); err == nil {
+			applied++
+		}
+	}
+	d.PendingRetakeover = nil
+	if err := s.Save(d); err != nil {
+		return applied, err
+	}
+	return applied, nil
+}
+
 type adapterContext struct {
 	store      *store.Store
 	data       *store.Data

@@ -325,12 +325,14 @@ export default function App() {
   const [copiedAgent, setCopiedAgent] = useState<{ id: string; name: string } | null>(null)
   const [copiedModelMeta, setCopiedModelMeta] = useState<CopiedModelMeta | null>(null)
 
-  // Overlays: context menu, model metadata editor modal, provider icon modal, rename modal, alert modal, toast
+  // Overlays: context menu, model metadata editor modal, provider icon modal, rename modal, alert modal, quit modal, toast
   const [ctxMenu, setCtxMenu] = useState<CtxMenuState | null>(null)
   const [editingModel, setEditingModel] = useState<EditingModelState | null>(null)
   const [editingProvIcon, setEditingProvIcon] = useState<ProviderItem | null>(null)
   const [renameModal, setRenameModal] = useState<RenameModalState | null>(null)
   const [alertModal, setAlertModal] = useState<{ title: string; message: string; action?: string; detail?: string } | null>(null)
+  const [quitStep, setQuitStep] = useState<0 | 1 | 2>(0)
+  const [quitting, setQuitting] = useState(false)
   const [toast, setToast] = useState<{ text: string; backupId?: string } | null>(null)
 
   const notify = useCallback((text: string, backupId?: string) => {
@@ -433,8 +435,26 @@ export default function App() {
         loadAll()
       } catch {}
     })
+    es.addEventListener('quit_requested', () => {
+      setQuitStep(1)
+    })
     return () => es.close()
   }, [needsAuth, loadAll, notify])
+
+  // Also intercept Alt+Q inside the desktop WebView.
+  useEffect(() => {
+    if (!status?.capabilities.is_desktop) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.altKey || e.metaKey) && e.key.toLowerCase() === 'q') {
+        if (!status.settings.gateway_disabled && agents.some((a) => a.managed && !a.hidden)) {
+          e.preventDefault()
+          setQuitStep(1)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [status, agents])
 
   useEffect(() => {
     if (tab === 'activity') {
@@ -736,6 +756,77 @@ export default function App() {
               )}
               <div style={{ flex: 1 }} />
               <button className="btn primary" onClick={() => setAlertModal(null)}>OK</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {quitStep === 1 && (
+        <div className="modal-backdrop" onClick={() => setQuitStep(0)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>Quit agent-0key?</h2>
+            <p style={{ margin: 0 }}>
+              Closing agent-0key will stop the local gateway, making connected agents unavailable.
+              You can hide it to the system tray instead.
+            </p>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn danger"
+                onClick={() => setQuitStep(2)}
+              >
+                Continue Quitting
+              </button>
+              <div style={{ flex: 1 }} />
+              <button
+                type="button"
+                className="btn primary"
+                onClick={async () => {
+                  setQuitStep(0)
+                  try { await api.hideApp() } catch {}
+                }}
+              >
+                Hide to Tray
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {quitStep === 2 && (
+        <div className="modal-backdrop" onClick={() => !quitting && setQuitStep(0)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>Restore Original Configs?</h2>
+            <p style={{ margin: 0 }}>
+              Before quitting, agent-0key can restore your agents’ original configurations from before takeover.
+            </p>
+            <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>
+              They will be silently re-taken over the next time agent-0key starts.
+            </p>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn"
+                disabled={quitting}
+                onClick={async () => {
+                  setQuitting(true)
+                  try { await api.quitApp(false) } catch (err) { setQuitting(false); handleErr(err) }
+                }}
+              >
+                Quit Without Restoring
+              </button>
+              <div style={{ flex: 1 }} />
+              <button
+                type="button"
+                className="btn primary"
+                disabled={quitting}
+                onClick={async () => {
+                  setQuitting(true)
+                  try { await api.quitApp(true) } catch (err) { setQuitting(false); handleErr(err) }
+                }}
+              >
+                {quitting ? 'Restoring...' : 'Restore & Quit'}
+              </button>
             </div>
           </div>
         </div>

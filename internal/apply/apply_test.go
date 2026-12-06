@@ -207,4 +207,31 @@ func TestApplyAllFiveAgents(t *testing.T) {
 	if !strings.Contains(string(restored), `"ANTHROPIC_MODEL":"old"`) {
 		t.Fatalf("expected original claude settings restored, got: %s", restored)
 	}
+
+	// 7. RestoreAllManagedForQuit + SilentRetakeover round-trip
+	_ = d.SetAgentManaged(cc.ID, true)
+	if _, err := Apply(s, d, d.FindAgentByID(cc.ID), Options{}); err != nil {
+		t.Fatalf("re-apply claude: %v", err)
+	}
+	_ = s.Save(d)
+	ids, err := RestoreAllManagedForQuit(s, d)
+	if err != nil || len(ids) != 1 || ids[0] != cc.ID {
+		t.Fatalf("RestoreAllManagedForQuit = %v, err=%v", ids, err)
+	}
+	afterQuit, _ := os.ReadFile(claudeSettings)
+	if !strings.Contains(string(afterQuit), `"ANTHROPIC_MODEL":"old"`) {
+		t.Fatalf("expected original config after quit restore, got: %s", afterQuit)
+	}
+	n, err := SilentRetakeover(s)
+	if err != nil || n != 1 {
+		t.Fatalf("SilentRetakeover = %d, err=%v", n, err)
+	}
+	afterRestart, _ := os.ReadFile(claudeSettings)
+	if !strings.Contains(string(afterRestart), `"apiKeyHelper"`) {
+		t.Fatalf("expected 0key config re-applied after SilentRetakeover, got: %s", afterRestart)
+	}
+	dReload, _ := s.Load()
+	if len(dReload.PendingRetakeover) != 0 {
+		t.Fatalf("expected PendingRetakeover cleared, got %v", dReload.PendingRetakeover)
+	}
 }

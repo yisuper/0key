@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/agent-0key/agent-0key/internal/api"
+	"github.com/agent-0key/agent-0key/internal/apply"
 	"github.com/agent-0key/agent-0key/internal/gateway"
 	"github.com/agent-0key/agent-0key/internal/store"
 )
@@ -60,6 +61,7 @@ func gatewayStartCmd() *cobra.Command {
 			if foreground {
 				ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 				defer stop()
+				_, _ = apply.SilentRetakeover(s)
 				gw := gateway.New(s, gateway.Options{Port: port})
 				apiSrv := api.New(api.Options{Store: s, Gateway: gw, AllowKeyAccess: false})
 				gw.SetAPIHandler(apiSrv.Handler())

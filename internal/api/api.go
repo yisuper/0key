@@ -29,13 +29,17 @@ import (
 type Host interface {
 	IsDesktop() bool
 	Notify(title, body string)
+	HideToTray()
+	ConfirmQuit()
 }
 
 // HeadlessHost is the default Host for WebUI and background gateway processes.
 type HeadlessHost struct{}
 
-func (HeadlessHost) IsDesktop() bool     { return false }
+func (HeadlessHost) IsDesktop() bool       { return false }
 func (HeadlessHost) Notify(string, string) {}
+func (HeadlessHost) HideToTray()           {}
+func (HeadlessHost) ConfirmQuit()          {}
 
 // Options configures the management API handler.
 type Options struct {
@@ -130,8 +134,41 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /0key/api/activity", s.handleListActivity)
 	mux.HandleFunc("GET /0key/api/events", s.handleEvents)
+	mux.HandleFunc("POST /0key/api/app/hide", s.handleAppHide)
+	mux.HandleFunc("POST /0key/api/app/quit", s.handleAppQuit)
 
 	return mux
+}
+
+// RequestQuit broadcasts a quit_requested event to connected desktop UI clients.
+func (s *Server) RequestQuit() {
+	s.broadcast("quit_requested", map[string]bool{"ok": true})
+}
+
+func (s *Server) handleAppHide(w http.ResponseWriter, _ *http.Request) {
+	s.host.HideToTray()
+	writeJSON(w, http.StatusOK, map[string]bool{"hidden": true})
+}
+
+func (s *Server) handleAppQuit(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Restore bool `json:"restore"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	var restored []string
+	if body.Restore {
+		s.mu.Lock()
+		if d, err := s.store.Load(); err == nil {
+			restored, _ = apply.RestoreAllManagedForQuit(s.store, d)
+		}
+		s.mu.Unlock()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"quitting": true, "restored": restored})
+	// Trigger actual quit asynchronously so the HTTP response flushes cleanly.
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		s.host.ConfirmQuit()
+	}()
 }
 
 func (s *Server) broadcast(evType string, data any) {

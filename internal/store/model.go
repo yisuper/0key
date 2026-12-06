@@ -198,10 +198,11 @@ func (a AgentConfig) Ref() string {
 }
 
 type Data struct {
-	Version         int           `json:"version"`
-	GatewayPort     int           `json:"gateway_port"`
-	GatewayDisabled bool          `json:"gateway_disabled,omitempty"`
-	ShowGatewayPage bool          `json:"show_gateway_page,omitempty"`
-	Providers       []Provider    `json:"providers"`
-	Agents          []AgentConfig `json:"agents"`
+	Version           int           `json:"version"`
+	GatewayPort       int           `json:"gateway_port"`
+	GatewayDisabled   bool          `json:"gateway_disabled,omitempty"`
+	ShowGatewayPage   bool          `json:"show_gateway_page,omitempty"`
+	PendingRetakeover []string      `json:"pending_retakeover,omitempty"`
+	Providers         []Provider    `json:"providers"`
+	Agents            []AgentConfig `json:"agents"`
 }

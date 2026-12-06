@@ -6,8 +6,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/agent-0key/agent-0key/internal/api"
 	"github.com/agent-0key/agent-0key/internal/apply"
@@ -19,14 +21,35 @@ import (
 // Supported reports whether this binary includes the desktop GUI.
 const Supported = true
 
-type desktopHost struct{}
+type desktopHost struct {
+	app       *application.App
+	win       *application.WebviewWindow
+	allowQuit *atomic.Bool
+}
 
-func (desktopHost) IsDesktop() bool       { return true }
-func (desktopHost) Notify(string, string) {}
+func (h *desktopHost) IsDesktop() bool       { return true }
+func (h *desktopHost) Notify(string, string) {}
+func (h *desktopHost) HideToTray() {
+	if h.win != nil {
+		h.win.Hide()
+	}
+}
+func (h *desktopHost) ConfirmQuit() {
+	if h.allowQuit != nil {
+		h.allowQuit.Store(true)
+	}
+	if h.app != nil {
+		h.app.Quit()
+	}
+}
 
 // Run starts the Wails v3 desktop GUI, SystemTray, and (if none is already
 // running on the configured port) an in-process local gateway.
 func Run(s *store.Store) error {
+	// Silently re-take over any agents whose original configs were temporarily
+	// restored on the previous quit.
+	_, _ = apply.SilentRetakeover(s)
+
 	d, err := s.Load()
 	if err != nil {
 		return err
@@ -50,33 +73,72 @@ func Run(s *store.Store) error {
 		}()
 	}
 
+	var allowQuit atomic.Bool
+	host := &desktopHost{allowQuit: &allowQuit}
+
 	// Desktop in-process handler: shares the exact same /0key/api and embedded SPA as WebUI,
 	// with desktop privileges (AllowKeyAccess=true) and no TCP auth overhead.
 	desktopAPI := api.New(api.Options{
 		Store:          s,
 		Gateway:        localGW,
-		Host:           desktopHost{},
+		Host:           host,
 		AllowKeyAccess: true,
 	})
 	mux := http.NewServeMux()
 	mux.Handle("/0key/api/", desktopAPI.Handler())
 	mux.Handle("/", uiassets.FileServer())
 
+	var win *application.WebviewWindow
 	app := application.New(application.Options{
 		Name:        "agent-0key",
 		Description: "Manage LLM API keys and configure agents",
 		Assets: application.AssetOptions{
 			Handler: mux,
 		},
+		ShouldQuit: func() bool {
+			if allowQuit.Load() {
+				return true
+			}
+			// Only intercept quit in gateway mode when at least one managed agent exists.
+			if cur, err := s.Load(); err == nil && !cur.GatewayDisabled {
+				hasManaged := false
+				for _, a := range cur.Agents {
+					if a.Managed && !a.Hidden {
+						hasManaged = true
+						break
+					}
+				}
+				if hasManaged {
+					if win != nil {
+						win.Show()
+						win.Focus()
+					}
+					desktopAPI.RequestQuit()
+					return false
+				}
+			}
+			return true
+		},
 	})
+	host.app = app
 
-	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
+	win = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:     "agent-0key",
 		Width:     980,
 		Height:    680,
 		MinWidth:  720,
 		MinHeight: 500,
 		URL:       "/",
+	})
+	host.win = win
+
+	// Closing the window hides it to the system tray instead of killing the gateway.
+	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		if allowQuit.Load() {
+			return
+		}
+		win.Hide()
+		e.Cancel()
 	})
 
 	// SystemTray with quick model switching per managed agent.

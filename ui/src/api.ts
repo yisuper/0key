@@ -259,4 +259,11 @@ export const api = {
     const qs = p.toString()
     return req<{ entries: ActivityEntry[] }>(`/0key/api/activity${qs ? `?${qs}` : ''}`)
   },
+
+  hideApp: () => req<{ hidden: boolean }>('/0key/api/app/hide', { method: 'POST' }),
+  quitApp: (restore: boolean) =>
+    req<{ quitting: boolean; restored?: string[] }>('/0key/api/app/quit', {
+      method: 'POST',
+      body: JSON.stringify({ restore }),
+    }),
 }

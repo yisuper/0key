@@ -2553,7 +2553,7 @@ function ProvidersPage({
                     </div>
                   </div>
                   <div className="row-actions" onClick={(e) => e.stopPropagation()}>
-                    <button className="btn" onClick={() => toggleProviderDisabled(p)}>Enable</button>
+                    <button className="btn" onClick={() => toggleProviderDisabled(p)}>{t('common.enable')}</button>
                     <button
                       className="btn ellipsis"
                       aria-label={t('common.moreActions')}
@@ -4623,7 +4623,7 @@ function AgentHistoryModal({
             </p>
             <div className="modal-footer">
               <button type="button" className="btn" disabled={busy} onClick={() => setConfirmState(null)}>
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -4659,10 +4659,10 @@ function AgentHistoryModal({
                 </div>
                 <div className="row-actions">
                   <button type="button" className="btn" disabled={busy} onClick={() => doRestore(h.id)}>
-                    Restore
+                    {t('common.restore')}
                   </button>
                   <button type="button" className="btn danger" disabled={busy} onClick={() => doDelete(h.id)}>
-                    Delete
+                    {t('common.delete')}
                   </button>
                 </div>
               </div>

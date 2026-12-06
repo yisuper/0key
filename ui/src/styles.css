@@ -604,19 +604,46 @@ html, body, #root {
   transform: translateX(16px);
 }
 
-.switch-issue-dot {
+.switch-issue-btn {
+  position: relative;
+  border: none;
+  background: transparent;
+  color: #d97706;
+  font-size: 16px;
+  line-height: 1;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.switch-issue-btn:hover {
+  background: var(--warn-bg);
+}
+
+.switch-issue-btn::after {
+  content: attr(data-tip);
   position: absolute;
-  top: -5px;
-  right: -5px;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  background: #ff9500;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: #1d1d1f;
   color: #fff;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 15px;
-  text-align: center;
-  border: 1.5px solid #fff;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  padding: 4px 8px;
+  border-radius: 6px;
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s ease 0.1s;
+  z-index: 60;
+}
+
+.switch-issue-btn:hover::after {
+  opacity: 1;
 }

@@ -785,21 +785,28 @@ function AgentsPage({
               </div>
             </div>
             <div className="row-actions" onClick={(e) => e.stopPropagation()}>
+              {a.managed && a.issues_count > 0 && (
+                <button
+                  type="button"
+                  className="switch-issue-btn"
+                  data-tip={`${a.issues_count} ${a.issues_count === 1 ? 'issue' : 'issues'}`}
+                  aria-label={`${a.issues_count} ${a.issues_count === 1 ? 'issue' : 'issues'}`}
+                  onClick={() => onSelect(a.id)}
+                >
+                  ⚠
+                </button>
+              )}
               <div className="switch-wrap">
                 <button
                   type="button"
                   role="switch"
                   aria-checked={a.managed}
                   aria-label={a.managed ? `Disable ${a.name}` : `Manage ${a.name}`}
-                  title={a.managed && a.issues_count > 0 ? `${a.issues_count} ${a.issues_count === 1 ? 'issue' : 'issues'}` : undefined}
                   className={`switch ${a.managed ? 'on' : ''}`}
                   onClick={() => toggleManaged(a)}
                 >
                   <span className="switch-thumb" />
                 </button>
-                {a.managed && a.issues_count > 0 && (
-                  <span className="switch-issue-dot" aria-hidden="true">!</span>
-                )}
               </div>
               <button
                 className="btn ellipsis"

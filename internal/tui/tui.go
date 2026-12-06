@@ -3,7 +3,9 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -26,6 +28,7 @@ const (
 	tabProviders
 	tabActivity
 	tabGateway
+	tabBackup
 	tabSettings
 )
 
@@ -34,11 +37,30 @@ type viewMode int
 const (
 	modeList viewMode = iota
 	modeAgentDetail
+	modeAgentHistory
 	modeAgentAddType
 	modeAgentAddName
 	modeProviderKeys
 	modeKeyModels
 )
+
+type modelTestResult struct {
+	OK        bool
+	LatencyMs int64
+	Status    int
+	Err       string
+}
+
+type testOneMsg struct {
+	KeyID   string
+	ModelID string
+	Result  modelTestResult
+}
+
+type testAllMsg struct {
+	KeyID   string
+	Results map[string]modelTestResult
+}
 
 type Model struct {
 	store  *store.Store
@@ -48,6 +70,7 @@ type Model struct {
 
 	tab        tabKind
 	mode       viewMode
+	prevMode   viewMode
 	cursor     int
 	showHidden bool
 	errorsOnly bool
@@ -62,6 +85,10 @@ type Model struct {
 	selAgentID    string
 	selProviderID string
 	selKeyID      string
+
+	// Per-model test results keyed by "keyID/modelID"
+	testResults map[string]modelTestResult
+	testing     bool
 
 	// Fuzzy search input
 	searching bool
@@ -90,12 +117,13 @@ func New(s *store.Store) (Model, error) {
 		return Model{}, err
 	}
 	m := Model{
-		store:  s,
-		data:   d,
-		width:  90,
-		height: 28,
-		tab:    tabAgents,
-		mode:   modeList,
+		store:       s,
+		data:        d,
+		width:       96,
+		height:      28,
+		tab:         tabAgents,
+		mode:        modeList,
+		testResults: map[string]modelTestResult{},
 	}
 	m.refreshHealth()
 	return m, nil
@@ -126,7 +154,7 @@ func (m Model) visibleTabs() []tabKind {
 	if m.data.ShowGatewayPage {
 		tabs = append(tabs, tabGateway)
 	}
-	tabs = append(tabs, tabSettings)
+	tabs = append(tabs, tabBackup, tabSettings)
 	return tabs
 }
 
@@ -137,6 +165,42 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		return m, nil
+	case testOneMsg:
+		m.testing = false
+		if m.testResults == nil {
+			m.testResults = map[string]modelTestResult{}
+		}
+		m.testResults[msg.KeyID+"/"+msg.ModelID] = msg.Result
+		if msg.Result.OK {
+			m.statusMsg = fmt.Sprintf("%s: available (%dms)", msg.ModelID, msg.Result.LatencyMs)
+		} else {
+			errTxt := msg.Result.Err
+			if errTxt == "" {
+				errTxt = fmt.Sprintf("HTTP %d", msg.Result.Status)
+			}
+			m.statusMsg = fmt.Sprintf("%s: failed (%s)", msg.ModelID, errTxt)
+		}
+		return m, nil
+	case testAllMsg:
+		m.testing = false
+		if m.testResults == nil {
+			m.testResults = map[string]modelTestResult{}
+		}
+		okCount, failCount := 0, 0
+		for mid, r := range msg.Results {
+			m.testResults[msg.KeyID+"/"+mid] = r
+			if r.OK {
+				okCount++
+			} else {
+				failCount++
+			}
+		}
+		if failCount > 0 {
+			m.statusMsg = fmt.Sprintf("Tested %d models: %d available, %d unavailable (press f to disable unavailable)", okCount+failCount, okCount, failCount)
+		} else {
+			m.statusMsg = fmt.Sprintf("Tested %d models: all available", okCount)
+		}
 		return m, nil
 	case tea.KeyMsg:
 		return m.handleKey(msg)
@@ -181,11 +245,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				at := store.KnownAgentTypes[m.addTypeIdx]
 				agt, err := m.data.AddAgent(name, at, "", "", store.AgentSourceManual)
 				if err != nil {
-					m.statusMsg = "error: " + err.Error()
+					m.statusMsg = "Error: " + err.Error()
 				} else {
 					_, _ = m.store.EnsureGatewayKey(agt.GatewayKeyRef)
 					_ = m.store.Save(m.data)
-					m.statusMsg = fmt.Sprintf("added %s (%s)", agt.Ref(), agt.Type)
+					m.statusMsg = fmt.Sprintf("Added %s (%s)", agt.Ref(), agt.Type)
 				}
 			}
 			m.mode = modeList
@@ -218,7 +282,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				}
 			}
 			return m, nil
-		case "1", "2", "3", "4", "5":
+		case "1", "2", "3", "4", "5", "6":
 			idx := int(k[0] - '1')
 			tabs := m.visibleTabs()
 			if idx < len(tabs) {
@@ -245,20 +309,24 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case tabGateway:
 			if k == "r" {
 				m.refreshHealth()
-				m.statusMsg = "refreshed gateway status"
+				m.statusMsg = "Refreshed gateway status"
 			}
 			return m, nil
+		case tabBackup:
+			return m.handleBackupKey(k), nil
 		case tabSettings:
 			return m.handleSettingsKey(k), nil
 		}
 	case modeAgentDetail:
-		return m.handleAgentDetailKey(k), nil
+		return m.handleAgentDetailKey(k)
+	case modeAgentHistory:
+		return m.handleAgentHistoryKey(k), nil
 	case modeAgentAddType:
 		return m.handleAgentAddTypeKey(k), nil
 	case modeProviderKeys:
 		return m.handleProviderKeysKey(k), nil
 	case modeKeyModels:
-		return m.handleKeyModelsKey(k), nil
+		return m.handleKeyModelsKey(k)
 	}
 	return m, nil
 }
@@ -269,18 +337,18 @@ func (m *Model) undoLast() {
 	if id == "" {
 		entries, err := mgr.List("")
 		if err != nil || len(entries) == 0 {
-			m.statusMsg = "nothing to undo"
+			m.statusMsg = "Nothing to undo"
 			return
 		}
 		id = entries[0].ID
 	}
 	entry, err := mgr.Restore(id)
 	if err != nil {
-		m.statusMsg = "undo failed: " + err.Error()
+		m.statusMsg = "Undo failed: " + err.Error()
 		return
 	}
 	m.lastBakID = ""
-	m.statusMsg = fmt.Sprintf("undid change (restored %s)", entry.ID)
+	m.statusMsg = fmt.Sprintf("Undid change (restored %s)", entry.ID)
 }
 
 func (m Model) visibleAgents() []store.AgentConfig {
@@ -312,10 +380,10 @@ func (m Model) handleAgentsListKey(k string) Model {
 		found := agents.Scan(agents.DefaultScanEnv())
 		rep, err := agents.MergeScanned(m.data, found, m.store.GetSecret)
 		if err != nil {
-			m.statusMsg = "scan error: " + err.Error()
+			m.statusMsg = "Scan error: " + err.Error()
 		} else {
 			_ = m.store.Save(m.data)
-			m.statusMsg = fmt.Sprintf("scan: %d added, %d moved, %d existing", len(rep.Added), len(rep.Moved), len(rep.Existing))
+			m.statusMsg = fmt.Sprintf("Scan: %d added, %d moved, %d existing", len(rep.Added), len(rep.Moved), len(rep.Existing))
 		}
 	case "a":
 		m.mode = modeAgentAddType
@@ -330,17 +398,17 @@ func (m Model) handleAgentsListKey(k string) Model {
 					_, _ = m.store.EnsureGatewayKey(a.GatewayKeyRef)
 					_ = m.store.Save(m.data)
 					if a.ConfigPath != "" {
-						if res, err := apply.Apply(m.store, m.data, a, apply.Options{Action: "enable"}); err == nil && res != nil {
+						if res, err := apply.Apply(m.store, m.data, a, apply.Options{Action: "enable", Summary: "Enabled management"}); err == nil && res != nil {
 							m.lastBakID = res.BackupID
 						}
 					}
-					m.statusMsg = fmt.Sprintf("managed %s · press u to undo", a.Ref())
+					m.statusMsg = fmt.Sprintf("Managed %s · press u to undo", a.Ref())
 				} else {
 					_ = m.store.Save(m.data)
 					if a.ConfigPath != "" {
 						_, _ = apply.RestoreOriginal(m.store, a)
 					}
-					m.statusMsg = fmt.Sprintf("unmanaged %s", a.Ref())
+					m.statusMsg = fmt.Sprintf("Unmanaged %s", a.Ref())
 				}
 			}
 		}
@@ -352,8 +420,31 @@ func (m Model) handleAgentsListKey(k string) Model {
 					m.statusMsg = err.Error()
 				} else {
 					_ = m.store.Save(m.data)
-					m.statusMsg = fmt.Sprintf("updated visibility of %s", a.Ref())
+					m.statusMsg = fmt.Sprintf("Updated visibility of %s", a.Ref())
 				}
+			}
+		}
+	case "b":
+		if m.cursor < len(list) {
+			m.selAgentID = list[m.cursor].ID
+			m.prevMode = modeList
+			m.mode = modeAgentHistory
+			m.cursor = 0
+		}
+	case "x":
+		if m.cursor < len(list) {
+			a := list[m.cursor]
+			if secRef, err := m.data.RemoveAgent(a.ID); err != nil {
+				m.statusMsg = err.Error()
+			} else {
+				if secRef != "" {
+					_ = m.store.DeleteSecret(secRef)
+				}
+				_ = m.store.Save(m.data)
+				if m.cursor > 0 && m.cursor >= len(m.visibleAgents()) {
+					m.cursor--
+				}
+				m.statusMsg = fmt.Sprintf("Deleted %s", a.Ref())
 			}
 		}
 	case "enter":
@@ -387,12 +478,14 @@ func (m Model) handleAgentAddTypeKey(k string) Model {
 }
 
 type agentModelChoice struct {
-	Ref          store.ModelRef
-	Label        string
-	Context      int
-	Protocols    []store.Protocol
-	Selected     bool
-	IsDefault    bool
+	Ref       store.ModelRef
+	Label     string
+	KeyName   string
+	Context   int
+	Protocols []store.Protocol
+	Selected  bool
+	Hidden    bool
+	IsDefault bool
 }
 
 func (m Model) agentModelChoices(a *store.AgentConfig) []agentModelChoice {
@@ -403,26 +496,42 @@ func (m Model) agentModelChoices(a *store.AgentConfig) []agentModelChoice {
 	for _, r := range a.Models {
 		selSet[r] = true
 	}
+	hidSet := map[store.ModelRef]bool{}
+	for _, r := range a.HiddenModels {
+		hidSet[r] = true
+	}
 	q := strings.ToLower(strings.TrimSpace(m.searchBuf))
 	var out []agentModelChoice
 	for _, p := range m.data.Providers {
+		if p.Disabled {
+			continue
+		}
 		for _, k := range p.Keys {
+			if k.Disabled {
+				continue
+			}
 			for _, mod := range k.Models {
 				if !mod.Enabled || !a.Type.SupportsModel(mod) {
 					continue
 				}
 				ref := store.ModelRef{KeyID: k.ID, ModelID: mod.ID}
-				label := m.data.FormatModelRef(ref)
-				if q != "" && !fuzzyMatch(strings.ToLower(label), q) {
+				isHidden := hidSet[ref]
+				if isHidden && !m.showHidden {
+					continue
+				}
+				label := p.Name + "/" + mod.ID
+				if q != "" && !fuzzyMatch(strings.ToLower(label+"/"+k.Name), q) {
 					continue
 				}
 				isDef := a.DefaultModel != nil && *a.DefaultModel == ref
 				out = append(out, agentModelChoice{
 					Ref:       ref,
 					Label:     label,
+					KeyName:   k.Name,
 					Context:   mod.ContextWindow,
 					Protocols: mod.Protocols,
-					Selected:  selSet[ref],
+					Selected:  selSet[ref] || a.Type.IsMultiModelAgent(),
+					Hidden:    isHidden,
 					IsDefault: isDef,
 				})
 			}
@@ -431,7 +540,7 @@ func (m Model) agentModelChoices(a *store.AgentConfig) []agentModelChoice {
 	return out
 }
 
-func (m Model) handleAgentDetailKey(k string) Model {
+func (m Model) handleAgentDetailKey(k string) (tea.Model, tea.Cmd) {
 	a := m.data.FindAgentByID(m.selAgentID)
 	choices := m.agentModelChoices(a)
 	switch k {
@@ -449,8 +558,31 @@ func (m Model) handleAgentDetailKey(k string) Model {
 		if m.cursor < len(choices)-1 {
 			m.cursor++
 		}
-	case " ":
+	case "H":
+		m.showHidden = !m.showHidden
+		m.cursor = 0
+	case "h":
 		if a != nil && m.cursor < len(choices) {
+			ch := choices[m.cursor]
+			if !ch.Hidden && ch.IsDefault {
+				m.statusMsg = fmt.Sprintf("Cannot hide %s while it is the default model", ch.Label)
+				return m, nil
+			}
+			if ch.Hidden {
+				a.HiddenModels = slices.DeleteFunc(a.HiddenModels, func(r store.ModelRef) bool { return r == ch.Ref })
+				_ = m.store.Save(m.data)
+				m.applyIfManaged(a, "Restored 1 hidden model")
+			} else {
+				a.HiddenModels = append(a.HiddenModels, ch.Ref)
+				_ = m.store.Save(m.data)
+				m.applyIfManaged(a, "Hid 1 model")
+			}
+			if m.cursor > 0 && m.cursor >= len(m.agentModelChoices(a)) {
+				m.cursor--
+			}
+		}
+	case " ":
+		if a != nil && m.cursor < len(choices) && !a.Type.IsMultiModelAgent() {
 			ch := choices[m.cursor]
 			if ch.Selected {
 				_ = m.data.RemoveAgentModel(a.ID, ch.Ref)
@@ -458,23 +590,96 @@ func (m Model) handleAgentDetailKey(k string) Model {
 				_ = m.data.AddAgentModel(a.ID, ch.Ref)
 			}
 			_ = m.store.Save(m.data)
-			m.applyIfManaged(a, "updated models for "+a.Ref())
+			m.applyIfManaged(a, "Updated models")
 		}
 	case "enter", "d":
 		if a != nil && m.cursor < len(choices) {
 			ch := choices[m.cursor]
+			if ch.Hidden {
+				m.statusMsg = "Restore this hidden model first (press h)"
+				return m, nil
+			}
 			_ = m.data.SetAgentDefaultModel(a.ID, ch.Ref)
 			_ = m.store.Save(m.data)
-			m.applyIfManaged(a, fmt.Sprintf("%s default -> %s", a.Ref(), ch.Label))
+			m.applyIfManaged(a, fmt.Sprintf("Switched default model to %s", ch.Ref.ModelID))
+		}
+	case "t":
+		if a != nil && m.cursor < len(choices) && !m.testing {
+			ch := choices[m.cursor]
+			m.testing = true
+			m.statusMsg = fmt.Sprintf("Testing %s...", ch.Label)
+			return m, m.testSingleModelCmd(ch.Ref.KeyID, ch.Ref.ModelID)
+		}
+	case "b":
+		if a != nil {
+			m.prevMode = modeAgentDetail
+			m.mode = modeAgentHistory
+			m.cursor = 0
 		}
 	case "R":
 		if a != nil {
 			if newKey, err := m.store.RotateGatewayKey(a.GatewayKeyRef); err == nil {
-				m.applyIfManaged(a, "rotated gateway key: "+store.Mask(newKey))
+				m.applyIfManaged(a, "Rotated gateway key: "+store.Mask(newKey))
 			}
 		}
 	case "u":
 		m.undoLast()
+	}
+	return m, nil
+}
+
+func (m Model) handleAgentHistoryKey(k string) Model {
+	a := m.data.FindAgentByID(m.selAgentID)
+	mgr := backup.NewManager(m.store.Dir)
+	entries, _ := mgr.List(m.selAgentID)
+	switch k {
+	case "esc":
+		m.mode = m.prevMode
+		m.cursor = 0
+	case "up", "k":
+		if m.cursor > 0 {
+			m.cursor--
+		}
+	case "down", "j":
+		if m.cursor < len(entries)-1 {
+			m.cursor++
+		}
+	case "n":
+		if a != nil && a.ConfigPath != "" {
+			if _, err := apply.SnapshotAgent(m.store, a, "Manual backup"); err != nil {
+				m.statusMsg = "Backup failed: " + err.Error()
+			} else {
+				m.statusMsg = fmt.Sprintf("Backed up %s config", a.Ref())
+			}
+		}
+	case "enter":
+		if m.cursor < len(entries) {
+			if entry, err := mgr.Restore(entries[m.cursor].ID); err != nil {
+				m.statusMsg = "Restore failed: " + err.Error()
+			} else {
+				m.statusMsg = "Restored snapshot " + entry.ID
+			}
+		}
+	case "d":
+		if m.cursor < len(entries) {
+			if err := mgr.Delete(entries[m.cursor].ID); err != nil {
+				m.statusMsg = "Delete failed: " + err.Error()
+			} else {
+				if m.cursor > 0 && m.cursor >= len(entries)-1 {
+					m.cursor--
+				}
+				m.statusMsg = ""
+			}
+		}
+	case "D":
+		if len(entries) > 0 {
+			if _, err := mgr.DeleteAll(m.selAgentID); err != nil {
+				m.statusMsg = "Delete all failed: " + err.Error()
+			} else {
+				m.cursor = 0
+				m.statusMsg = ""
+			}
+		}
 	}
 	return m
 }
@@ -482,7 +687,7 @@ func (m Model) handleAgentDetailKey(k string) Model {
 func (m *Model) applyIfManaged(a *store.AgentConfig, okMsg string) {
 	if a.Managed && a.ConfigPath != "" {
 		if res, err := apply.Apply(m.store, m.data, a, apply.Options{Summary: okMsg}); err != nil {
-			m.statusMsg = "apply error: " + err.Error()
+			m.statusMsg = "Apply error: " + err.Error()
 			return
 		} else if res != nil && res.BackupID != "" {
 			m.lastBakID = res.BackupID
@@ -491,6 +696,15 @@ func (m *Model) applyIfManaged(a *store.AgentConfig, okMsg string) {
 		}
 	}
 	m.statusMsg = okMsg
+}
+
+func (m Model) findDefaultConflict(check func(ref store.ModelRef) bool) string {
+	for _, a := range m.data.Agents {
+		if a.DefaultModel != nil && check(*a.DefaultModel) {
+			return fmt.Sprintf("Cannot disable: %s is the default model for %s", a.DefaultModel.ModelID, a.Ref())
+		}
+	}
+	return ""
 }
 
 func (m Model) handleProvidersListKey(k string) Model {
@@ -509,6 +723,39 @@ func (m Model) handleProvidersListKey(k string) Model {
 			m.mode = modeProviderKeys
 			m.cursor = 0
 		}
+	case "d":
+		if m.cursor < len(m.data.Providers) {
+			p := &m.data.Providers[m.cursor]
+			if !p.Disabled {
+				keyIDs := map[string]bool{}
+				for _, key := range p.Keys {
+					keyIDs[key.ID] = true
+				}
+				if msg := m.findDefaultConflict(func(r store.ModelRef) bool { return keyIDs[r.KeyID] }); msg != "" {
+					m.statusMsg = msg
+					return m
+				}
+			}
+			p.Disabled = !p.Disabled
+			_ = m.store.Save(m.data)
+			m.statusMsg = ""
+		}
+	case "x":
+		if m.cursor < len(m.data.Providers) {
+			p := m.data.Providers[m.cursor]
+			if secRefs, err := m.data.RemoveProvider(p.Name); err != nil {
+				m.statusMsg = err.Error()
+			} else {
+				for _, ref := range secRefs {
+					_ = m.store.DeleteSecret(ref)
+				}
+				_ = m.store.Save(m.data)
+				if m.cursor > 0 && m.cursor >= len(m.data.Providers) {
+					m.cursor--
+				}
+				m.statusMsg = ""
+			}
+		}
 	case "s":
 		if m.cursor < len(m.data.Providers) {
 			p := &m.data.Providers[m.cursor]
@@ -526,7 +773,7 @@ func (m Model) handleProvidersListKey(k string) Model {
 				}
 			}
 			_ = m.store.Save(m.data)
-			m.statusMsg = fmt.Sprintf("synced %s (%d key(s))", p.Name, synced)
+			m.statusMsg = fmt.Sprintf("Synced %s (%d key(s))", p.Name, synced)
 		}
 	}
 	return m
@@ -549,6 +796,53 @@ func (m Model) handleProviderKeysKey(k string) Model {
 	case "down", "j":
 		if m.cursor < len(p.Keys)-1 {
 			m.cursor++
+		}
+	case "d":
+		if m.cursor < len(p.Keys) {
+			key := &p.Keys[m.cursor]
+			if !key.Disabled {
+				if msg := m.findDefaultConflict(func(r store.ModelRef) bool { return r.KeyID == key.ID }); msg != "" {
+					m.statusMsg = msg
+					return m
+				}
+			}
+			key.Disabled = !key.Disabled
+			_ = m.store.Save(m.data)
+			m.statusMsg = ""
+		}
+	case "s":
+		if m.cursor < len(p.Keys) {
+			key := &p.Keys[m.cursor]
+			sec, err := m.store.GetSecret(key.SecretRef)
+			if err != nil {
+				m.statusMsg = "Secret missing: " + err.Error()
+				return m
+			}
+			cat, _ := catalog.EnsureFresh(context.Background(), m.store.CatalogPath(), catalog.Options{})
+			res, err := provider.NewClient().FetchModels(context.Background(), p.URL, sec)
+			if err != nil {
+				m.statusMsg = "Sync failed: " + err.Error()
+				return m
+			}
+			key.Models = provider.MergeModels(key.Models, res.Models, cat)
+			_ = m.store.Save(m.data)
+			m.statusMsg = fmt.Sprintf("Synced %d models for %s", len(key.Models), key.Name)
+		}
+	case "x":
+		if m.cursor < len(p.Keys) {
+			key := p.Keys[m.cursor]
+			if secRef, err := m.data.RemoveKey(p.Name, key.Name); err != nil {
+				m.statusMsg = err.Error()
+			} else {
+				if secRef != "" {
+					_ = m.store.DeleteSecret(secRef)
+				}
+				_ = m.store.Save(m.data)
+				if m.cursor > 0 && m.cursor >= len(p.Keys) {
+					m.cursor--
+				}
+				m.statusMsg = ""
+			}
 		}
 	case "enter":
 		if m.cursor < len(p.Keys) {
@@ -575,11 +869,11 @@ func (m Model) filteredKeyModels(key *store.Key) []int {
 	return idxs
 }
 
-func (m Model) handleKeyModelsKey(k string) Model {
+func (m Model) handleKeyModelsKey(k string) (tea.Model, tea.Cmd) {
 	_, key := m.data.FindKeyByID(m.selKeyID)
 	if key == nil {
 		m.mode = modeProviderKeys
-		return m
+		return m, nil
 	}
 	idxs := m.filteredKeyModels(key)
 	switch k {
@@ -600,24 +894,174 @@ func (m Model) handleKeyModelsKey(k string) Model {
 	case " ", "enter":
 		if m.cursor < len(idxs) {
 			mod := &key.Models[idxs[m.cursor]]
+			if mod.Enabled {
+				ref := store.ModelRef{KeyID: key.ID, ModelID: mod.ID}
+				if msg := m.findDefaultConflict(func(r store.ModelRef) bool { return r == ref }); msg != "" {
+					m.statusMsg = msg
+					return m, nil
+				}
+			}
 			mod.Enabled = !mod.Enabled
 			_ = m.store.Save(m.data)
-			m.statusMsg = fmt.Sprintf("model %s enabled=%v", mod.ID, mod.Enabled)
+			m.statusMsg = ""
 		}
 	case "a":
 		for _, idx := range idxs {
 			key.Models[idx].Enabled = true
 		}
 		_ = m.store.Save(m.data)
-		m.statusMsg = "enabled all visible models"
+		m.statusMsg = ""
 	case "n":
+		skipped := 0
 		for _, idx := range idxs {
+			ref := store.ModelRef{KeyID: key.ID, ModelID: key.Models[idx].ID}
+			if m.findDefaultConflict(func(r store.ModelRef) bool { return r == ref }) != "" {
+				skipped++
+				continue
+			}
 			key.Models[idx].Enabled = false
 		}
 		_ = m.store.Save(m.data)
-		m.statusMsg = "disabled all visible models"
+		if skipped > 0 {
+			m.statusMsg = fmt.Sprintf("Kept %d default model(s) enabled", skipped)
+		} else {
+			m.statusMsg = ""
+		}
+	case "t":
+		if m.cursor < len(idxs) && !m.testing {
+			mod := key.Models[idxs[m.cursor]]
+			m.testing = true
+			m.statusMsg = fmt.Sprintf("Testing %s...", mod.ID)
+			return m, m.testSingleModelCmd(key.ID, mod.ID)
+		}
+	case "T":
+		if len(idxs) > 0 && !m.testing {
+			m.testing = true
+			m.statusMsg = fmt.Sprintf("Testing %d models (uses minimal tokens)...", len(idxs))
+			modelIDs := make([]string, 0, len(idxs))
+			for _, idx := range idxs {
+				modelIDs = append(modelIDs, key.Models[idx].ID)
+			}
+			return m, m.testAllModelsCmd(key.ID, modelIDs)
+		}
+	case "f":
+		disabled, skipped := 0, 0
+		for _, idx := range idxs {
+			mod := &key.Models[idx]
+			r, ok := m.testResults[key.ID+"/"+mod.ID]
+			if !ok || r.OK || !mod.Enabled {
+				continue
+			}
+			ref := store.ModelRef{KeyID: key.ID, ModelID: mod.ID}
+			if m.findDefaultConflict(func(x store.ModelRef) bool { return x == ref }) != "" {
+				skipped++
+				continue
+			}
+			mod.Enabled = false
+			disabled++
+		}
+		_ = m.store.Save(m.data)
+		if disabled == 0 && skipped == 0 {
+			m.statusMsg = "No failed enabled models to disable (press T to test all first)"
+		} else if skipped > 0 {
+			m.statusMsg = fmt.Sprintf("Disabled %d unavailable model(s); kept %d default model(s)", disabled, skipped)
+		} else {
+			m.statusMsg = fmt.Sprintf("Disabled %d unavailable model(s)", disabled)
+		}
 	}
-	return m
+	return m, nil
+}
+
+func (m Model) testSingleModelCmd(keyID, modelID string) tea.Cmd {
+	p, key := m.data.FindKeyByID(keyID)
+	if p == nil || key == nil {
+		return nil
+	}
+	var proto store.Protocol
+	for _, mod := range key.Models {
+		if mod.ID == modelID {
+			proto = mod.PrimaryProtocol()
+			break
+		}
+	}
+	if proto == "" {
+		proto = store.ProtoChat
+	}
+	baseURL := p.URL
+	secRef := key.SecretRef
+	st := m.store
+	return func() tea.Msg {
+		sec, err := st.GetSecret(secRef)
+		if err != nil {
+			return testOneMsg{KeyID: keyID, ModelID: modelID, Result: modelTestResult{OK: false, Err: err.Error()}}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		res := provider.NewClient().ProbeProtocol(ctx, baseURL, sec, modelID, proto)
+		return testOneMsg{
+			KeyID:   keyID,
+			ModelID: modelID,
+			Result: modelTestResult{
+				OK:        res.OK,
+				LatencyMs: res.LatencyMS,
+				Status:    res.StatusCode,
+				Err:       res.Error,
+			},
+		}
+	}
+}
+
+func (m Model) testAllModelsCmd(keyID string, modelIDs []string) tea.Cmd {
+	p, key := m.data.FindKeyByID(keyID)
+	if p == nil || key == nil {
+		return nil
+	}
+	protos := make(map[string]store.Protocol, len(key.Models))
+	for _, mod := range key.Models {
+		pr := mod.PrimaryProtocol()
+		if pr == "" {
+			pr = store.ProtoChat
+		}
+		protos[mod.ID] = pr
+	}
+	baseURL := p.URL
+	secRef := key.SecretRef
+	st := m.store
+	return func() tea.Msg {
+		sec, err := st.GetSecret(secRef)
+		results := make(map[string]modelTestResult, len(modelIDs))
+		if err != nil {
+			for _, id := range modelIDs {
+				results[id] = modelTestResult{OK: false, Err: err.Error()}
+			}
+			return testAllMsg{KeyID: keyID, Results: results}
+		}
+		client := provider.NewClient()
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 4)
+		for _, mid := range modelIDs {
+			wg.Add(1)
+			go func(id string) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				res := client.ProbeProtocol(ctx, baseURL, sec, id, protos[id])
+				mu.Lock()
+				results[id] = modelTestResult{
+					OK:        res.OK,
+					LatencyMs: res.LatencyMS,
+					Status:    res.StatusCode,
+					Err:       res.Error,
+				}
+				mu.Unlock()
+			}(mid)
+		}
+		wg.Wait()
+		return testAllMsg{KeyID: keyID, Results: results}
+	}
 }
 
 func (m Model) handleActivityKey(k string) Model {
@@ -626,15 +1070,66 @@ func (m Model) handleActivityKey(k string) Model {
 		m.errorsOnly = !m.errorsOnly
 	case "r":
 		m.refreshHealth()
-		m.statusMsg = "refreshed activity"
+		m.statusMsg = "Refreshed activity"
+	}
+	return m
+}
+
+func (m Model) handleBackupKey(k string) Model {
+	appMgr := backup.NewAppManager(m.store.Dir)
+	baks, _ := appMgr.List()
+	cfg := m.data.EffectiveBackupSettings()
+	switch k {
+	case "up", "k":
+		if m.cursor > 0 {
+			m.cursor--
+		}
+	case "down", "j":
+		if m.cursor < len(baks)-1 {
+			m.cursor++
+		}
+	case "n":
+		if _, err := appMgr.Create(m.store, "manual", true, cfg.AutoBackupRetainCount); err != nil {
+			m.statusMsg = "Backup failed: " + err.Error()
+		} else {
+			m.statusMsg = "Created 0key config backup"
+		}
+	case "a":
+		cfg.AutoBackupEnabled = !cfg.AutoBackupEnabled
+		m.data.Backup = &cfg
+		_ = m.store.Save(m.data)
+		m.statusMsg = ""
+	case "g":
+		cfg.AgentBackupEnabled = !cfg.AgentBackupEnabled
+		m.data.Backup = &cfg
+		_ = m.store.Save(m.data)
+		m.statusMsg = ""
+	case "enter":
+		if m.cursor < len(baks) {
+			if _, err := appMgr.Restore(m.store, baks[m.cursor].ID); err != nil {
+				m.statusMsg = "Restore failed: " + err.Error()
+			} else {
+				m.reload()
+				m.statusMsg = "Restored 0key config backup " + baks[m.cursor].ID
+			}
+		}
+	case "d":
+		if m.cursor < len(baks) {
+			if err := appMgr.Delete(baks[m.cursor].ID); err != nil {
+				m.statusMsg = "Delete failed: " + err.Error()
+			} else {
+				if m.cursor > 0 && m.cursor >= len(baks)-1 {
+					m.cursor--
+				}
+				m.statusMsg = ""
+			}
+		}
 	}
 	return m
 }
 
 func (m Model) handleSettingsKey(k string) Model {
-	mgr := backup.NewManager(m.store.Dir)
-	baks, _ := mgr.List("")
-	total := 2 + len(baks)
+	const total = 3
 	switch k {
 	case "up", "k":
 		if m.cursor > 0 {
@@ -647,22 +1142,31 @@ func (m Model) handleSettingsKey(k string) Model {
 	case " ", "enter":
 		switch m.cursor {
 		case 0:
-			m.data.ShowGatewayPage = !m.data.ShowGatewayPage
-			_ = m.store.Save(m.data)
-			m.statusMsg = fmt.Sprintf("show gateway page = %v", m.data.ShowGatewayPage)
-		case 1:
-			m.data.GatewayDisabled = !m.data.GatewayDisabled
-			_ = m.store.Save(m.data)
-			m.statusMsg = fmt.Sprintf("gateway disabled (direct mode) = %v", m.data.GatewayDisabled)
-		default:
-			idx := m.cursor - 2
-			if idx >= 0 && idx < len(baks) {
-				if entry, err := mgr.Restore(baks[idx].ID); err != nil {
-					m.statusMsg = "restore error: " + err.Error()
-				} else {
-					m.statusMsg = "restored backup " + entry.ID
+			cat, err := catalog.Sync(context.Background(), m.store.CatalogPath(), catalog.Options{})
+			if err != nil {
+				m.statusMsg = "Catalog sync failed: " + err.Error()
+				return m
+			}
+			updated := 0
+			for pi := range m.data.Providers {
+				for ki := range m.data.Providers[pi].Keys {
+					for mi := range m.data.Providers[pi].Keys[ki].Models {
+						if provider.ApplyCatalogMetadata(&m.data.Providers[pi].Keys[ki].Models[mi], cat) {
+							updated++
+						}
+					}
 				}
 			}
+			_ = m.store.Save(m.data)
+			m.statusMsg = fmt.Sprintf("Synced models.dev (%d models, updated %d)", cat.Size(), updated)
+		case 1:
+			m.data.ShowGatewayPage = !m.data.ShowGatewayPage
+			_ = m.store.Save(m.data)
+			m.statusMsg = ""
+		case 2:
+			m.data.GatewayDisabled = !m.data.GatewayDisabled
+			_ = m.store.Save(m.data)
+			m.statusMsg = ""
 		}
 	}
 	return m
@@ -680,6 +1184,20 @@ var (
 	warnStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
 	errStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
 )
+
+func padVisual(s string, width int) string {
+	w := lipgloss.Width(s)
+	if w >= width {
+		return s
+	}
+	return s + strings.Repeat(" ", width-w)
+}
+
+func stripScheme(raw string) string {
+	raw = strings.TrimPrefix(raw, "https://")
+	raw = strings.TrimPrefix(raw, "http://")
+	return strings.TrimRight(raw, "/")
+}
 
 func (m Model) View() string {
 	var b strings.Builder
@@ -724,11 +1242,15 @@ func (m Model) View() string {
 			b.WriteString(m.viewActivity())
 		case tabGateway:
 			b.WriteString(m.viewGateway())
+		case tabBackup:
+			b.WriteString(m.viewBackup())
 		case tabSettings:
 			b.WriteString(m.viewSettings())
 		}
 	case modeAgentDetail:
 		b.WriteString(m.viewAgentDetail())
+	case modeAgentHistory:
+		b.WriteString(m.viewAgentHistory())
 	case modeAgentAddType:
 		b.WriteString(m.viewAgentAddType())
 	case modeAgentAddName:
@@ -752,7 +1274,18 @@ func (m Model) viewAgentsList() string {
 	if len(list) == 0 {
 		return dimStyle.Render("No agents found. Press 's' to scan or 'a' to add manually.\n")
 	}
+	nameColW := 18
+	for _, a := range list {
+		if w := lipgloss.Width(a.Ref()); w > nameColW {
+			nameColW = w
+		}
+	}
+	const statusColW = 12
+
 	var b strings.Builder
+	header := "      " + padVisual("Agent", nameColW) + "  " + padVisual("Status", statusColW) + "  Model"
+	b.WriteString(dimStyle.Render(header) + "\n")
+
 	for i, a := range list {
 		prefix := "  "
 		if i == m.cursor {
@@ -762,13 +1295,15 @@ func (m Model) viewAgentsList() string {
 		if a.Managed {
 			box = "[x]"
 		}
-		status := dimStyle.Render("unmanaged")
+		var status string
 		if a.Hidden {
 			status = dimStyle.Render("hidden")
-		} else if a.Managed {
+		} else if !a.Managed {
+			status = dimStyle.Render("unmanaged")
+		} else {
 			rep := doctor.CheckAgent(m.store, m.data, &a, doctor.Env{GatewayOnline: &m.gwOnline})
 			if len(rep.Issues) == 0 {
-				status = okStyle.Render("✓")
+				status = okStyle.Render("✓ ready")
 			} else {
 				status = warnStyle.Render(fmt.Sprintf("⚠ %d", len(rep.Issues)))
 			}
@@ -777,11 +1312,13 @@ func (m Model) viewAgentsList() string {
 		if a.DefaultModel != nil {
 			def = m.data.FormatModelRef(*a.DefaultModel)
 		}
-		line := fmt.Sprintf("%s%s %-18s  %-10s  %s", prefix, box, a.Ref(), status, def)
+		nameCell := padVisual(a.Ref(), nameColW)
+		statusCell := padVisual(status, statusColW)
 		if i == m.cursor {
-			line = selRow.Render(line)
+			nameCell = selRow.Render(nameCell)
+			def = selRow.Render(def)
 		}
-		b.WriteString(line + "\n")
+		fmt.Fprintf(&b, "%s%s %s  %s  %s\n", prefix, box, nameCell, statusCell, def)
 	}
 	return b.String()
 }
@@ -814,7 +1351,7 @@ func (m Model) viewAgentDetail() string {
 		}
 		fmt.Fprintf(&b, "Search: %s%s\n", m.searchBuf, cur)
 	}
-	b.WriteString("\nModels (protocol-filtered):\n")
+	b.WriteString("\nModels:\n")
 	choices := m.agentModelChoices(a)
 	if len(choices) == 0 {
 		b.WriteString(dimStyle.Render("  No compatible enabled models.\n"))
@@ -824,15 +1361,55 @@ func (m Model) viewAgentDetail() string {
 		if i == m.cursor {
 			prefix = "> "
 		}
-		box := "[ ]"
-		if ch.Selected {
-			box = "[x]"
-		}
 		defMark := " "
 		if ch.IsDefault {
-			defMark = "●"
+			defMark = okStyle.Render("●")
 		}
-		line := fmt.Sprintf("%s%s %s %-36s  %dk", prefix, box, defMark, ch.Label, ch.Context/1000)
+		label := padVisual(ch.Label, 38)
+		extra := fmt.Sprintf("%dk", ch.Context/1000)
+		if ch.Hidden {
+			extra += "  " + dimStyle.Render("[hidden]")
+		}
+		if res, ok := m.testResults[ch.Ref.KeyID+"/"+ch.Ref.ModelID]; ok {
+			if res.OK {
+				extra += "  " + okStyle.Render(fmt.Sprintf("✓ %dms", res.LatencyMs))
+			} else {
+				extra += "  " + errStyle.Render("✗ failed")
+			}
+		}
+		if i == m.cursor {
+			label = selRow.Render(label)
+		}
+		fmt.Fprintf(&b, "%s%s %s  %s\n", prefix, defMark, label, extra)
+	}
+	return b.String()
+}
+
+func (m Model) viewAgentHistory() string {
+	a := m.data.FindAgentByID(m.selAgentID)
+	name := m.selAgentID
+	if a != nil {
+		name = a.Ref()
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\n\n", titleStyle.Render("‹ History · "+name))
+	mgr := backup.NewManager(m.store.Dir)
+	entries, _ := mgr.List(m.selAgentID)
+	if len(entries) == 0 {
+		b.WriteString(dimStyle.Render("  No config history yet. Press 'n' to create a snapshot.\n"))
+		return b.String()
+	}
+	for i, h := range entries {
+		prefix := "  "
+		if i == m.cursor {
+			prefix = "> "
+		}
+		ts := h.Timestamp.Local().Format("2006-01-02 15:04:05")
+		summary := h.Summary
+		if summary == "" {
+			summary = h.Action
+		}
+		line := fmt.Sprintf("%s%s  %s", prefix, padVisual(ts, 19), summary)
 		if i == m.cursor {
 			line = selRow.Render(line)
 		}
@@ -870,21 +1447,26 @@ func (m Model) viewProvidersList() string {
 		}
 		enabled := 0
 		for _, k := range p.Keys {
+			if k.Disabled {
+				continue
+			}
 			for _, mod := range k.Models {
 				if mod.Enabled {
 					enabled++
 				}
 			}
 		}
-		badge := ""
-		if p.IsNew {
-			badge = " [NEW]"
+		name := p.Name
+		if p.Disabled {
+			name += " [disabled]"
+		} else if p.IsNew {
+			name += " [NEW]"
 		}
-		line := fmt.Sprintf("%s%-18s%s  %d key(s)  %d enabled  %s", prefix, p.Name, badge, len(p.Keys), enabled, dimStyle.Render(p.URL))
+		nameCell := padVisual(name, 22)
 		if i == m.cursor {
-			line = selRow.Render(line)
+			nameCell = selRow.Render(nameCell)
 		}
-		b.WriteString(line + "\n")
+		fmt.Fprintf(&b, "%s%s  %d key(s)  %3d enabled  %s\n", prefix, nameCell, len(p.Keys), enabled, dimStyle.Render(stripScheme(p.URL)))
 	}
 	return b.String()
 }
@@ -895,7 +1477,7 @@ func (m Model) viewProviderKeys() string {
 		return "Provider not found.\n"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s  %s\n\n", titleStyle.Render("‹ "+p.Name), dimStyle.Render(p.URL))
+	fmt.Fprintf(&b, "%s  %s\n\n", titleStyle.Render("‹ "+p.Name), dimStyle.Render(stripScheme(p.URL)))
 	for i, k := range p.Keys {
 		prefix := "  "
 		if i == m.cursor {
@@ -907,11 +1489,15 @@ func (m Model) viewProviderKeys() string {
 				enabled++
 			}
 		}
-		line := fmt.Sprintf("%s%-14s  group:%-10s  sk-****%s  %d/%d enabled", prefix, k.Name, k.Group, k.Last4, enabled, len(k.Models))
-		if i == m.cursor {
-			line = selRow.Render(line)
+		name := k.Name
+		if k.Disabled {
+			name += " [disabled]"
 		}
-		b.WriteString(line + "\n")
+		nameCell := padVisual(name, 20)
+		if i == m.cursor {
+			nameCell = selRow.Render(nameCell)
+		}
+		fmt.Fprintf(&b, "%s%s  group:%-10s  sk-****%s  %d/%d enabled\n", prefix, nameCell, k.Group, k.Last4, enabled, len(k.Models))
 	}
 	return b.String()
 }
@@ -942,11 +1528,19 @@ func (m Model) viewKeyModels() string {
 		if mod.Enabled {
 			box = "[x]"
 		}
-		line := fmt.Sprintf("%s%s %-34s  %dk  %v", prefix, box, mod.ID, mod.ContextWindow/1000, mod.Protocols)
+		idCell := padVisual(mod.ID, 38)
 		if i == m.cursor {
-			line = selRow.Render(line)
+			idCell = selRow.Render(idCell)
 		}
-		b.WriteString(line + "\n")
+		status := ""
+		if res, ok := m.testResults[key.ID+"/"+mod.ID]; ok {
+			if res.OK {
+				status = "  " + okStyle.Render(fmt.Sprintf("✓ %dms", res.LatencyMs))
+			} else {
+				status = "  " + errStyle.Render("✗ failed")
+			}
+		}
+		fmt.Fprintf(&b, "%s%s %s  %4dk%s\n", prefix, box, idCell, mod.ContextWindow/1000, status)
 	}
 	return b.String()
 }
@@ -969,8 +1563,8 @@ func (m Model) viewActivity() string {
 		if e.ProviderName != "" {
 			route = e.ProviderName + "/" + e.KeyName
 		}
-		b.WriteString(fmt.Sprintf("  %s  %-14s  %-22s  %-18s  %3d  %4dms\n",
-			e.Timestamp.Local().Format("15:04:05"), e.AgentName, e.Model, route, e.StatusCode, e.LatencyMs))
+		fmt.Fprintf(&b, "  %s  %-14s  %-22s  %-18s  %3d  %4dms\n",
+			e.Timestamp.Local().Format("15:04:05"), e.AgentName, e.Model, route, e.StatusCode, e.LatencyMs)
 	}
 	return b.String()
 }
@@ -990,9 +1584,41 @@ func (m Model) viewGateway() string {
 	return b.String()
 }
 
+func (m Model) viewBackup() string {
+	cfg := m.data.EffectiveBackupSettings()
+	var b strings.Builder
+	b.WriteString(titleStyle.Render("0key Configuration Backups") + "\n")
+	fmt.Fprintf(&b, "  [%s] Automatic config backups (every %dh, keep %d)   (press a)\n",
+		boolMark(cfg.AutoBackupEnabled), cfg.AutoBackupIntervalHrs, cfg.AutoBackupRetainCount)
+	fmt.Fprintf(&b, "  [%s] Auto-backup agent configs before apply (keep %d) (press g)\n",
+		boolMark(cfg.AgentBackupEnabled), cfg.AgentBackupRetainCount)
+	b.WriteString(dimStyle.Render("  Agent config snapshots: open Agents → press b for History\n\n"))
+
+	appMgr := backup.NewAppManager(m.store.Dir)
+	baks, _ := appMgr.List()
+	if len(baks) == 0 {
+		b.WriteString(dimStyle.Render("  No 0key config backups yet. Press 'n' to create one.\n"))
+		return b.String()
+	}
+	for i, bak := range baks {
+		prefix := "  "
+		if i == m.cursor {
+			prefix = "> "
+		}
+		line := fmt.Sprintf("%s%s  %-11s  %d providers · %d agents",
+			prefix, bak.Timestamp.Local().Format("2006-01-02 15:04"), bak.Reason, bak.Providers, bak.Agents)
+		if i == m.cursor {
+			line = selRow.Render(line)
+		}
+		b.WriteString(line + "\n")
+	}
+	return b.String()
+}
+
 func (m Model) viewSettings() string {
 	var b strings.Builder
 	items := []string{
+		"Sync Model Metadata Catalog (models.dev)",
 		fmt.Sprintf("[%s] Show Gateway Page (advanced)", boolMark(m.data.ShowGatewayPage)),
 		fmt.Sprintf("[%s] Direct Config Mode (disable gateway; writes real keys to agent configs)", boolMark(m.data.GatewayDisabled)),
 	}
@@ -1007,48 +1633,31 @@ func (m Model) viewSettings() string {
 		}
 		b.WriteString(line + "\n")
 	}
-	mgr := backup.NewManager(m.store.Dir)
-	baks, _ := mgr.List("")
-	b.WriteString("\nBackup History (Enter to restore):\n")
-	if len(baks) == 0 {
-		b.WriteString(dimStyle.Render("  No backups yet.\n"))
-	}
-	for i, bak := range baks {
-		if i >= 10 {
-			break
-		}
-		rowIdx := 2 + i
-		prefix := "  "
-		if rowIdx == m.cursor {
-			prefix = "> "
-		}
-		line := fmt.Sprintf("%s%s  %s  %-14s  %s", prefix, bak.ID, bak.Timestamp.Local().Format("01-02 15:04"), bak.AgentName, bak.Summary)
-		if rowIdx == m.cursor {
-			line = selRow.Render(line)
-		}
-		b.WriteString(line + "\n")
-	}
 	return b.String()
 }
 
 func (m Model) footerHints() string {
 	switch m.mode {
 	case modeAgentDetail:
-		return "↑↓ move  Space toggle  Enter/d default  / search  R rotate key  u undo  Esc back"
+		return "↑↓ move  Enter/d switch  t test  h hide  H show hidden  b history  / search  R rotate key  u undo  Esc back"
+	case modeAgentHistory:
+		return "↑↓ move  Enter restore  d delete  D delete all  n backup now  Esc back"
 	case modeProviderKeys:
-		return "↑↓ move  Enter models  Esc back"
+		return "↑↓ move  Enter models  d disable/enable  s sync  x delete  Esc back"
 	case modeKeyModels:
-		return "↑↓ move  Space toggle  a all  n none  / search  Esc back"
+		return "↑↓ move  Space toggle  t test  T test all  f disable failed  a all  n none  / search  Esc back"
 	default:
 		switch m.tab {
 		case tabAgents:
-			return "↑↓ move  Enter detail  Space manage  s scan  a add  h hide  H show hidden  u undo  Tab/1-5 tabs  q quit"
+			return "↑↓ move  Enter detail  Space manage  b history  s scan  a add  h hide  H show hidden  x delete  u undo  Tab/1-6 tabs  q quit"
 		case tabProviders:
-			return "↑↓ move  Enter keys  s sync  Tab/1-5 tabs  q quit"
+			return "↑↓ move  Enter keys  d disable/enable  s sync  x delete  Tab/1-6 tabs  q quit"
 		case tabActivity:
-			return "e toggle errors  r refresh  Tab/1-5 tabs  q quit"
+			return "e toggle errors  r refresh  Tab/1-6 tabs  q quit"
+		case tabBackup:
+			return "↑↓ move  n backup now  Enter restore  d delete  a auto-backup  g agent-backup  Tab/1-6 tabs  q quit"
 		default:
-			return "↑↓ move  Space/Enter toggle/restore  Tab/1-5 tabs  q quit"
+			return "↑↓ move  Space/Enter toggle/run  Tab/1-6 tabs  q quit"
 		}
 	}
 }
@@ -1063,6 +1672,8 @@ func tabLabel(t tabKind) string {
 		return "Activity"
 	case tabGateway:
 		return "Gateway"
+	case tabBackup:
+		return "Backup"
 	case tabSettings:
 		return "Settings"
 	default:

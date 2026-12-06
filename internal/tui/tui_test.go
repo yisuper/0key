@@ -71,3 +71,65 @@ func TestTUINavigationAndFuzzySearch(t *testing.T) {
 		t.Fatal("expected fuzzyMatch to fail")
 	}
 }
+
+func TestTUIDisableProtectionTestDisableFailedAndColumnAlignment(t *testing.T) {
+	dir := t.TempDir()
+	s := &store.Store{Dir: dir}
+	d := &store.Data{Version: 1, GatewayPort: 4100}
+	_ = d.AddProvider("acme", "https://api.acme.test")
+	ref, _ := d.AddKey("acme", "main", "default", "sk-test-1234567890")
+	_ = s.SetSecret(ref, "sk-test-1234567890")
+	k := d.FindProvider("acme").FindKey("main")
+	k.Models = []store.Model{
+		{ID: "claude-sonnet-5-5", Protocols: []store.Protocol{store.ProtoAnthropic}, ContextWindow: 200000, Enabled: true},
+		{ID: "claude-haiku-4-5", Protocols: []store.Protocol{store.ProtoAnthropic}, ContextWindow: 200000, Enabled: true},
+	}
+	a1, _ := d.AddAgent("claude-code", store.AgentClaudeCode, "", "", store.AgentSourceManual)
+	_ = d.SetAgentManaged(a1.ID, true)
+	_ = d.SetAgentDefaultModel(a1.ID, store.ModelRef{KeyID: k.ID, ModelID: "claude-sonnet-5-5"})
+	a2, _ := d.AddAgent("codex", store.AgentCodex, "", "", store.AgentSourceManual)
+	_ = d.SetAgentManaged(a2.ID, false)
+	_ = s.Save(d)
+
+	m, err := New(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify Agents list header & column alignment helper
+	view := m.View()
+	if !strings.Contains(view, "Agent") || !strings.Contains(view, "Status") || !strings.Contains(view, "Model") {
+		t.Fatalf("expected aligned column headers in Agents view:\n%s", view)
+	}
+
+	// Switch to Providers tab -> pressing 'd' should block disabling provider while its model is default
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	m = nm.(Model)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = nm.(Model)
+	if m.data.Providers[0].Disabled {
+		t.Fatal("expected provider disable to be blocked when model is an agent default")
+	}
+
+	// Drill into provider -> key -> models
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(Model)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(Model)
+
+	// Simulate test results: sonnet OK, haiku failed -> pressing 'f' disables only haiku
+	nm, _ = m.Update(testAllMsg{
+		KeyID: k.ID,
+		Results: map[string]modelTestResult{
+			"claude-sonnet-5-5": {OK: true, LatencyMs: 120},
+			"claude-haiku-4-5":  {OK: false, Status: 404, Err: "not found"},
+		},
+	})
+	m = nm.(Model)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'f'}})
+	m = nm.(Model)
+	_, updatedKey := m.data.FindKeyByID(k.ID)
+	if !updatedKey.Models[0].Enabled || updatedKey.Models[1].Enabled {
+		t.Fatalf("expected sonnet enabled and failed haiku disabled, got %+v", updatedKey.Models)
+	}
+}

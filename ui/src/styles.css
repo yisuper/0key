@@ -4,11 +4,12 @@
   --border: #e5e5ea;
   --text: #1d1d1f;
   --muted: #6e6e73;
-  --accent: #0071e3;
-  --danger: #d70015;
-  --warn-bg: #fff8e6;
-  --warn-border: #f5c249;
-  --ok: #248a3d;
+  --accent: #4D9ABF;
+  --danger: #F09082;
+  --warn: #F1BE58;
+  --warn-bg: rgba(241, 190, 88, 0.14);
+  --warn-border: #F1BE58;
+  --ok: #66A071;
   --hover: #f2f2f7;
   --radius: 8px;
 }
@@ -88,7 +89,7 @@ html, body, #root {
 }
 
 .nav-item.active {
-  background: rgba(0, 113, 227, 0.12);
+  background: rgba(77, 154, 191, 0.14);
   color: var(--accent);
   font-weight: 500;
 }
@@ -298,9 +299,9 @@ html, body, #root {
   color: var(--muted);
 }
 
-.badge.ok { background: #e8f5e9; color: var(--ok); }
-.badge.warn { background: var(--warn-bg); color: #8a5a00; }
-.badge.new { background: #e5f1ff; color: var(--accent); }
+.badge.ok { background: rgba(102, 160, 113, 0.14); color: var(--ok); }
+.badge.warn { background: var(--warn-bg); color: var(--warn); }
+.badge.new { background: rgba(77, 154, 191, 0.14); color: var(--accent); }
 
 .banner {
   background: var(--warn-bg);
@@ -333,7 +334,7 @@ html, body, #root {
 }
 
 .input:focus {
-  outline: 2px solid rgba(0, 113, 227, 0.25);
+  outline: 2px solid rgba(77, 154, 191, 0.28);
   border-color: var(--accent);
 }
 
@@ -629,7 +630,7 @@ html, body, #root {
   padding: 2px 8px;
   border: 1px solid var(--accent);
   border-radius: 6px;
-  outline: 2px solid rgba(0, 113, 227, 0.2);
+  outline: 2px solid rgba(77, 154, 191, 0.24);
   color: var(--text);
   background: #fff;
   font-family: inherit;
@@ -640,7 +641,7 @@ html, body, #root {
   padding: 2px 8px;
   border: 1px solid var(--accent);
   border-radius: 999px;
-  outline: 2px solid rgba(0, 113, 227, 0.2);
+  outline: 2px solid rgba(77, 154, 191, 0.24);
   color: var(--text);
   background: #fff;
   font-family: inherit;
@@ -667,7 +668,7 @@ html, body, #root {
 }
 
 .switch.on {
-  background: #34c759;
+  background: var(--ok);
 }
 
 .switch-thumb {
@@ -690,7 +691,7 @@ html, body, #root {
   position: relative;
   border: none;
   background: transparent;
-  color: #d97706;
+  color: var(--warn);
   font-size: 16px;
   line-height: 1;
   width: 26px;
@@ -805,7 +806,7 @@ html, body, #root {
 
 .agent-type-option.selected {
   border-color: var(--accent);
-  background: rgba(0, 113, 227, 0.08);
+  background: rgba(77, 154, 191, 0.1);
   font-weight: 500;
 }
 

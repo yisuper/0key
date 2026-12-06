@@ -26,7 +26,7 @@ type NavTab = 'agents' | 'providers' | 'activity' | 'backup' | 'gateway' | 'sett
 
 const AGENT_TYPES = ['claude-code', 'codex', 'opencode', 'pi', 'dsh', 'other']
 const ALL_PROTOCOLS = ['anthropic', 'responses', 'chat']
-const ICON_COLORS = ['#1d1d1f', '#0071e3', '#34c759', '#ff9500', '#ff3b30', '#af52de', '#5856d6', '#00a3a3']
+const ICON_COLORS = ['#1d1d1f', '#4D9ABF', '#66A071', '#F1BE58', '#F09082', '#af52de', '#5856d6', '#00a3a3']
 const NO_AUTO_CAP = {
   autoCapitalize: 'none',
   autoCorrect: 'off',

@@ -1382,13 +1382,13 @@ func (m Model) handleSettingsKey(k string) Model {
 
 var (
 	titleStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("15"))
-	activeTab   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("12")).Underline(true)
+	activeTab   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#4D9ABF")).Underline(true)
 	inactiveTab = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
-	selRow      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("14"))
+	selRow      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#4D9ABF"))
 	dimStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
-	okStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
-	warnStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
-	errStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
+	okStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("#66A071"))
+	warnStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#F1BE58"))
+	errStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("#F09082"))
 )
 
 func padVisual(s string, width int) string {

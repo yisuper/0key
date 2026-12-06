@@ -1847,6 +1847,12 @@ function KeyDetailPage({
   const [secret, setSecret] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [syncError, setSyncError] = useState<string | null>(null)
+  const [testingModelId, setTestingModelId] = useState<string | null>(null)
+  const [testAllResults, setTestAllResults] = useState<
+    { modelId: string; status: 'pending' | 'testing' | 'ok' | 'fail'; statusCode?: number; latencyMs?: number; error?: string }[] | null
+  >(null)
+  const [testingAll, setTestingAll] = useState(false)
+  const [disablingFailed, setDisablingFailed] = useState(false)
   const key = provider?.keys.find((k) => k.id === keyId)
 
   // Auto-sync models when opening a key page.
@@ -1898,6 +1904,91 @@ function KeyDetailPage({
       const r = await api.getKeySecret(key.id)
       setSecret(r.secret)
     } catch (e) { onError(e) }
+  }
+
+  const testSingleModel = async (m: ModelItem) => {
+    setTestingModelId(m.id)
+    try {
+      const res = await api.testModel(key.id, m.id)
+      if (res.ok) {
+        onNotify(`${m.id}: OK (${res.status_code}, ${res.latency_ms}ms)`)
+      } else {
+        onNotify(`${m.id}: Failed (${res.status_code || 'err'}) ${res.error || ''}`)
+      }
+    } catch (e) {
+      onError(e)
+    } finally {
+      setTestingModelId(null)
+    }
+  }
+
+  const runTestAll = async () => {
+    const targets = filtered
+    if (targets.length === 0) return
+    setTestingAll(true)
+    setTestAllResults(targets.map((m) => ({ modelId: m.id, status: 'pending' })))
+
+    // Run up to 4 probes concurrently and update rows live.
+    const concurrency = 4
+    let nextIdx = 0
+    const worker = async () => {
+      while (nextIdx < targets.length) {
+        const idx = nextIdx++
+        const m = targets[idx]
+        setTestAllResults((prev) =>
+          prev ? prev.map((r, i) => (i === idx ? { ...r, status: 'testing' } : r)) : prev,
+        )
+        try {
+          const res = await api.testModel(key.id, m.id)
+          setTestAllResults((prev) =>
+            prev
+              ? prev.map((r, i) =>
+                  i === idx
+                    ? {
+                        ...r,
+                        status: res.ok ? 'ok' : 'fail',
+                        statusCode: res.status_code,
+                        latencyMs: res.latency_ms,
+                        error: res.error,
+                      }
+                    : r,
+                )
+              : prev,
+          )
+        } catch (err) {
+          setTestAllResults((prev) =>
+            prev
+              ? prev.map((r, i) =>
+                  i === idx
+                    ? { ...r, status: 'fail', error: err instanceof Error ? err.message : String(err) }
+                    : r,
+                )
+              : prev,
+          )
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, () => worker()))
+    setTestingAll(false)
+  }
+
+  const failedEnabledIds = (testAllResults || [])
+    .filter((r) => r.status === 'fail')
+    .map((r) => r.modelId)
+    .filter((id) => key.models.some((m) => m.id === id && m.enabled))
+
+  const disableUnavailable = async () => {
+    if (failedEnabledIds.length === 0) return
+    setDisablingFailed(true)
+    try {
+      await api.updateKeyModels(key.id, { disable: failedEnabledIds })
+      onNotify(`Disabled ${failedEnabledIds.length} unavailable ${failedEnabledIds.length === 1 ? 'model' : 'models'}`)
+      onRefresh()
+    } catch (e) {
+      onError(e)
+    } finally {
+      setDisablingFailed(false)
+    }
   }
 
   return (
@@ -1953,12 +2044,21 @@ function KeyDetailPage({
           <button className="btn" onClick={() => bulk(true)}>Select All</button>
           <button className="btn" onClick={() => bulk(false)}>Select None</button>
         </div>
-        <input className="input" placeholder="Search models..." value={search} onChange={(e) => setSearch(e.target.value)} />
+        <div className="row-actions">
+          <button className="btn" onClick={runTestAll} disabled={testingAll || filtered.length === 0}>
+            {testingAll ? 'Testing...' : 'Test All'}
+          </button>
+          <input className="input" placeholder="Search models..." value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
       </div>
 
       <div className="row-list">
         {filtered.map((m) => {
           const buildRowMenu = (): CtxMenuState['items'] => [
+            {
+              label: 'Test',
+              onClick: () => testSingleModel(m),
+            },
             {
               label: 'Edit model metadata',
               onClick: () => onEditModel({ keyId: key.id, providerName: provider.name, keyName: key.name, model: m }),
@@ -1982,6 +2082,7 @@ function KeyDetailPage({
                 >
                   {m.id}
                 </button>
+                {testingModelId === m.id && <span className="badge">Testing...</span>}
               </div>
               <div className="row-actions">
                 <button
@@ -2000,6 +2101,59 @@ function KeyDetailPage({
           )
         })}
       </div>
+
+      {testAllResults && (
+        <div className="modal-backdrop" onClick={() => !testingAll && setTestAllResults(null)}>
+          <div className="modal" style={{ maxWidth: 620, maxHeight: '80vh', display: 'flex', flexDirection: 'column' }} onClick={(e) => e.stopPropagation()}>
+            <h2>{testingAll ? 'Testing Models...' : 'Model Test Results'}</h2>
+            <div style={{ overflowY: 'auto', flex: 1 }}>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Model</th>
+                    <th>Status</th>
+                    <th>Latency</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {testAllResults.map((r) => (
+                    <tr key={r.modelId}>
+                      <td className="mono">{r.modelId}</td>
+                      <td title={r.error || undefined}>
+                        {r.status === 'pending' && <span className="row-sub">Pending</span>}
+                        {r.status === 'testing' && <span className="row-sub">Testing...</span>}
+                        {r.status === 'ok' && <span style={{ color: 'var(--ok)' }}>✓ Available</span>}
+                        {r.status === 'fail' && (
+                          <span style={{ color: 'var(--danger)' }}>
+                            ✗ Unavailable{r.statusCode ? ` (${r.statusCode})` : ''}
+                          </span>
+                        )}
+                      </td>
+                      <td className="mono">{r.latencyMs !== undefined ? `${r.latencyMs}ms` : '-'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="modal-footer">
+              {!testingAll && failedEnabledIds.length > 0 && (
+                <button
+                  type="button"
+                  className="btn danger"
+                  disabled={disablingFailed}
+                  onClick={disableUnavailable}
+                >
+                  {disablingFailed ? 'Disabling...' : `Disable Unavailable (${failedEnabledIds.length})`}
+                </button>
+              )}
+              <div style={{ flex: 1 }} />
+              <button type="button" className="btn primary" disabled={testingAll} onClick={() => setTestAllResults(null)}>
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

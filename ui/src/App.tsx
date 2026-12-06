@@ -3064,12 +3064,6 @@ function SettingsPage({
   )
 }
 
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`
-}
-
 function BackupPage({
   agents,
   onRefreshAll,
@@ -3084,6 +3078,7 @@ function BackupPage({
   const [overview, setOverview] = useState<BackupsOverview | null>(null)
   const [includeKeys, setIncludeKeys] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [showBrowse, setShowBrowse] = useState(false)
   const [confirmAction, setConfirmAction] = useState<{
     title: string
     message: string
@@ -3277,97 +3272,33 @@ function BackupPage({
           </div>
 
           {cfg && (
-            <>
-              <div className="row">
-                <div className="row-main">
-                  <div className="row-title">Automatic Config Backups</div>
-                  <div className="row-sub">
-                    Periodically save a local snapshot of 0key configuration
-                    {overview?.app_backups_dir ? ` · ${overview.app_backups_dir}` : ''}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={cfg.auto_backup_enabled}
-                  className={`switch ${cfg.auto_backup_enabled ? 'on' : ''}`}
-                  onClick={() => updateSettings({ auto_backup_enabled: !cfg.auto_backup_enabled })}
-                >
-                  <span className="switch-thumb" />
-                </button>
-              </div>
-
-              {cfg.auto_backup_enabled && (
-                <div className="row">
-                  <div className="row-main">
-                    <div className="row-title">Schedule &amp; Retention</div>
-                    <div className="row-sub">How often automatic backups run and how many local snapshots to keep</div>
-                  </div>
-                  <div className="row-actions">
-                    <select
-                      className="input"
-                      aria-label="Auto-backup interval"
-                      value={String(cfg.auto_backup_interval_hrs)}
-                      onChange={(e) => updateSettings({ auto_backup_interval_hrs: Number(e.target.value) })}
-                    >
-                      <option value="6">Every 6 hours</option>
-                      <option value="12">Every 12 hours</option>
-                      <option value="24">Every 24 hours</option>
-                      <option value="72">Every 3 days</option>
-                      <option value="168">Every 7 days</option>
-                    </select>
-                    <select
-                      className="input"
-                      aria-label="Retain config backups"
-                      value={String(cfg.auto_backup_retain_count)}
-                      onChange={(e) => updateSettings({ auto_backup_retain_count: Number(e.target.value) })}
-                    >
-                      <option value="5">Keep 5</option>
-                      <option value="10">Keep 10</option>
-                      <option value="20">Keep 20</option>
-                      <option value="50">Keep 50</option>
-                      <option value="0">Keep all</option>
-                    </select>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-
-        <div className="row-list" style={{ marginTop: 10 }}>
-          {appBackups.length === 0 && (
             <div className="row">
-              <span className="row-sub">No 0key config backups yet. Click Backup Now to create one.</span>
-            </div>
-          )}
-          {appBackups.map((b) => (
-            <div key={b.id} className="row">
               <div className="row-main">
-                <div className="row-title">
-                  <span>{new Date(b.timestamp).toLocaleString()}</span>
-                  <span className="badge">{b.reason || 'manual'}</span>
-                  {b.include_keys && <span className="badge ok">keys</span>}
-                </div>
+                <div className="row-title">Config Backups</div>
                 <div className="row-sub">
-                  {b.providers} provider{b.providers === 1 ? '' : 's'} · {b.agents} agent{b.agents === 1 ? '' : 's'} · {formatBytes(b.size_bytes)}
+                  Automatically saved whenever 0key configuration changes
+                  {overview?.app_backups_dir ? ` · ${overview.app_backups_dir}` : ''}
                 </div>
               </div>
               <div className="row-actions">
-                <button
-                  className="btn"
-                  disabled={busy || !allowKeys}
-                  data-tip={!allowKeys ? 'Requires desktop app or --allow-key-access' : undefined}
-                  onClick={() => doRestoreAppBackup(b.id)}
+                <select
+                  className="input"
+                  aria-label="Retain config backups"
+                  value={String(cfg.app_backup_retain_count)}
+                  onChange={(e) => updateSettings({ app_backup_retain_count: Number(e.target.value) })}
                 >
-                  Restore
-                </button>
-                <button className="btn danger" disabled={busy} onClick={() => doDeleteAppBackup(b.id)}>
-                  Delete
+                  <option value="10">Keep 10</option>
+                  <option value="20">Keep 20</option>
+                  <option value="50">Keep 50</option>
+                  <option value="100">Keep 100</option>
+                  <option value="0">Keep all</option>
+                </select>
+                <button className="btn" onClick={() => setShowBrowse(true)}>
+                  Browse{appBackups.length > 0 ? ` (${appBackups.length})` : ''}
                 </button>
               </div>
             </div>
-          ))}
+          )}
         </div>
       </div>
 
@@ -3424,6 +3355,55 @@ function BackupPage({
           To view, restore, or delete config history for an agent, open Agents → ⋯ → History, or click History on the agent&apos;s detail page.
         </p>
       </div>
+
+      {showBrowse && (
+        <div className="modal-backdrop" onClick={() => setShowBrowse(false)}>
+          <div className="modal" style={{ maxWidth: 660 }} onClick={(e) => e.stopPropagation()}>
+            <div className="header" style={{ marginBottom: 0 }}>
+              <h2 style={{ margin: 0 }}>0key Config Backups</h2>
+              <div className="row-actions">
+                <button type="button" className="btn" disabled={busy} onClick={doCreateAppBackup}>
+                  Backup Now
+                </button>
+                <button type="button" className="btn ghost" onClick={() => setShowBrowse(false)}>
+                  Close
+                </button>
+              </div>
+            </div>
+            <div className="row-list" style={{ maxHeight: 440, overflowY: 'auto' }}>
+              {appBackups.length === 0 && (
+                <div className="row">
+                  <span className="row-sub">No 0key config backups yet.</span>
+                </div>
+              )}
+              {appBackups.map((b) => (
+                <div key={b.id} className="row">
+                  <div className="row-main">
+                    <div className="row-title">{b.summary || 'Manual backup'}</div>
+                    <div className="row-sub">
+                      {new Date(b.timestamp).toLocaleString()} · {b.providers} provider{b.providers === 1 ? '' : 's'} · {b.keys} key{b.keys === 1 ? '' : 's'} · {b.models} model{b.models === 1 ? '' : 's'} · {b.agents} agent{b.agents === 1 ? '' : 's'}
+                    </div>
+                  </div>
+                  <div className="row-actions">
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy || !allowKeys}
+                      data-tip={!allowKeys ? 'Requires desktop app or --allow-key-access' : undefined}
+                      onClick={() => doRestoreAppBackup(b.id)}
+                    >
+                      Restore
+                    </button>
+                    <button type="button" className="btn danger" disabled={busy} onClick={() => doDeleteAppBackup(b.id)}>
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {confirmAction && (
         <div className="modal-backdrop" onClick={() => !busy && setConfirmAction(null)}>

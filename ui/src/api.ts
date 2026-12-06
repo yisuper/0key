@@ -104,9 +104,7 @@ export interface HistoryEntry {
 }
 
 export interface BackupSettings {
-  auto_backup_enabled: boolean
-  auto_backup_interval_hrs: number
-  auto_backup_retain_count: number
+  app_backup_retain_count: number
   agent_backup_enabled: boolean
   agent_backup_retain_count: number
 }
@@ -114,9 +112,10 @@ export interface BackupSettings {
 export interface AppBackupEntry {
   id: string
   timestamp: string
-  reason: string
-  size_bytes: number
+  summary: string
   providers: number
+  keys: number
+  models: number
   agents: number
   include_keys: boolean
 }

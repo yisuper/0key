@@ -1,0 +1,201 @@
+<div align="center">
+
+<img src="ui/src/assets/icons/0key.png" width="96" height="96" alt="0key logo" />
+
+# 0key
+
+**把你的 LLM API Key 留在自己手里，让所有 AI Agent 一键切模型、零明文泄漏。**
+
+专为 **Claude Code、Codex、opencode、pi、dsh** 等日常 AI Agent 用户打造的统一 Key 与模型管理工具。<br/>
+单个可执行文件，同时内置 **桌面 GUI · 终端 TUI · WebUI · CLI · 本机透传网关**。
+
+[![GitHub Releases](https://img.shields.io/github/v/release/yisuper/0key?style=flat-square&color=4D9ABF)](https://github.com/yisuper/0key/releases)
+[![License](https://img.shields.io/github/license/yisuper/0key?style=flat-square&color=66A071)](https://github.com/yisuper/0key)
+
+</div>
+
+---
+
+## 为什么要用 0key？
+
+如果你每天同时用 Claude Code、Codex、opencode、pi 或 dsh，你可能已经受够了这些事：
+
+- **改配置太麻烦**：每个 Agent 的配置文件格式（JSON / JSONC / TOML / YAML）、字段名、URL 是否带 `/v1` 全都不一样，改错一个字符就直接报错。
+- **切供应商重复劳动**：同一个中转站或官方账号，换个 Key 或加个新模型，得去四五个配置文件里逐个复制粘贴。
+- **明文 Key 到处散落**：把真实 API Key 写进各个 Agent 的配置或 shell 环境变量里，不仅容易误提交到 Git，也很难控制某个工具能用哪些模型。
+- **排查问题靠猜**：Agent 报错了，到底是环境变量把配置盖掉了、Key 没额度了，还是上游 429？
+
+**0key 的解法很简单**：你只需要把供应商和 Key 交给 0key 管理，所有 Agent 只连你本机的 `127.0.0.1:4100` 网关——**真实 API Key 永远不写进 Agent 配置文件**，切换模型点一下就生效。
+
+```text
+  ┌──────────────┐
+  │ Claude Code  │──┐  (只存 0key 本机地址 + 独立网关密钥)
+  ├──────────────┤  │
+  │    Codex     │──┤
+  ├──────────────┤  │     ┌─────────────────────────────┐      ┌──────────────────┐
+  │   opencode   │──┼────▶│   0key 本机网关 (127.0.0.1)  │─────▶│  真实 LLM 供应商  │
+  ├──────────────┤  │     │ · 按实例鉴权 & 模型权限隔离   │      │ (官方 / New API) │
+  │      pi      │──┤     │ · 同协议原生透传，零损耗     │      └──────────────────┘
+  ├──────────────┤  │     │ · 请求记录 & 代理统一管理    │
+  │ dsh / 自定义  │──┘     └─────────────────────────────┘
+  └──────────────┘
+```
+
+---
+
+## 核心亮点
+
+### 1. 足够安全：最小权限、零明文散落
+
+- **真实 Key 不落盘到 Agent 配置**：默认网关模式下，Claude Code（`apiKeyHelper`）、Codex（`auth.command`）、pi（`!command`）甚至连网关密钥都不写明文，运行时动态调用 `0key token` 获取。
+- **一 Agent 一密钥，随时一键轮换**：每个 Agent 实例（包括不同目录、不同 Profile）拥有独立的 `0key-` 网关密钥，只在本机有效；单个工具停用或泄漏时，一键轮换不影响其他 Agent。
+- **严格的模型与协议访问控制**：网关强制执行权限隔离——在 Agent 详情页取消勾选的模型、在供应商页禁用的供应商/Key/模型，或不在允许范围内的协议端点，一律返回 `403` 拒绝访问，防止 Agent 误调高价模型。
+- **凭据隔离存储**：API Key、网关密钥、代理密码独立存储在 `0600` 权限的 `secrets.json` 中，与普通配置分离；界面默认打码（`sk-****abcd`），CLI 仅通过 stdin 读入密钥，不进 shell 历史。
+- **修改前自动备份，随时一键撤销**：每次改写 Agent 配置前都会自动保存快照，支持底部 Toast 一键撤销，也可在“备份”页随时恢复任意历史版本或导出完整备份。
+
+### 2. 足够好用：30 秒上手，日常零心智负担
+
+- **自动扫描本机 Agent**：启动即自动发现已安装的 Claude Code、Codex、opencode、pi、dsh（支持自定义目录与多 Profile），点一下“纳入管理”即可接管，不用手动找路径。
+- **剪贴板一键导入**：支持直接导入 New API 等常见中转站导出的 JSON 连接信息，自动合并供应商与 Key、拉取模型列表，并提示一键测试模型可用性。
+- **同协议原生透传，绝不阉割能力**：拒绝有损协议翻译，按 Agent 原生协议自动过滤模型（Anthropic / Responses / Chat Completions），完整保留思考链（Reasoning）、Prompt Caching、工具调用等特性。
+- **内置配置体检（Doctor）**：自动检测会覆盖配置的环境变量（如 `ANTHROPIC_MODEL`）、路径不存在、上游 401/429 错误，并给出具体到文件与行号的修复建议。
+- **请求记录一目了然**：实时记录每个 Agent 调用的模型、实际走的供应商/Key、耗时、状态码与 Token 用量，排查报错不再抓瞎。
+- **顺手的桌面与网络体验**：
+  - 支持 **浅色 / 深色 / 跟随系统** 主题（默认自动）
+  - 内置 **8 种语言**（简体中文、繁體中文、English、Deutsch、日本語、한국어、Русский、Türkçe）
+  - 支持 **开机自启** 与系统托盘快速切模型
+  - 内置 **出站网络代理**（HTTP / HTTPS / SOCKS5，支持用户名/密码认证），启动时自动检测操作系统代理并支持一键导入
+
+---
+
+## 支持的 Agent
+
+| Agent | 自动扫描 | 多目录 / Profile | 协议支持 | 无明文写配置 |
+|---|:---:|:---:|---|:---:|
+| **Claude Code** | ✅ | ✅ | Anthropic | ✅（`apiKeyHelper`） |
+| **Codex** | ✅ | ✅（`-p` profile） | Responses | ✅（`auth.command`） |
+| **opencode** | ✅ | ✅ | Anthropic / Responses / Chat | 网关独立密钥 |
+| **pi** | ✅ | ✅ | Anthropic / Responses / Chat | ✅（`!command`） |
+| **dsh** | ✅ | ✅（多 profile） | Anthropic / Responses / Chat | 网关独立密钥（`.credentials.yaml`） |
+| **Other（自定义客户端）** | 手动添加 | ✅ | 自由选择 `A` / `R` / `C` 组合 | 网关独立密钥 |
+
+> 即使某个 Agent 没有配置文件（或你想手动配置第三方工具），也可以在添加时留空配置路径，直接使用 0key 分配的本机网关地址和独立网关密钥。
+
+---
+
+## 安装
+
+前往 [GitHub Releases](https://github.com/yisuper/0key/releases) 下载对应平台的预编译包：
+
+- **macOS（Apple Silicon / Intel）**：下载 `.app` 应用包（拖入 `/Applications` 双击运行），或下载命令行版本放进 `$PATH`。
+- **Linux**：提供桌面完整版（带 GUI + 托盘）与纯 Go 无 GUI 版（`*-nogui`，零系统依赖，非常适合服务器与 SSH 环境）。
+- **Windows**：下载 `.exe` 可执行文件直接运行。
+
+### 从源码构建
+
+需要 Go 1.24+（若需重新构建前端界面则需要 Node.js 20+）：
+
+```bash
+git clone https://github.com/yisuper/0key.git
+cd 0key
+
+# 构建前端资源（若已包含预构建产物可跳过）
+make ui
+
+# 构建当前平台完整版（GUI + TUI + WebUI + CLI + 网关）
+make build
+
+# macOS 打包为可双击运行的 0key.app
+make macos-app
+
+# 构建纯 Go 无桌面依赖版（适合 Linux 服务器 / SSH）
+make build-nogui
+
+# 安装到 ~/.local/bin/0key
+make install
+```
+
+---
+
+## 3 步快速上手
+
+### 第一步：启动 0key
+
+- **桌面用户**：直接双击 `0key.app`（或在终端运行 `0key`），打开图形界面并自动启动本机网关（默认 `127.0.0.1:4100`）。
+- **终端 / SSH 用户**：运行 `0key tui` 进入交互式终端界面，或运行 `0key web` 在浏览器打开 WebUI（远程服务器可配合 `ssh -L 4100:127.0.0.1:4100` 在本地浏览器管理）。
+
+### 第二步：添加供应商和 Key
+
+1. 进入 **供应商** 页面，点击 **+ 添加**，填写名称、Base URL 和 API Key；
+2. 如果你使用 New API 等平台，直接复制令牌配置 JSON，点击 **从剪贴板导入** 即可一键完成；
+3. 点进 Key 详情，勾选你常用的模型（可点击 **全部测试** 验证连通性）。
+
+### 第三步：接管 Agent 并开始使用
+
+1. 进入 **Agents** 页面，0key 已自动扫描出本机安装的 Agent；
+2. 点击 **纳入管理**，点进详情页勾选允许该 Agent 使用的模型并选择默认模型；
+3. 改动立即生效——直接打开你的 Claude Code / Codex / opencode / pi / dsh 开始工作！
+
+---
+
+## 常用 CLI 命令
+
+如果你习惯命令行或需要在脚本中集成，0key 提供完整的 CLI（所有命令均支持 `--json` 输出）：
+
+```bash
+# 查看网关状态、已管理 Agent 与健康检查摘要
+0key status
+
+# 扫描本机已安装的 Agent
+0key agent scan
+
+# 诊断配置冲突与供应商故障（给出具体修复建议）
+0key agent doctor
+
+# 为指定 Agent 切换默认模型（改动立即生效，支持 --dry-run 预览）
+0key agent use claude-code anyrouter/claude-sonnet-4-5
+
+# 从剪贴板导入供应商与 Key
+0key provider import --from-clipboard
+
+# 通过 stdin 安全添加 Key（不留 shell 历史）
+echo "sk-xxxx" | 0key key add openai main --key-stdin
+
+# 一键轮换某个 Agent 的本机网关密钥
+0key agent rotate-key codex
+
+# 查看或恢复配置历史备份
+0key history list
+0key history restore <backup-id>
+
+# 启动交互式终端界面 / WebUI
+0key tui
+0key web
+```
+
+---
+
+## 数据与隐私说明
+
+- **完全本地运行**：0key 不上传任何 API Key、请求内容或使用数据到第三方服务器。出站请求仅发往你自己配置的 LLM 供应商（以及可选的 `models.dev` 公开模型元数据目录）。
+- **数据目录位置**：
+  - Linux：`~/.config/0key`（或 `$XDG_CONFIG_HOME/0key`）
+  - macOS：`~/Library/Application Support/0key`
+  - Windows：`%AppData%\0key`
+  - 可通过环境变量 `ZEROKEY_HOME` 自定义。
+- **目录结构**：
+  - `data.json`：供应商、模型、Agent 配置与偏好设置（不含真实密钥明文）
+  - `secrets.json`：`0600` 权限，仅存 API Key、网关密钥与代理密码
+  - `backups/`：每次改写 Agent 配置前的自动备份快照
+
+---
+
+## 进阶文档
+
+- [完整产品规格说明](docs/spec/0key-spec.md)
+- [架构决策记录](docs/decisions.md)
+- [各 Agent 配置目录解析规范](docs/agent-config-resolution.md)
+
+## License
+
+欢迎提交 Issue 和 Pull Request：[github.com/yisuper/0key](https://github.com/yisuper/0key)

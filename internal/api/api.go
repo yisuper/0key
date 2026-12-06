@@ -1571,12 +1571,16 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wasManaged := a.Managed
+	oldName := a.Name
+	prevHiddenCount := len(a.HiddenModels)
+	var changeNotes []string
 
 	if body.Name != nil && *body.Name != a.Name {
 		if err := d.RenameAgent(a.ID, *body.Name); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
+		changeNotes = append(changeNotes, fmt.Sprintf("Renamed from %s to %s", oldName, *body.Name))
 	}
 	if body.ConfigPath != nil {
 		validated, err := agents.ValidateConfigPath(*body.ConfigPath)
@@ -1585,11 +1589,15 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = d.SetAgentConfigPath(a.ID, validated)
+		changeNotes = append(changeNotes, "Updated config path")
 	}
 	if body.Managed != nil {
 		_ = d.SetAgentManaged(a.ID, *body.Managed)
 		if *body.Managed {
 			_, _ = s.store.EnsureGatewayKey(a.GatewayKeyRef)
+			if !wasManaged {
+				changeNotes = append(changeNotes, "Enabled management")
+			}
 		}
 	}
 	if body.Hidden != nil {
@@ -1619,9 +1627,13 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 				a.DefaultModel = nil
 			}
 		}
+		changeNotes = append(changeNotes, fmt.Sprintf("Updated models (%d selected)", len(*body.Models)))
 	}
 	if body.ModelOrder != nil {
 		d.FindAgentByID(a.ID).ModelOrder = *body.ModelOrder
+		if body.Models == nil {
+			changeNotes = append(changeNotes, "Reordered models")
+		}
 	}
 	if body.HiddenModels != nil {
 		cur := d.FindAgentByID(a.ID)
@@ -1637,23 +1649,44 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		cur.HiddenModels = *body.HiddenModels
+		diff := len(*body.HiddenModels) - prevHiddenCount
+		if diff > 0 {
+			unit := "models"
+			if diff == 1 {
+				unit = "model"
+			}
+			changeNotes = append(changeNotes, fmt.Sprintf("Hid %d %s", diff, unit))
+		} else if diff < 0 {
+			n := -diff
+			unit := "models"
+			if n == 1 {
+				unit = "model"
+			}
+			changeNotes = append(changeNotes, fmt.Sprintf("Restored %d hidden %s", n, unit))
+		} else {
+			changeNotes = append(changeNotes, "Updated hidden models")
+		}
 	}
 	if body.ClearDefault {
 		d.FindAgentByID(a.ID).DefaultModel = nil
+		changeNotes = append(changeNotes, "Cleared default model")
 	} else if body.DefaultModel != nil {
 		if err := d.SetAgentDefaultModel(a.ID, *body.DefaultModel); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
+		changeNotes = append(changeNotes, fmt.Sprintf("Switched default model to %s", body.DefaultModel.ModelID))
 	}
 	if body.TierMap != nil {
 		d.FindAgentByID(a.ID).TierMap = body.TierMap
+		changeNotes = append(changeNotes, "Updated tier mapping")
 	}
 	if body.GatewayKey != nil {
 		if err := s.store.SetGatewayKey(a.GatewayKeyRef, *body.GatewayKey); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
+		changeNotes = append(changeNotes, "Updated gateway key")
 	}
 
 	if err := s.store.Save(d); err != nil {
@@ -1671,7 +1704,11 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if updated.Managed && updated.ConfigPath != "" {
-		applyRes, err = apply.Apply(s.store, d, updated, apply.Options{Summary: "update " + updated.Ref()})
+		summary := strings.Join(changeNotes, ", ")
+		if summary == "" {
+			summary = "Updated config"
+		}
+		applyRes, err = apply.Apply(s.store, d, updated, apply.Options{Summary: summary})
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err)
 			return

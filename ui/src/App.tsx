@@ -13,6 +13,7 @@ import {
   type BackupSettings,
   type DoctorIssue,
   type DoctorReport,
+  type HistoryEntry,
   type ModelItem,
   type ModelRef,
   type ProviderIcon,
@@ -320,6 +321,7 @@ export default function App() {
   const [selProvId, setSelProvId] = useState<string | null>(null)
   const [selKeyId, setSelKeyId] = useState<string | null>(null)
   const [autoTestKeyId, setAutoTestKeyId] = useState<string | null>(null)
+  const [historyModalAgent, setHistoryModalAgent] = useState<AgentItem | null>(null)
 
   // In-app clipboard for right-click Copy/Paste
   const [copiedAgent, setCopiedAgent] = useState<{ id: string; name: string } | null>(null)
@@ -564,18 +566,18 @@ export default function App() {
         <button className={`nav-item ${tab === 'providers' ? 'active' : ''}`} onClick={() => switchTab('providers')}>
           Providers
         </button>
-        <button className={`nav-item ${tab === 'activity' ? 'active' : ''}`} onClick={() => switchTab('activity')}>
-          Activity
-        </button>
-        <button className={`nav-item ${tab === 'backup' ? 'active' : ''}`} onClick={() => switchTab('backup')}>
-          Backup
-        </button>
         {showGateway && (
           <button className={`nav-item ${tab === 'gateway' ? 'active' : ''}`} onClick={() => switchTab('gateway')}>
             Gateway
           </button>
         )}
         <div className="sidebar-spacer" />
+        <button className={`nav-item ${tab === 'activity' ? 'active' : ''}`} onClick={() => switchTab('activity')}>
+          Activity
+        </button>
+        <button className={`nav-item ${tab === 'backup' ? 'active' : ''}`} onClick={() => switchTab('backup')}>
+          Backup
+        </button>
         <button className={`nav-item ${tab === 'settings' ? 'active' : ''}`} onClick={() => switchTab('settings')}>
           Settings
         </button>
@@ -595,6 +597,7 @@ export default function App() {
             onSelect={setSelAgentId}
             onOpenCtxMenu={setCtxMenu}
             onOpenRename={setRenameModal}
+            onOpenHistory={setHistoryModalAgent}
             onCopyAgent={(a) => {
               setCopiedAgent({ id: a.id, name: a.name })
               notify(`Copied config of ${a.name}`)
@@ -612,6 +615,7 @@ export default function App() {
             onBack={() => setSelAgentId(null)}
             onEditModel={setEditingModel}
             onOpenCtxMenu={setCtxMenu}
+            onOpenHistory={setHistoryModalAgent}
             buildModelMetaMenuItems={buildModelMetaMenuItems}
             onRefresh={loadAll}
             onNotify={notify}
@@ -835,6 +839,16 @@ export default function App() {
         </div>
       )}
 
+      {historyModalAgent && (
+        <AgentHistoryModal
+          agent={historyModalAgent}
+          onClose={() => setHistoryModalAgent(null)}
+          onRefresh={loadAll}
+          onNotify={notify}
+          onError={handleErr}
+        />
+      )}
+
       {toast && (
         <div className="toast">
           <span>{toast.text}</span>
@@ -854,6 +868,7 @@ function AgentsPage({
   onSelect,
   onOpenCtxMenu,
   onOpenRename,
+  onOpenHistory,
   onCopyAgent,
   onRefresh,
   onNotify,
@@ -864,6 +879,7 @@ function AgentsPage({
   onSelect: (id: string) => void
   onOpenCtxMenu: (m: CtxMenuState) => void
   onOpenRename: (m: RenameModalState) => void
+  onOpenHistory: (a: AgentItem) => void
   onCopyAgent: (a: AgentItem) => void
   onRefresh: () => void
   onNotify: (msg: string, bak?: string) => void
@@ -975,6 +991,10 @@ function AgentsPage({
               onRefresh()
             },
           }),
+      },
+      {
+        label: 'History',
+        onClick: () => onOpenHistory(a),
       },
       {
         label: 'Copy agent config',
@@ -1167,6 +1187,7 @@ function AgentDetailPage({
   onBack,
   onEditModel,
   onOpenCtxMenu,
+  onOpenHistory,
   buildModelMetaMenuItems,
   onRefresh,
   onNotify,
@@ -1178,6 +1199,7 @@ function AgentDetailPage({
   onBack: () => void
   onEditModel: (m: EditingModelState) => void
   onOpenCtxMenu: (m: CtxMenuState) => void
+  onOpenHistory: (a: AgentItem) => void
   buildModelMetaMenuItems: (keyId: string, model: ModelItem) => CtxMenuState['items']
   onRefresh: () => void
   onNotify: (msg: string, bak?: string) => void
@@ -1499,6 +1521,11 @@ function AgentDetailPage({
       </div>
 
       <div className="section">
+        <div style={{ marginBottom: 12 }}>
+          <button className="btn" onClick={() => onOpenHistory(agent)}>
+            History
+          </button>
+        </div>
         <button className="btn ghost" onClick={() => setShowAdvanced(!showAdvanced)}>
           {showAdvanced ? '▾' : '▸'} Advanced
         </button>
@@ -3061,14 +3088,13 @@ function BackupPage({
   onError: (e: unknown) => void
 }) {
   const [overview, setOverview] = useState<BackupsOverview | null>(null)
-  const [agentFilter, setAgentFilter] = useState('')
   const [includeKeys, setIncludeKeys] = useState(true)
   const [busy, setBusy] = useState(false)
   const importRef = useRef<HTMLInputElement | null>(null)
 
-  const load = useCallback(async (filter = agentFilter) => {
+  const load = useCallback(async () => {
     try {
-      const res = await api.backups(filter || undefined)
+      const res = await api.backups()
       setOverview(res)
       if (!res.allow_key_access) {
         setIncludeKeys(false)
@@ -3076,11 +3102,11 @@ function BackupPage({
     } catch (e) {
       onError(e)
     }
-  }, [agentFilter, onError])
+  }, [onError])
 
   useEffect(() => {
-    load(agentFilter)
-  }, [agentFilter, load])
+    load()
+  }, [load])
 
   const updateSettings = async (patch: Partial<BackupSettings>) => {
     try {
@@ -3175,7 +3201,7 @@ function BackupPage({
   const doSnapshotAgents = async () => {
     setBusy(true)
     try {
-      const res = await api.snapshotAgentConfigs(agentFilter || undefined)
+      const res = await api.snapshotAgentConfigs()
       const count = res.created?.length || 0
       onNotify(`Backed up ${count} agent config${count === 1 ? '' : 's'}`)
       await load()
@@ -3186,37 +3212,8 @@ function BackupPage({
     }
   }
 
-  const doRestoreAgentBackup = async (id: string, agentName: string) => {
-    if (!window.confirm(`Restore config files for ${agentName} from this backup? A safety backup of the current files will be saved first.`)) {
-      return
-    }
-    setBusy(true)
-    try {
-      await api.restoreHistory(id)
-      onNotify(`Restored ${agentName} config`)
-      await load()
-      onRefreshAll()
-    } catch (e) {
-      onError(e)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const doDeleteAgentBackup = async (id: string) => {
-    if (!window.confirm('Delete this agent config backup?')) return
-    try {
-      await api.deleteHistory(id)
-      onNotify('Deleted agent backup')
-      await load()
-    } catch (e) {
-      onError(e)
-    }
-  }
-
   const cfg = overview?.settings
   const appBackups = overview?.app_backups || []
-  const agentBackups = overview?.agent_backups || []
   const allowKeys = overview?.allow_key_access ?? false
   const configurableAgents = agents.filter((a) => !a.hidden && a.config_path)
 
@@ -3366,30 +3363,17 @@ function BackupPage({
         </div>
       </div>
 
-      {/* Bottom section: Agent Config Backups, Buttons & Settings */}
+      {/* Bottom section: Agent Config Backup Settings (snapshots live in each agent's History) */}
       <div className="section">
         <div className="header" style={{ marginBottom: 8 }}>
           <h3 className="section-title" style={{ margin: 0 }}>Agent Config Backups</h3>
-          <div className="row-actions">
-            <select
-              className="input"
-              aria-label="Filter by agent"
-              value={agentFilter}
-              onChange={(e) => setAgentFilter(e.target.value)}
-            >
-              <option value="">All agents</option>
-              {configurableAgents.map((a) => (
-                <option key={a.id} value={a.id}>{a.name}{a.profile ? `/${a.profile}` : ''}</option>
-              ))}
-            </select>
-            <button className="btn" disabled={busy || configurableAgents.length === 0} onClick={doSnapshotAgents}>
-              {agentFilter ? 'Backup Agent' : 'Backup All Agents'}
-            </button>
-          </div>
+          <button className="btn" disabled={busy || configurableAgents.length === 0} onClick={doSnapshotAgents}>
+            Backup All Agents
+          </button>
         </div>
 
         {cfg && (
-          <div className="row-list" style={{ marginBottom: 10 }}>
+          <div className="row-list">
             <div className="row">
               <div className="row-main">
                 <div className="row-title">Auto-backup Before Applying Changes</div>
@@ -3411,7 +3395,9 @@ function BackupPage({
             <div className="row">
               <div className="row-main">
                 <div className="row-title">Snapshot Retention</div>
-                <div className="row-sub">The earliest pre-takeover backup for each agent is always preserved</div>
+                <div className="row-sub">
+                  The earliest pre-takeover backup for each agent is always preserved. View or restore snapshots from each agent&apos;s History menu.
+                </div>
               </div>
               <select
                 className="input"
@@ -3428,31 +3414,136 @@ function BackupPage({
             </div>
           </div>
         )}
+      </div>
+    </div>
+  )
+}
 
-        <div className="row-list">
-          {agentBackups.length === 0 && (
+function formatHistoryAction(h: HistoryEntry): string {
+  const summary = (h.summary || '').trim()
+  if (h.action === 'pre-restore') return 'Safety snapshot before restore'
+  if (h.action === 'manual') return 'Manual backup'
+  if (h.action === 'rotate-key') return 'Rotated gateway key'
+  if (summary && !summary.startsWith('update ') && !summary.startsWith('apply ')) {
+    return summary.charAt(0).toUpperCase() + summary.slice(1)
+  }
+  return 'Updated config'
+}
+
+function AgentHistoryModal({
+  agent,
+  onClose,
+  onRefresh,
+  onNotify,
+  onError,
+}: {
+  agent: AgentItem
+  onClose: () => void
+  onRefresh: () => void
+  onNotify: (msg: string) => void
+  onError: (e: unknown) => void
+}) {
+  const [entries, setEntries] = useState<HistoryEntry[]>([])
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const res = await api.history(agent.id)
+      setEntries(res.history || [])
+    } catch (e) {
+      onError(e)
+    } finally {
+      setLoading(false)
+    }
+  }, [agent.id, onError])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  const doBackupNow = async () => {
+    setBusy(true)
+    try {
+      await api.snapshotAgentConfigs(agent.id)
+      onNotify(`Backed up ${agent.name} config`)
+      await load()
+    } catch (e) {
+      onError(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const doRestore = async (id: string) => {
+    if (!window.confirm(`Restore ${agent.name} config from this snapshot? A safety backup of the current files will be saved first.`)) {
+      return
+    }
+    setBusy(true)
+    try {
+      await api.restoreHistory(id)
+      onNotify(`Restored ${agent.name} config`)
+      await load()
+      onRefresh()
+    } catch (e) {
+      onError(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const doDelete = async (id: string) => {
+    if (!window.confirm('Delete this history snapshot?')) return
+    setBusy(true)
+    try {
+      await api.deleteHistory(id)
+      onNotify('Deleted snapshot')
+      await load()
+    } catch (e) {
+      onError(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" style={{ maxWidth: 620 }} onClick={(e) => e.stopPropagation()}>
+        <div className="header" style={{ marginBottom: 0 }}>
+          <h2 style={{ margin: 0 }}>History · {agent.name}</h2>
+          <div className="row-actions">
+            {agent.config_path && (
+              <button type="button" className="btn" disabled={busy} onClick={doBackupNow}>
+                Backup Now
+              </button>
+            )}
+            <button type="button" className="btn ghost" onClick={onClose}>Close</button>
+          </div>
+        </div>
+
+        <div className="row-list" style={{ maxHeight: 420, overflowY: 'auto' }}>
+          {loading && (
             <div className="row">
-              <span className="row-sub">No agent config backups yet.</span>
+              <span className="row-sub">Loading history...</span>
             </div>
           )}
-          {agentBackups.map((h) => (
+          {!loading && entries.length === 0 && (
+            <div className="row">
+              <span className="row-sub">No config history for {agent.name} yet.</span>
+            </div>
+          )}
+          {!loading && entries.map((h) => (
             <div key={h.id} className="row">
               <div className="row-main">
-                <div className="row-title">
-                  <span>{h.agent_name}</span>
-                  <span className="badge">{h.action}</span>
-                </div>
-                <div className="row-sub mono">
-                  {new Date(h.timestamp).toLocaleString()}
-                  {h.summary ? ` · ${h.summary}` : ''}
-                  {h.files?.length ? ` · ${h.files.map((f) => f.path).join(', ')}` : ''}
-                </div>
+                <div className="row-title">{formatHistoryAction(h)}</div>
+                <div className="row-sub">{new Date(h.timestamp).toLocaleString()}</div>
               </div>
               <div className="row-actions">
-                <button className="btn" disabled={busy} onClick={() => doRestoreAgentBackup(h.id, h.agent_name)}>
+                <button type="button" className="btn" disabled={busy} onClick={() => doRestore(h.id)}>
                   Restore
                 </button>
-                <button className="btn danger" disabled={busy} onClick={() => doDeleteAgentBackup(h.id)}>
+                <button type="button" className="btn danger" disabled={busy} onClick={() => doDelete(h.id)}>
                   Delete
                 </button>
               </div>

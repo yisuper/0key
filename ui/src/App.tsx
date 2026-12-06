@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import icon0key from './assets/icons/0key.png'
 import iconClaudeCode from './assets/icons/claude-code.svg'
 import iconCodex from './assets/icons/codex.svg'
 import iconDsh from './assets/icons/dsh.svg'
@@ -253,6 +254,25 @@ interface RenameModalState {
   withGroup?: boolean
   group?: string
   onSubmit: (name: string, group?: string) => Promise<void>
+}
+
+function BrandLogo({ iconSize = 22, fontSize = 16 }: { iconSize?: number; fontSize?: number }) {
+  return (
+    <span className="brand-logo" style={{ fontSize }}>
+      <img
+        src={icon0key}
+        alt="0key"
+        className="brand-logo-icon"
+        style={{ width: iconSize, height: iconSize }}
+      />
+      <span className="brand-logo-text" aria-label="0key">
+        <span style={{ color: '#4D9ABF' }}>0</span>
+        <span style={{ color: '#F09082' }}>k</span>
+        <span style={{ color: '#F1BE58' }}>e</span>
+        <span style={{ color: '#66A071' }}>y</span>
+      </span>
+    </span>
+  )
 }
 
 function BreadcrumbNav({ items }: { items: { label: string; onClick?: () => void }[] }) {
@@ -571,7 +591,7 @@ export default function App() {
     return (
       <div className="auth-screen">
         <form className="auth-box" onSubmit={doLogin}>
-          <h2 style={{ margin: 0, fontSize: 18 }}>0key</h2>
+          <h2 style={{ margin: 0 }}><BrandLogo iconSize={24} fontSize={18} /></h2>
           <p className="row-sub" style={{ whiteSpace: 'normal' }}>
             Enter the access key shown in your terminal to open WebUI. Only use WebUI on a trusted network.
           </p>
@@ -651,7 +671,7 @@ export default function App() {
   return (
     <div className="layout">
       <aside className="sidebar">
-        <div className="sidebar-brand">0key</div>
+        <div className="sidebar-brand"><BrandLogo iconSize={22} fontSize={16} /></div>
         <button className={`nav-item ${tab === 'agents' ? 'active' : ''}`} onClick={() => switchTab('agents')}>
           Agents
         </button>

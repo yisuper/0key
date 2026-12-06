@@ -34,6 +34,9 @@ const Supported = true
 //go:embed icon.png
 var appIcon []byte
 
+//go:embed tray_icon.png
+var trayIcon []byte
+
 // hasMacBundleIcon reports whether this process is running from a macOS .app
 // bundle that ships its own icon (Assets.car / .icns). Returning true avoids
 // overwriting the bundle's native macOS Dock icon with the raw runtime PNG.
@@ -317,7 +320,7 @@ func Run(s *store.Store) error {
 		// SystemTray with quick model switching and Lite mode (primary instance only).
 		tray := app.SystemTray.New()
 		if runtime.GOOS == "darwin" {
-			tray.SetTemplateIcon(paddedTrayIcon(appIcon, 0.16))
+			tray.SetTemplateIcon(paddedTrayIcon(trayIcon, 0.16))
 		} else {
 			tray.SetIcon(appIcon)
 		}

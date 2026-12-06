@@ -4,8 +4,10 @@ import {
   APIError,
   type ActivityEntry,
   type AgentItem,
+  type DoctorIssue,
   type DoctorReport,
   type HistoryEntry,
+  type ModelItem,
   type ModelRef,
   type ProviderItem,
   type StatusResponse,
@@ -14,6 +16,56 @@ import {
 type NavTab = 'agents' | 'providers' | 'activity' | 'gateway' | 'settings'
 
 const AGENT_TYPES = ['claude-code', 'codex', 'opencode', 'pi', 'dsh']
+const ALL_PROTOCOLS = ['anthropic', 'responses', 'chat']
+
+interface CopiedModelMeta {
+  fromName: string
+  context_window?: number
+  max_tokens?: number
+  reasoning?: boolean
+  input?: string[]
+  protocols: string[]
+}
+
+interface CtxMenuState {
+  x: number
+  y: number
+  items: { label: string; disabled?: boolean; onClick: () => void }[]
+}
+
+interface EditingModelState {
+  keyId: string
+  providerName: string
+  keyName: string
+  model: ModelItem
+}
+
+function uiDoctorFix(iss: DoctorIssue): string | undefined {
+  switch (iss.code) {
+    case 'no_models':
+      return 'Click Switch on a model below to assign it to this agent.'
+    case 'gateway_stopped':
+      return 'Start the local gateway, or enable Direct Config Mode in Settings.'
+    case 'config_path_missing':
+      return 'Update the Config File Path below, or clear it to manage the config manually.'
+    case 'dsh_creds_missing':
+    case 'dsh_creds_key_missing':
+    case 'codex_auth_conflict':
+      return 'Toggle or update any model below to rewrite this agent’s configuration cleanly.'
+    default:
+      return iss.fix
+  }
+}
+
+function reorderList<T>(items: T[], fromIdx: number, toIdx: number): T[] {
+  if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= items.length || toIdx >= items.length) {
+    return items
+  }
+  const next = [...items]
+  const [moved] = next.splice(fromIdx, 1)
+  next.splice(toIdx, 0, moved)
+  return next
+}
 
 export default function App() {
   const [needsAuth, setNeedsAuth] = useState(false)
@@ -32,7 +84,14 @@ export default function App() {
   const [selProvId, setSelProvId] = useState<string | null>(null)
   const [selKeyId, setSelKeyId] = useState<string | null>(null)
 
-  // Toast with optional undo
+  // In-app clipboard for right-click Copy/Paste
+  const [copiedAgent, setCopiedAgent] = useState<{ id: string; name: string } | null>(null)
+  const [copiedModelMeta, setCopiedModelMeta] = useState<CopiedModelMeta | null>(null)
+
+  // Overlays: context menu, model metadata editor modal, alert modal, toast
+  const [ctxMenu, setCtxMenu] = useState<CtxMenuState | null>(null)
+  const [editingModel, setEditingModel] = useState<EditingModelState | null>(null)
+  const [alertModal, setAlertModal] = useState<{ title: string; message: string } | null>(null)
   const [toast, setToast] = useState<{ text: string; backupId?: string } | null>(null)
 
   const notify = useCallback((text: string, backupId?: string) => {
@@ -43,6 +102,13 @@ export default function App() {
     if (err instanceof APIError) {
       if (err.status === 401) {
         setNeedsAuth(true)
+        return
+      }
+      if (err.code === 'https_required') {
+        setAlertModal({
+          title: 'HTTPS Required',
+          message: err.message,
+        })
         return
       }
       notify(err.message)
@@ -66,6 +132,19 @@ export default function App() {
   useEffect(() => {
     loadAll()
   }, [loadAll])
+
+  // Close context menu on any global click or Escape
+  useEffect(() => {
+    if (!ctxMenu) return
+    const close = () => setCtxMenu(null)
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setCtxMenu(null) }
+    window.addEventListener('click', close)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('click', close)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [ctxMenu])
 
   // Subscribe to SSE for live updates
   useEffect(() => {
@@ -155,6 +234,49 @@ export default function App() {
     setSelKeyId(null)
   }
 
+  const openModelContextMenu = (e: React.MouseEvent, keyId: string, model: ModelItem) => {
+    e.preventDefault()
+    setCtxMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        {
+          label: 'Copy model metadata',
+          onClick: () => {
+            setCopiedModelMeta({
+              fromName: model.id,
+              context_window: model.context_window,
+              max_tokens: model.max_tokens,
+              reasoning: model.reasoning,
+              input: model.input,
+              protocols: model.protocols,
+            })
+            notify(`Copied metadata from ${model.id}`)
+          },
+        },
+        {
+          label: copiedModelMeta ? `Paste metadata (from ${copiedModelMeta.fromName})` : 'Paste model metadata',
+          disabled: !copiedModelMeta,
+          onClick: async () => {
+            if (!copiedModelMeta) return
+            try {
+              await api.updateModelMeta(keyId, {
+                model_id: model.id,
+                context_window: copiedModelMeta.context_window,
+                max_tokens: copiedModelMeta.max_tokens,
+                reasoning: copiedModelMeta.reasoning,
+                input: copiedModelMeta.input,
+                protocols: copiedModelMeta.protocols,
+              })
+              notify(`Pasted metadata to ${model.id}`)
+              loadAll()
+            } catch (err) { handleErr(err) }
+          },
+        },
+      ],
+    })
+  }
+
   return (
     <div className="layout">
       <aside className="sidebar">
@@ -190,7 +312,13 @@ export default function App() {
         {tab === 'agents' && !selAgentId && (
           <AgentsPage
             agents={agents}
+            copiedAgent={copiedAgent}
             onSelect={setSelAgentId}
+            onOpenCtxMenu={setCtxMenu}
+            onCopyAgent={(a) => {
+              setCopiedAgent({ id: a.id, name: a.name })
+              notify(`Copied config of ${a.name}`)
+            }}
             onRefresh={loadAll}
             onNotify={notify}
             onError={handleErr}
@@ -199,10 +327,11 @@ export default function App() {
         {tab === 'agents' && selAgentId && (
           <AgentDetailPage
             agent={agents.find((a) => a.id === selAgentId) || null}
-            allAgents={agents}
             providers={providers}
             allowKeys={allowKeys}
             onBack={() => setSelAgentId(null)}
+            onEditModel={setEditingModel}
+            onModelContextMenu={openModelContextMenu}
             onRefresh={loadAll}
             onNotify={notify}
             onError={handleErr}
@@ -235,6 +364,8 @@ export default function App() {
             keyId={selKeyId}
             allowKeys={allowKeys}
             onBack={() => setSelKeyId(null)}
+            onEditModel={setEditingModel}
+            onModelContextMenu={openModelContextMenu}
             onRefresh={loadAll}
             onNotify={notify}
             onError={handleErr}
@@ -258,6 +389,49 @@ export default function App() {
         )}
       </main>
 
+      {ctxMenu && (
+        <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} onClick={(e) => e.stopPropagation()}>
+          {ctxMenu.items.map((item, i) => (
+            <button
+              key={i}
+              className="dropdown-item"
+              disabled={item.disabled}
+              onClick={() => {
+                setCtxMenu(null)
+                item.onClick()
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {editingModel && (
+        <ModelMetaModal
+          state={editingModel}
+          onClose={() => setEditingModel(null)}
+          onSaved={() => {
+            setEditingModel(null)
+            notify(`Updated ${editingModel.model.id}`)
+            loadAll()
+          }}
+          onError={handleErr}
+        />
+      )}
+
+      {alertModal && (
+        <div className="modal-backdrop" onClick={() => setAlertModal(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>{alertModal.title}</h2>
+            <p style={{ margin: 0 }}>{alertModal.message}</p>
+            <div className="modal-footer">
+              <button className="btn primary" onClick={() => setAlertModal(null)}>OK</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {toast && (
         <div className="toast">
           <span>{toast.text}</span>
@@ -273,13 +447,19 @@ export default function App() {
 
 function AgentsPage({
   agents,
+  copiedAgent,
   onSelect,
+  onOpenCtxMenu,
+  onCopyAgent,
   onRefresh,
   onNotify,
   onError,
 }: {
   agents: AgentItem[]
+  copiedAgent: { id: string; name: string } | null
   onSelect: (id: string) => void
+  onOpenCtxMenu: (m: CtxMenuState) => void
+  onCopyAgent: (a: AgentItem) => void
   onRefresh: () => void
   onNotify: (msg: string, bak?: string) => void
   onError: (e: unknown) => void
@@ -289,6 +469,8 @@ function AgentsPage({
   const [newType, setNewType] = useState(AGENT_TYPES[0])
   const [newName, setNewName] = useState('')
   const [newPath, setNewPath] = useState('')
+  const [dragIdx, setDragIdx] = useState<number | null>(null)
+  const [overIdx, setOverIdx] = useState<number | null>(null)
 
   const visible = agents.filter((a) => !a.hidden)
   const hidden = agents.filter((a) => a.hidden)
@@ -328,6 +510,48 @@ function AgentsPage({
     } catch (err) { onError(err) }
   }
 
+  const handleDrop = async (targetIdx: number) => {
+    if (dragIdx === null || dragIdx === targetIdx) {
+      setDragIdx(null)
+      setOverIdx(null)
+      return
+    }
+    const reorderedVisible = reorderList(visible, dragIdx, targetIdx)
+    const ids = [...reorderedVisible.map((a) => a.id), ...hidden.map((a) => a.id)]
+    setDragIdx(null)
+    setOverIdx(null)
+    try {
+      await api.reorderAgents(ids)
+      onRefresh()
+    } catch (e) { onError(e) }
+  }
+
+  const onAgentContextMenu = (e: React.MouseEvent, a: AgentItem) => {
+    e.preventDefault()
+    onOpenCtxMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        {
+          label: 'Copy agent config',
+          onClick: () => onCopyAgent(a),
+        },
+        {
+          label: copiedAgent ? `Paste & merge from ${copiedAgent.name}` : 'Paste & merge config',
+          disabled: !copiedAgent || copiedAgent.id === a.id,
+          onClick: async () => {
+            if (!copiedAgent) return
+            try {
+              const res = await api.mergeModels(a.id, copiedAgent.id)
+              onNotify(`Merged ${res.added} model(s) into ${a.name}`, res.apply_result?.backup_id)
+              onRefresh()
+            } catch (err) { onError(err) }
+          },
+        },
+      ],
+    })
+  }
+
   return (
     <div>
       <div className="header">
@@ -355,19 +579,36 @@ function AgentsPage({
         {visible.length === 0 && (
           <div className="row"><span className="row-sub">No agents yet. Click Scan or + Add.</span></div>
         )}
-        {visible.map((a) => (
-          <div key={a.id} className="row clickable" onClick={() => onSelect(a.id)}>
-            <div className="row-main">
-              <div className="row-title">
-                <span>{a.name}{a.profile ? ` / ${a.profile}` : ''}</span>
-                <span className="badge">{a.type}</span>
-                {a.managed && a.issues_count === 0 && <span className="badge ok">Active</span>}
-                {a.managed && a.issues_count > 0 && <span className="badge warn">⚠ {a.issues_count} issue(s)</span>}
-                {!a.managed && <span className="badge">Unmanaged</span>}
-              </div>
-              <div className="row-sub">
-                {a.default_model_display ? `Default: ${a.default_model_display}` : 'No default model'}
-                {a.config_path ? ` · ${a.config_path}` : ' · Manual config'}
+        {visible.map((a, idx) => (
+          <div
+            key={a.id}
+            className={`row clickable ${overIdx === idx ? 'drag-over' : ''}`}
+            draggable
+            onDragStart={() => setDragIdx(idx)}
+            onDragOver={(e) => { e.preventDefault(); setOverIdx(idx) }}
+            onDragLeave={() => setOverIdx(null)}
+            onDrop={() => handleDrop(idx)}
+            onContextMenu={(e) => onAgentContextMenu(e, a)}
+            onClick={() => onSelect(a.id)}
+          >
+            <div className="row-left">
+              <span className="drag-handle" title="Drag to reorder" onClick={(e) => e.stopPropagation()}>⋮⋮</span>
+              <div className="row-main">
+                <div className="row-title">
+                  <span>{a.name}{a.profile ? ` / ${a.profile}` : ''}</span>
+                  <span className="badge">{a.type}</span>
+                  {a.managed && a.issues_count === 0 && <span className="badge ok">Active</span>}
+                  {a.managed && a.issues_count > 0 && (
+                    <span className="badge warn">
+                      ⚠ {a.issues_count} {a.issues_count === 1 ? 'issue' : 'issues'}
+                    </span>
+                  )}
+                  {!a.managed && <span className="badge">Unmanaged</span>}
+                </div>
+                <div className="row-sub">
+                  {a.default_model_display ? `Default: ${a.default_model_display}` : 'No default model'}
+                  {a.config_path ? ` · ${a.config_path}` : ' · Manual config'}
+                </div>
               </div>
             </div>
             <div className="row-actions" onClick={(e) => e.stopPropagation()}>
@@ -407,19 +648,21 @@ function AgentsPage({
 
 function AgentDetailPage({
   agent,
-  allAgents,
   providers,
   allowKeys,
   onBack,
+  onEditModel,
+  onModelContextMenu,
   onRefresh,
   onNotify,
   onError,
 }: {
   agent: AgentItem | null
-  allAgents: AgentItem[]
   providers: ProviderItem[]
   allowKeys: boolean
   onBack: () => void
+  onEditModel: (m: EditingModelState) => void
+  onModelContextMenu: (e: React.MouseEvent, keyId: string, model: ModelItem) => void
   onRefresh: () => void
   onNotify: (msg: string, bak?: string) => void
   onError: (e: unknown) => void
@@ -428,7 +671,11 @@ function AgentDetailPage({
   const [search, setSearch] = useState('')
   const [configPath, setConfigPath] = useState(agent?.config_path || '')
   const [revealedKey, setRevealedKey] = useState<string | null>(null)
-  const [copyTarget, setCopyTarget] = useState('')
+  const [openMenuKey, setOpenMenuKey] = useState<string | null>(null)
+  const [showHiddenModels, setShowHiddenModels] = useState(false)
+  const [dragIdx, setDragIdx] = useState<number | null>(null)
+  const [overIdx, setOverIdx] = useState<number | null>(null)
+  const [testingKey, setTestingKey] = useState<string | null>(null)
 
   useEffect(() => {
     setConfigPath(agent?.config_path || '')
@@ -436,57 +683,116 @@ function AgentDetailPage({
     if (agent) {
       api.doctorAgent(agent.id).then(setDoctor).catch(() => {})
     }
-  }, [agent?.id, agent?.config_path])
+  }, [agent?.id, agent?.config_path, agent?.models?.length, agent?.default_model?.model_id])
 
-  const compatibleModels = useMemo(() => {
+  useEffect(() => {
+    if (!openMenuKey) return
+    const close = () => setOpenMenuKey(null)
+    window.addEventListener('click', close)
+    return () => window.removeEventListener('click', close)
+  }, [openMenuKey])
+
+  const allCompatible = useMemo(() => {
     if (!agent) return []
     const allowed = new Set(agent.allowed_protocols)
-    const q = search.trim().toLowerCase()
-    const list: { ref: ModelRef; providerName: string; keyName: string; modelId: string; context?: number; protocols: string[] }[] = []
+    const list: {
+      ref: ModelRef
+      uid: string
+      providerName: string
+      providerURL: string
+      keyName: string
+      model: ModelItem
+    }[] = []
     for (const p of providers) {
       for (const k of p.keys) {
         for (const m of k.models) {
           if (!m.enabled) continue
           if (!m.protocols.some((pr) => allowed.has(pr))) continue
-          if (q && !`${p.name}/${k.name}/${m.id}`.toLowerCase().includes(q)) continue
           list.push({
             ref: { key_id: k.id, model_id: m.id },
+            uid: `${k.id}/${m.id}`,
             providerName: p.name,
+            providerURL: p.url,
             keyName: k.name,
-            modelId: m.id,
-            context: m.context_window,
-            protocols: m.protocols,
+            model: m,
           })
         }
       }
     }
+    // Order assigned models first in their saved order, followed by remaining compatible models.
+    const orderMap = new Map<string, number>()
+    ;(agent.models || []).forEach((r, i) => orderMap.set(`${r.key_id}/${r.model_id}`, i))
+    list.sort((a, b) => {
+      const ia = orderMap.has(a.uid) ? orderMap.get(a.uid)! : Number.MAX_SAFE_INTEGER
+      const ib = orderMap.has(b.uid) ? orderMap.get(b.uid)! : Number.MAX_SAFE_INTEGER
+      return ia - ib
+    })
     return list
-  }, [agent, providers, search])
+  }, [agent, providers])
 
   if (!agent) return null
 
-  const hasModel = (ref: ModelRef) =>
-    (agent.models || []).some((m) => m.key_id === ref.key_id && m.model_id === ref.model_id)
+  const hiddenSet = new Set((agent.hidden_models || []).map((r) => `${r.key_id}/${r.model_id}`))
+  const q = search.trim().toLowerCase()
+  const visibleModels = allCompatible.filter((m) => {
+    if (hiddenSet.has(m.uid)) return false
+    if (q && !`${m.providerName}/${m.keyName}/${m.model.id} ${m.providerURL}`.toLowerCase().includes(q)) return false
+    return true
+  })
+  const hiddenModels = allCompatible.filter((m) => hiddenSet.has(m.uid))
 
   const isDefault = (ref: ModelRef) =>
     agent.default_model?.key_id === ref.key_id && agent.default_model?.model_id === ref.model_id
 
-  const toggleModel = async (ref: ModelRef) => {
-    const cur = agent.models || []
-    const next = hasModel(ref)
-      ? cur.filter((m) => !(m.key_id === ref.key_id && m.model_id === ref.model_id))
-      : [...cur, ref]
+  const switchModel = async (ref: ModelRef) => {
     try {
-      const res = await api.updateAgent(agent.id, { models: next })
-      onNotify(`Updated ${agent.name}`, res.apply_result?.backup_id)
+      const res = await api.updateAgent(agent.id, { default_model: ref })
+      onNotify(`Switched ${agent.name} to ${ref.model_id}`, res.apply_result?.backup_id)
       onRefresh()
     } catch (e) { onError(e) }
   }
 
-  const setDefault = async (ref: ModelRef) => {
+  const toggleHideModel = async (ref: ModelRef, hide: boolean) => {
+    const cur = agent.hidden_models || []
+    const uid = `${ref.key_id}/${ref.model_id}`
+    const next = hide
+      ? [...cur.filter((r) => `${r.key_id}/${r.model_id}` !== uid), ref]
+      : cur.filter((r) => `${r.key_id}/${r.model_id}` !== uid)
     try {
-      const res = await api.updateAgent(agent.id, { default_model: ref })
-      onNotify(`Updated ${agent.name}`, res.apply_result?.backup_id)
+      await api.updateAgent(agent.id, { hidden_models: next })
+      onNotify(hide ? `Hidden ${ref.model_id}` : `Restored ${ref.model_id}`)
+      onRefresh()
+    } catch (e) { onError(e) }
+  }
+
+  const testModel = async (keyId: string, model: ModelItem) => {
+    const uid = `${keyId}/${model.id}`
+    setTestingKey(uid)
+    try {
+      const res = await api.testModel(keyId, model.id)
+      if (res.ok) {
+        onNotify(`${model.id}: OK (${res.status_code}, ${res.latency_ms}ms)`)
+      } else {
+        onNotify(`${model.id}: Failed (${res.status_code || 'err'}) ${res.error || ''}`)
+      }
+    } catch (e) {
+      onError(e)
+    } finally {
+      setTestingKey(null)
+    }
+  }
+
+  const handleModelDrop = async (targetIdx: number) => {
+    if (dragIdx === null || dragIdx === targetIdx) {
+      setDragIdx(null)
+      setOverIdx(null)
+      return
+    }
+    const reordered = reorderList(visibleModels, dragIdx, targetIdx)
+    setDragIdx(null)
+    setOverIdx(null)
+    try {
+      await api.updateAgent(agent.id, { models: reordered.map((m) => m.ref) })
       onRefresh()
     } catch (e) { onError(e) }
   }
@@ -515,18 +821,6 @@ function AgentDetailPage({
     } catch (e) { onError(e) }
   }
 
-  const copyToTarget = async () => {
-    if (!copyTarget) return
-    try {
-      await api.copyModels(agent.id, [copyTarget])
-      onNotify('Copied models to target agent')
-      setCopyTarget('')
-      onRefresh()
-    } catch (e) { onError(e) }
-  }
-
-  const otherAgents = allAgents.filter((a) => a.id !== agent.id && !a.hidden)
-
   return (
     <div>
       <div className="header">
@@ -539,65 +833,138 @@ function AgentDetailPage({
 
       {doctor && doctor.issues.length > 0 && (
         <div className="banner">
-          {doctor.issues.map((iss, i) => (
-            <div key={i} style={{ marginBottom: i < doctor.issues.length - 1 ? 6 : 0 }}>
-              <strong>{iss.severity === 'error' ? '✗' : '⚠'} {iss.message}</strong>
-              {iss.fix && <div className="row-sub">Fix: {iss.fix}</div>}
-            </div>
-          ))}
+          {doctor.issues.map((iss, i) => {
+            const fix = uiDoctorFix(iss)
+            return (
+              <div key={i} style={{ marginBottom: i < doctor.issues.length - 1 ? 6 : 0 }}>
+                <strong>{iss.severity === 'error' ? '✗' : '⚠'} {iss.message}</strong>
+                {fix && <div className="row-sub">Fix: {fix}</div>}
+              </div>
+            )
+          })}
         </div>
       )}
 
       <div className="section" style={{ marginTop: 0 }}>
-        <div className="header" style={{ marginBottom: 8 }}>
-          <h3 className="section-title" style={{ margin: 0 }}>
-            Available Models ({agent.allowed_protocols.join(', ')})
-          </h3>
+        <div className="header" style={{ marginBottom: 10 }}>
+          <h3 className="section-title" style={{ margin: 0 }}>Select Models</h3>
           <input className="input" placeholder="Search models..." value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Provider / Key</th>
-              <th>Model</th>
-              <th>Context</th>
-              <th>Default</th>
-              <th>Use</th>
-            </tr>
-          </thead>
-          <tbody>
-            {compatibleModels.length === 0 && (
-              <tr><td colSpan={5} className="row-sub">No enabled compatible models found. Enable models under Providers.</td></tr>
-            )}
-            {compatibleModels.map((m) => (
-              <tr key={`${m.ref.key_id}/${m.ref.model_id}`}>
-                <td>{m.providerName} / {m.keyName}</td>
-                <td className="mono">{m.modelId}</td>
-                <td>{m.context ? `${Math.round(m.context / 1000)}k` : '-'}</td>
-                <td>
-                  <input type="radio" name="default-model" checked={isDefault(m.ref)} onChange={() => setDefault(m.ref)} />
-                </td>
-                <td>
-                  <input type="checkbox" checked={hasModel(m.ref)} onChange={() => toggleModel(m.ref)} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
 
-      {otherAgents.length > 0 && (
-        <div className="section">
-          <h3 className="section-title">Copy Model Setup to Another Agent</h3>
-          <div className="form-row">
-            <select className="input" value={copyTarget} onChange={(e) => setCopyTarget(e.target.value)}>
-              <option value="">Select target agent...</option>
-              {otherAgents.map((a) => <option key={a.id} value={a.id}>{a.name}{a.profile ? `/${a.profile}` : ''} ({a.type})</option>)}
-            </select>
-            <button className="btn" disabled={!copyTarget} onClick={copyToTarget}>Copy</button>
-          </div>
+        <div className="row-list">
+          {visibleModels.length === 0 && (
+            <div className="row">
+              <span className="row-sub">No enabled compatible models found. Enable models under Providers.</span>
+            </div>
+          )}
+          {visibleModels.map((m, idx) => {
+            const active = isDefault(m.ref)
+            const iconChar = (m.providerName[0] || 'M').toUpperCase()
+            return (
+              <div
+                key={m.uid}
+                className={`row ${overIdx === idx ? 'drag-over' : ''}`}
+                draggable
+                onDragStart={() => setDragIdx(idx)}
+                onDragOver={(e) => { e.preventDefault(); setOverIdx(idx) }}
+                onDragLeave={() => setOverIdx(null)}
+                onDrop={() => handleModelDrop(idx)}
+                onContextMenu={(e) => onModelContextMenu(e, m.ref.key_id, m.model)}
+              >
+                <div className="row-left">
+                  <span className="drag-handle" title="Drag to reorder">⋮⋮</span>
+                  <div className="model-icon" title={m.providerName}>{iconChar}</div>
+                  <div className="row-main">
+                    <div className="row-title">
+                      <button
+                        className="link-btn mono"
+                        onClick={() => onEditModel({ keyId: m.ref.key_id, providerName: m.providerName, keyName: m.keyName, model: m.model })}
+                      >
+                        {m.model.id}
+                      </button>
+                      {active && <span className="badge ok">Active</span>}
+                      {testingKey === m.uid && <span className="badge">Testing...</span>}
+                    </div>
+                    <div className="row-sub">
+                      {m.providerName} / {m.keyName} · {m.providerURL}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="row-actions" onClick={(e) => e.stopPropagation()}>
+                  <button
+                    className={`btn ${active ? '' : 'primary'}`}
+                    disabled={active}
+                    onClick={() => switchModel(m.ref)}
+                  >
+                    {active ? 'Active' : 'Switch'}
+                  </button>
+                  <button
+                    className="btn"
+                    onClick={() => onEditModel({ keyId: m.ref.key_id, providerName: m.providerName, keyName: m.keyName, model: m.model })}
+                  >
+                    Edit
+                  </button>
+                  <div className="dropdown-wrap">
+                    <button
+                      className="btn"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setOpenMenuKey(openMenuKey === m.uid ? null : m.uid)
+                      }}
+                    >
+                      More ▾
+                    </button>
+                    {openMenuKey === m.uid && (
+                      <div className="dropdown-menu">
+                        <button
+                          className="dropdown-item"
+                          onClick={() => {
+                            setOpenMenuKey(null)
+                            testModel(m.ref.key_id, m.model)
+                          }}
+                        >
+                          Test
+                        </button>
+                        <button
+                          className="dropdown-item"
+                          onClick={() => {
+                            setOpenMenuKey(null)
+                            toggleHideModel(m.ref, true)
+                          }}
+                        >
+                          Hide
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )
+          })}
         </div>
-      )}
+
+        {hiddenModels.length > 0 && (
+          <div style={{ marginTop: 10 }}>
+            <button className="btn ghost" onClick={() => setShowHiddenModels(!showHiddenModels)}>
+              {showHiddenModels ? '▾' : '▸'} Hidden ({hiddenModels.length})
+            </button>
+            {showHiddenModels && (
+              <div className="row-list" style={{ marginTop: 6 }}>
+                {hiddenModels.map((m) => (
+                  <div key={m.uid} className="row">
+                    <div className="row-main">
+                      <div className="row-title mono">{m.model.id}</div>
+                      <div className="row-sub">{m.providerName} / {m.keyName}</div>
+                    </div>
+                    <button className="btn" onClick={() => toggleHideModel(m.ref, false)}>Restore</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       <div className="section">
         <h3 className="section-title">Config File Path</h3>
@@ -644,17 +1011,44 @@ function ProvidersPage({
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [dragIdx, setDragIdx] = useState<number | null>(null)
+  const [overIdx, setOverIdx] = useState<number | null>(null)
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault()
+    setSaving(true)
     try {
-      await api.addProvider(name.trim(), url.trim())
+      const res = await api.addProvider(name.trim(), url.trim())
       setAdding(false)
       setName('')
       setUrl('')
-      onNotify('Added provider')
+      if (res.upgraded_to_https) {
+        onNotify(`Upgraded to HTTPS (${res.provider.url})`)
+      } else {
+        onNotify(`Added provider ${res.provider.name}`)
+      }
       onRefresh()
-    } catch (err) { onError(err) }
+    } catch (err) {
+      onError(err)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleDrop = async (targetIdx: number) => {
+    if (dragIdx === null || dragIdx === targetIdx) {
+      setDragIdx(null)
+      setOverIdx(null)
+      return
+    }
+    const next = reorderList(providers, dragIdx, targetIdx)
+    setDragIdx(null)
+    setOverIdx(null)
+    try {
+      await api.reorderProviders(next.map((p) => p.id))
+      onRefresh()
+    } catch (e) { onError(e) }
   }
 
   return (
@@ -672,24 +1066,38 @@ function ProvidersPage({
       {adding && (
         <form className="card-form" onSubmit={handleAdd}>
           <div className="form-row">
-            <input className="input" placeholder="Name (e.g. newapi)" value={name} onChange={(e) => setName(e.target.value)} required />
-            <input className="input" style={{ flex: 1 }} placeholder="Base URL (e.g. https://ai.example.com)" value={url} onChange={(e) => setUrl(e.target.value)} required />
-            <button className="btn primary" type="submit">Add</button>
+            <input className="input" style={{ flex: 1 }} placeholder="Domain or URL (e.g. ai.example.com)" value={url} onChange={(e) => setUrl(e.target.value)} required autoFocus />
+            <input className="input" placeholder="Name (optional, defaults to domain)" value={name} onChange={(e) => setName(e.target.value)} />
+            <button className="btn primary" type="submit" disabled={saving}>{saving ? 'Checking...' : 'Add'}</button>
           </div>
         </form>
       )}
       <div className="row-list">
         {providers.length === 0 && <div className="row"><span className="row-sub">No providers yet.</span></div>}
-        {providers.map((p) => {
+        {providers.map((p, idx) => {
           const enabled = p.keys.reduce((acc, k) => acc + k.models.filter((m) => m.enabled).length, 0)
           return (
-            <div key={p.id} className="row clickable" onClick={() => onSelect(p.id)}>
-              <div className="row-main">
-                <div className="row-title">
-                  <span>{p.name}</span>
-                  {p.is_new && <span className="badge new">New</span>}
+            <div
+              key={p.id}
+              className={`row clickable ${overIdx === idx ? 'drag-over' : ''}`}
+              draggable
+              onDragStart={() => setDragIdx(idx)}
+              onDragOver={(e) => { e.preventDefault(); setOverIdx(idx) }}
+              onDragLeave={() => setOverIdx(null)}
+              onDrop={() => handleDrop(idx)}
+              onClick={() => onSelect(p.id)}
+            >
+              <div className="row-left">
+                <span className="drag-handle" title="Drag to reorder" onClick={(e) => e.stopPropagation()}>⋮⋮</span>
+                <div className="row-main">
+                  <div className="row-title">
+                    <span>{p.name}</span>
+                    {p.is_new && <span className="badge new">New</span>}
+                  </div>
+                  <div className="row-sub">
+                    {p.url} · {p.keys.length} {p.keys.length === 1 ? 'key' : 'keys'} · {enabled} {enabled === 1 ? 'model' : 'models'} enabled
+                  </div>
                 </div>
-                <div className="row-sub">{p.url} · {p.keys.length} key(s) · {enabled} model(s) enabled</div>
               </div>
               <span className="row-sub">›</span>
             </div>
@@ -721,20 +1129,32 @@ function ProviderDetailPage({
   const [name, setName] = useState('')
   const [group, setGroup] = useState('')
   const [secret, setSecret] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [dragIdx, setDragIdx] = useState<number | null>(null)
+  const [overIdx, setOverIdx] = useState<number | null>(null)
 
   if (!provider) return null
 
   const handleAddKey = async (e: React.FormEvent) => {
     e.preventDefault()
+    setSaving(true)
     try {
-      await api.addKey(provider.id, name.trim(), group.trim(), secret.trim())
+      const res = await api.addKey(provider.id, name.trim(), group.trim(), secret.trim())
       setAdding(false)
       setName('')
       setGroup('')
       setSecret('')
-      onNotify('Added key')
+      if (res.sync_error) {
+        onNotify(`Added key (model sync failed: ${res.sync_error})`)
+      } else {
+        onNotify(`Added key & synced ${res.key.models.length} models`)
+      }
       onRefresh()
-    } catch (err) { onError(err) }
+    } catch (err) {
+      onError(err)
+    } finally {
+      setSaving(false)
+    }
   }
 
   const handleSync = async () => {
@@ -752,6 +1172,21 @@ function ProviderDetailPage({
       onBack()
       onRefresh()
     } catch (err) { onError(err) }
+  }
+
+  const handleDrop = async (targetIdx: number) => {
+    if (dragIdx === null || dragIdx === targetIdx) {
+      setDragIdx(null)
+      setOverIdx(null)
+      return
+    }
+    const next = reorderList(provider.keys, dragIdx, targetIdx)
+    setDragIdx(null)
+    setOverIdx(null)
+    try {
+      await api.reorderKeys(provider.id, next.map((k) => k.id))
+      onRefresh()
+    } catch (e) { onError(e) }
   }
 
   return (
@@ -774,7 +1209,7 @@ function ProviderDetailPage({
             <input className="input" placeholder="Key name" value={name} onChange={(e) => setName(e.target.value)} required />
             <input className="input" placeholder="Group (optional)" value={group} onChange={(e) => setGroup(e.target.value)} />
             <input className="input" type="password" style={{ flex: 1 }} placeholder="API Key (sk-...)" value={secret} onChange={(e) => setSecret(e.target.value)} required />
-            <button className="btn primary" type="submit">Save</button>
+            <button className="btn primary" type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save'}</button>
           </div>
           {!allowKeys && <div className="row-sub">Requires desktop GUI or `agent-0key web --allow-key-access`.</div>}
         </form>
@@ -782,16 +1217,28 @@ function ProviderDetailPage({
 
       <div className="row-list">
         {provider.keys.length === 0 && <div className="row"><span className="row-sub">No keys yet.</span></div>}
-        {provider.keys.map((k) => {
+        {provider.keys.map((k, idx) => {
           const enabled = k.models.filter((m) => m.enabled).length
           return (
-            <div key={k.id} className="row clickable" onClick={() => onSelectKey(k.id)}>
-              <div className="row-main">
-                <div className="row-title">
-                  <span>{k.name}</span>
-                  {k.group && <span className="badge">{k.group}</span>}
+            <div
+              key={k.id}
+              className={`row clickable ${overIdx === idx ? 'drag-over' : ''}`}
+              draggable
+              onDragStart={() => setDragIdx(idx)}
+              onDragOver={(e) => { e.preventDefault(); setOverIdx(idx) }}
+              onDragLeave={() => setOverIdx(null)}
+              onDrop={() => handleDrop(idx)}
+              onClick={() => onSelectKey(k.id)}
+            >
+              <div className="row-left">
+                <span className="drag-handle" title="Drag to reorder" onClick={(e) => e.stopPropagation()}>⋮⋮</span>
+                <div className="row-main">
+                  <div className="row-title">
+                    <span>{k.name}</span>
+                    {k.group && <span className="badge">{k.group}</span>}
+                  </div>
+                  <div className="row-sub mono">sk-****{k.last4} · {enabled}/{k.models.length} enabled</div>
                 </div>
-                <div className="row-sub mono">sk-****{k.last4} · {enabled}/{k.models.length} enabled</div>
               </div>
               <span className="row-sub">›</span>
             </div>
@@ -811,6 +1258,8 @@ function KeyDetailPage({
   keyId,
   allowKeys,
   onBack,
+  onEditModel,
+  onModelContextMenu,
   onRefresh,
   onNotify,
   onError,
@@ -819,12 +1268,15 @@ function KeyDetailPage({
   keyId: string
   allowKeys: boolean
   onBack: () => void
+  onEditModel: (m: EditingModelState) => void
+  onModelContextMenu: (e: React.MouseEvent, keyId: string, model: ModelItem) => void
   onRefresh: () => void
   onNotify: (msg: string) => void
   onError: (e: unknown) => void
 }) {
   const [search, setSearch] = useState('')
   const [secret, setSecret] = useState<string | null>(null)
+  const [syncing, setSyncing] = useState(false)
   const key = provider?.keys.find((k) => k.id === keyId)
   if (!provider || !key) return null
 
@@ -846,6 +1298,19 @@ function KeyDetailPage({
     } catch (e) { onError(e) }
   }
 
+  const syncModels = async () => {
+    setSyncing(true)
+    try {
+      const res = await api.syncKey(key.id)
+      onNotify(`Synced ${res.models} models for ${key.name}`)
+      onRefresh()
+    } catch (e) {
+      onError(e)
+    } finally {
+      setSyncing(false)
+    }
+  }
+
   const reveal = async () => {
     try {
       const r = await api.getKeySecret(key.id)
@@ -861,6 +1326,9 @@ function KeyDetailPage({
           <h1>{key.name}</h1>
           {key.group && <span className="badge">{key.group}</span>}
         </div>
+        <button className="btn" onClick={syncModels} disabled={syncing}>
+          {syncing ? 'Syncing...' : 'Sync Models'}
+        </button>
       </div>
 
       <div className="form-row" style={{ marginBottom: 20 }}>
@@ -879,18 +1347,165 @@ function KeyDetailPage({
 
       <div className="row-list">
         {filtered.map((m) => (
-          <div key={m.id} className="row">
-            <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', flex: 1 }}>
+          <div key={m.id} className="row" onContextMenu={(e) => onModelContextMenu(e, key.id, m)}>
+            <div className="row-left">
               <input type="checkbox" checked={m.enabled} onChange={() => toggle(m.id, !m.enabled)} />
-              <span className="mono">{m.id}</span>
-            </label>
+              <button
+                className="link-btn mono"
+                onClick={() => onEditModel({ keyId: key.id, providerName: provider.name, keyName: key.name, model: m })}
+              >
+                {m.id}
+              </button>
+            </div>
             <div className="row-actions">
-              <span className="row-sub">{m.context_window ? `${Math.round(m.context_window / 1000)}k` : ''}</span>
               <span className="badge">{m.protocols.join(', ')}</span>
+              <button
+                className="btn"
+                onClick={() => onEditModel({ keyId: key.id, providerName: provider.name, keyName: key.name, model: m })}
+              >
+                Edit
+              </button>
             </div>
           </div>
         ))}
       </div>
+    </div>
+  )
+}
+
+function ModelMetaModal({
+  state,
+  onClose,
+  onSaved,
+  onError,
+}: {
+  state: EditingModelState
+  onClose: () => void
+  onSaved: () => void
+  onError: (e: unknown) => void
+}) {
+  const { model, keyId, providerName, keyName } = state
+  const [contextWindow, setContextWindow] = useState(String(model.context_window || ''))
+  const [maxTokens, setMaxTokens] = useState(String(model.max_tokens || ''))
+  const [reasoning, setReasoning] = useState(Boolean(model.reasoning))
+  const [inputText, setInputText] = useState((model.input || ['text']).join(', '))
+  const [protocols, setProtocols] = useState<string[]>(model.protocols || [])
+  const [saving, setSaving] = useState(false)
+
+  const overrides = model.user_overrides || {}
+  const hasAnyOverride = Object.keys(overrides).length > 0
+
+  const toggleProto = (p: string) => {
+    setProtocols((prev) => (prev.includes(p) ? prev.filter((x) => x !== p) : [...prev, p]))
+  }
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (protocols.length === 0) return
+    setSaving(true)
+    try {
+      const ctxVal = Number(contextWindow)
+      const maxVal = Number(maxTokens)
+      const inputs = inputText.split(',').map((s) => s.trim()).filter(Boolean)
+      await api.updateModelMeta(keyId, {
+        model_id: model.id,
+        context_window: ctxVal > 0 ? ctxVal : undefined,
+        max_tokens: maxVal > 0 ? maxVal : undefined,
+        reasoning,
+        input: inputs.length > 0 ? inputs : ['text'],
+        protocols,
+      })
+      onSaved()
+    } catch (err) {
+      onError(err)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleReset = async () => {
+    setSaving(true)
+    try {
+      await api.updateModelMeta(keyId, {
+        model_id: model.id,
+        reset_fields: ['protocols', 'context_window', 'max_tokens', 'reasoning', 'input'],
+      })
+      onSaved()
+    } catch (err) {
+      onError(err)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <form className="modal" onSubmit={handleSave} onClick={(e) => e.stopPropagation()}>
+        <div>
+          <h2 className="mono">{model.id}</h2>
+          <div className="row-sub">{providerName} / {keyName}</div>
+        </div>
+
+        <div className="field-group">
+          <div className="field-label">
+            <span>Context Window</span>
+            <span className="badge">{overrides.context_window ? 'Custom' : 'models.dev'}</span>
+          </div>
+          <input className="input mono" type="number" min={1} value={contextWindow} onChange={(e) => setContextWindow(e.target.value)} />
+        </div>
+
+        <div className="field-group">
+          <div className="field-label">
+            <span>Max Output Tokens</span>
+            <span className="badge">{overrides.max_tokens ? 'Custom' : 'models.dev'}</span>
+          </div>
+          <input className="input mono" type="number" min={1} value={maxTokens} onChange={(e) => setMaxTokens(e.target.value)} />
+        </div>
+
+        <div className="field-group">
+          <div className="field-label">
+            <span>Input Modalities (comma-separated)</span>
+            <span className="badge">{overrides.input ? 'Custom' : 'models.dev'}</span>
+          </div>
+          <input className="input mono" value={inputText} onChange={(e) => setInputText(e.target.value)} />
+        </div>
+
+        <div className="field-group">
+          <div className="field-label">
+            <span>Protocols</span>
+            <span className="badge">{overrides.protocols ? 'Custom' : 'models.dev'}</span>
+          </div>
+          <div className="form-row">
+            {ALL_PROTOCOLS.map((p) => (
+              <label key={p} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13 }}>
+                <input type="checkbox" checked={protocols.includes(p)} onChange={() => toggleProto(p)} />
+                {p}
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="field-label">
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--text)' }}>
+            <input type="checkbox" checked={reasoning} onChange={(e) => setReasoning(e.target.checked)} />
+            Supports reasoning
+          </label>
+          <span className="badge">{overrides.reasoning ? 'Custom' : 'models.dev'}</span>
+        </div>
+
+        <div className="modal-footer">
+          {hasAnyOverride && (
+            <button type="button" className="btn" onClick={handleReset} disabled={saving}>
+              Reset to models.dev
+            </button>
+          )}
+          <div style={{ flex: 1 }} />
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn primary" disabled={saving || protocols.length === 0}>
+            {saving ? 'Saving...' : 'Save'}
+          </button>
+        </div>
+      </form>
     </div>
   )
 }
@@ -1006,6 +1621,7 @@ function SettingsPage({
   onError: (e: unknown) => void
 }) {
   const [port, setPort] = useState(String(status.settings.gateway_port))
+  const [syncingCatalog, setSyncingCatalog] = useState(false)
 
   const update = async (patch: Partial<StatusResponse['settings']>) => {
     try {
@@ -1013,6 +1629,19 @@ function SettingsPage({
       onNotify('Saved settings')
       onRefresh()
     } catch (e) { onError(e) }
+  }
+
+  const syncCatalog = async () => {
+    setSyncingCatalog(true)
+    try {
+      const res = await api.syncCatalog()
+      onNotify(`Synced models.dev (${res.catalog_size} models, updated ${res.updated_models})`)
+      onRefresh()
+    } catch (e) {
+      onError(e)
+    } finally {
+      setSyncingCatalog(false)
+    }
   }
 
   const restore = async (id: string) => {
@@ -1028,6 +1657,18 @@ function SettingsPage({
       <div className="header"><h1>Settings</h1></div>
 
       <div className="row-list">
+        <div className="row">
+          <div className="row-main">
+            <div className="row-title">Model Metadata Catalog</div>
+            <div className="row-sub">
+              Auto-syncs every 24h from models.dev (user-edited fields are preserved)
+              {status.settings.catalog_synced_at ? ` · Last synced: ${new Date(status.settings.catalog_synced_at).toLocaleString()}` : ''}
+            </div>
+          </div>
+          <button className="btn" onClick={syncCatalog} disabled={syncingCatalog}>
+            {syncingCatalog ? 'Syncing...' : 'Sync model metadata from models.dev'}
+          </button>
+        </div>
         <div className="row">
           <div className="row-main">
             <div className="row-title">Gateway Port</div>

@@ -223,9 +223,12 @@ func TestMergeModels(t *testing.T) {
 		t.Fatalf("unknown model should be disabled: %+v", first[3])
 	}
 
-	// Subsequent sync: preserves user-edited Protocols & Enabled state.
+	// Subsequent sync: preserves user-edited Protocols & Enabled state, while
+	// refreshing non-overridden metadata from models.dev.
 	first[2].Enabled = false
 	first[2].Protocols = []store.Protocol{store.ProtoResponses, store.ProtoChat}
+	first[2].SetUserOverride(store.FieldProtocols, true)
+	first[2].ContextWindow = 1000 // not marked as user override -> should refresh from catalog
 	first[3].Enabled = true
 	second := MergeModels(first, []FetchedModel{
 		{ID: "gpt-6.1-sol"},
@@ -241,6 +244,9 @@ func TestMergeModels(t *testing.T) {
 	}
 	if second[1].ID != "gpt-6.1-sol" || second[1].Enabled || !slices.Equal(second[1].Protocols, []store.Protocol{store.ProtoResponses, store.ProtoChat}) {
 		t.Fatalf("user customized gpt-6.1-sol should be preserved: %+v", second[1])
+	}
+	if second[1].ContextWindow != 1050000 {
+		t.Fatalf("non-overridden ContextWindow should refresh from catalog, got %d", second[1].ContextWindow)
 	}
 	if second[2].ID != "local-custom-llm" || !second[2].Enabled {
 		t.Fatalf("user enabled local-custom-llm should stay enabled: %+v", second[2])

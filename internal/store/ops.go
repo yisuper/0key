@@ -515,6 +515,7 @@ func (k *Key) SetModelProtocols(modelID string, protocols []Protocol) error {
 	for i := range k.Models {
 		if k.Models[i].ID == modelID {
 			k.Models[i].Protocols = clean
+			k.Models[i].SetUserOverride(FieldProtocols, true)
 			return nil
 		}
 	}
@@ -528,6 +529,72 @@ func SplitKeyPath(path string) (provider, key string, err error) {
 		return "", "", fmt.Errorf("expected <provider>/<key>, got %q", path)
 	}
 	return provider, key, nil
+}
+
+// ReorderProviders reorders d.Providers according to ids, appending any omitted items at the end.
+func (d *Data) ReorderProviders(ids []string) {
+	byID := make(map[string]Provider, len(d.Providers))
+	for _, p := range d.Providers {
+		byID[p.ID] = p
+	}
+	seen := make(map[string]bool, len(ids))
+	out := make([]Provider, 0, len(d.Providers))
+	for _, id := range ids {
+		if p, ok := byID[id]; ok && !seen[id] {
+			out = append(out, p)
+			seen[id] = true
+		}
+	}
+	for _, p := range d.Providers {
+		if !seen[p.ID] {
+			out = append(out, p)
+		}
+	}
+	d.Providers = out
+}
+
+// ReorderKeys reorders a provider's Keys according to ids, appending any omitted items at the end.
+func (p *Provider) ReorderKeys(ids []string) {
+	byID := make(map[string]Key, len(p.Keys))
+	for _, k := range p.Keys {
+		byID[k.ID] = k
+	}
+	seen := make(map[string]bool, len(ids))
+	out := make([]Key, 0, len(p.Keys))
+	for _, id := range ids {
+		if k, ok := byID[id]; ok && !seen[id] {
+			out = append(out, k)
+			seen[id] = true
+		}
+	}
+	for _, k := range p.Keys {
+		if !seen[k.ID] {
+			out = append(out, k)
+		}
+	}
+	p.Keys = out
+}
+
+// ReorderAgents reorders d.Agents according to ids, appending any omitted items at the end.
+func (d *Data) ReorderAgents(ids []string) {
+	byID := make(map[string]AgentConfig, len(d.Agents))
+	for _, a := range d.Agents {
+		byID[a.ID] = a
+	}
+	seen := make(map[string]bool, len(ids))
+	out := make([]AgentConfig, 0, len(d.Agents))
+	for _, id := range ids {
+		if a, ok := byID[id]; ok && !seen[id] {
+			out = append(out, a)
+			seen[id] = true
+		}
+	}
+	for _, a := range d.Agents {
+		if !seen[a.ID] {
+			out = append(out, a)
+		}
+	}
+	d.Agents = out
 }
 
 func checkName(name string) error {

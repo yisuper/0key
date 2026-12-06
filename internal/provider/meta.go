@@ -94,8 +94,46 @@ func isDefaultEnabled(id string, cat *catalog.Catalog, now time.Time) bool {
 	return now.Sub(released) <= 18*30*24*time.Hour
 }
 
+// ApplyCatalogMetadata refreshes a model's metadata from models.dev while
+// preserving any fields explicitly overridden by the user.
+func ApplyCatalogMetadata(m *store.Model, cat *catalog.Catalog) bool {
+	if m == nil || cat == nil {
+		return false
+	}
+	entry, ok := cat.Lookup(m.ID)
+	if !ok {
+		return false
+	}
+	changed := false
+	if !m.IsUserOverride(store.FieldProtocols) && entry.Protocol != "" {
+		want := []store.Protocol{entry.Protocol}
+		if !slices.Equal(m.Protocols, want) {
+			m.Protocols = want
+			changed = true
+		}
+	}
+	if !m.IsUserOverride(store.FieldContextWindow) && entry.ContextWindow > 0 && m.ContextWindow != entry.ContextWindow {
+		m.ContextWindow = entry.ContextWindow
+		changed = true
+	}
+	if !m.IsUserOverride(store.FieldMaxTokens) && entry.MaxTokens > 0 && m.MaxTokens != entry.MaxTokens {
+		m.MaxTokens = entry.MaxTokens
+		changed = true
+	}
+	if !m.IsUserOverride(store.FieldReasoning) && m.Reasoning != entry.Reasoning {
+		m.Reasoning = entry.Reasoning
+		changed = true
+	}
+	if !m.IsUserOverride(store.FieldInput) && len(entry.Input) > 0 && !slices.Equal(m.Input, entry.Input) {
+		m.Input = slices.Clone(entry.Input)
+		changed = true
+	}
+	return changed
+}
+
 // MergeModels reconciles freshly fetched models with a key's existing models:
-//   - Existing models keep their Enabled state, customized Protocols, and metadata.
+//   - Existing models keep their Enabled state and all UserOverrides.
+//   - Non-overridden metadata fields are refreshed from models.dev when available.
 //   - Newly discovered models are populated from models.dev (or fallback hints).
 //   - On a first sync (existing is empty), recent non-deprecated models in
 //     models.dev are enabled by default.
@@ -119,6 +157,7 @@ func MergeModels(existing []store.Model, fetched []FetchedModel, cat *catalog.Ca
 		seen[f.ID] = struct{}{}
 
 		if prev, ok := byID[f.ID]; ok {
+			ApplyCatalogMetadata(&prev, cat)
 			merged = append(merged, prev)
 			continue
 		}

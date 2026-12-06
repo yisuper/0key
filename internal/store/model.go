@@ -87,14 +87,46 @@ type Key struct {
 	Models    []Model `json:"models"`
 }
 
+const (
+	FieldProtocols     = "protocols"
+	FieldContextWindow = "context_window"
+	FieldMaxTokens     = "max_tokens"
+	FieldReasoning     = "reasoning"
+	FieldInput         = "input"
+)
+
 type Model struct {
-	ID            string     `json:"id"`
-	Protocols     []Protocol `json:"protocols"`
-	ContextWindow int        `json:"context_window,omitempty"`
-	MaxTokens     int        `json:"max_tokens,omitempty"`
-	Reasoning     bool       `json:"reasoning,omitempty"`
-	Input         []string   `json:"input,omitempty"`
-	Enabled       bool       `json:"enabled"`
+	ID            string          `json:"id"`
+	Protocols     []Protocol      `json:"protocols"`
+	ContextWindow int             `json:"context_window,omitempty"`
+	MaxTokens     int             `json:"max_tokens,omitempty"`
+	Reasoning     bool            `json:"reasoning,omitempty"`
+	Input         []string        `json:"input,omitempty"`
+	Enabled       bool            `json:"enabled"`
+	UserOverrides map[string]bool `json:"user_overrides,omitempty"`
+}
+
+// IsUserOverride reports whether the user explicitly edited field on this model.
+func (m Model) IsUserOverride(field string) bool {
+	return m.UserOverrides != nil && m.UserOverrides[field]
+}
+
+// SetUserOverride marks or clears a field as user-authored so catalog syncs
+// preserve user edits.
+func (m *Model) SetUserOverride(field string, v bool) {
+	if v {
+		if m.UserOverrides == nil {
+			m.UserOverrides = map[string]bool{}
+		}
+		m.UserOverrides[field] = true
+		return
+	}
+	if m.UserOverrides != nil {
+		delete(m.UserOverrides, field)
+		if len(m.UserOverrides) == 0 {
+			m.UserOverrides = nil
+		}
+	}
 }
 
 // PrimaryProtocol returns the model's preferred (first) protocol, or empty if unset.
@@ -136,6 +168,7 @@ type AgentConfig struct {
 	GatewayKeyRef string              `json:"gateway_key_ref,omitempty"`
 	DefaultModel  *ModelRef           `json:"default_model,omitempty"`
 	Models        []ModelRef          `json:"models,omitempty"`
+	HiddenModels  []ModelRef          `json:"hidden_models,omitempty"`
 	TierMap       map[string]ModelRef `json:"tier_map,omitempty"`
 }
 

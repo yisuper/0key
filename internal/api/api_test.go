@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -16,17 +17,46 @@ func TestAPIKeyAccessGuardAndCRUD(t *testing.T) {
 
 	// 1. WebUI default (AllowKeyAccess=false) must block reading/writing keys with 403 + hint.
 	webSrv := New(Options{Store: st, AllowKeyAccess: false})
+	webSrv.probeHTTPS = func(_ context.Context, _ string) bool { return true }
 	h := webSrv.Handler()
 
-	// Creating a provider is metadata, allowed.
+	// Creating a provider with only domain (no name, no scheme) auto-completes https and name=domain.
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "/0key/api/providers", strings.NewReader(`{"name":"acme","url":"https://api.acme.test"}`))
+	req := httptest.NewRequest("POST", "/0key/api/providers", strings.NewReader(`{"url":"api.acme.test"}`))
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("add provider status = %d: %s", rec.Code, rec.Body.String())
 	}
-	var prov store.Provider
-	_ = json.Unmarshal(rec.Body.Bytes(), &prov)
+	var addProvResp struct {
+		Provider        store.Provider `json:"provider"`
+		UpgradedToHTTPS bool           `json:"upgraded_to_https"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &addProvResp)
+	prov := addProvResp.Provider
+	if prov.Name != "api.acme.test" || prov.URL != "https://api.acme.test" {
+		t.Fatalf("unexpected auto-completed provider: %+v", prov)
+	}
+
+	// HTTP input with working HTTPS upgrades and flags upgraded_to_https=true.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest("POST", "/0key/api/providers", strings.NewReader(`{"url":"http://upgrade.acme.test"}`))
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("http upgrade status = %d: %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &addProvResp)
+	if !addProvResp.UpgradedToHTTPS || addProvResp.Provider.URL != "https://upgrade.acme.test" {
+		t.Fatalf("expected https upgrade, got %+v", addProvResp)
+	}
+
+	// HTTP input when HTTPS is NOT reachable must fail with https_required.
+	webSrv.probeHTTPS = func(_ context.Context, _ string) bool { return false }
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest("POST", "/0key/api/providers", strings.NewReader(`{"url":"http://no-tls.test"}`))
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "https_required") {
+		t.Fatalf("expected 400 https_required, got %d: %s", rec.Code, rec.Body.String())
+	}
 
 	// Adding a key must be blocked in default WebUI mode.
 	rec = httptest.NewRecorder()
@@ -49,8 +79,11 @@ func TestAPIKeyAccessGuardAndCRUD(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("add key status = %d: %s", rec.Code, rec.Body.String())
 	}
-	var key store.Key
-	_ = json.Unmarshal(rec.Body.Bytes(), &key)
+	var addKeyResp struct {
+		Key store.Key `json:"key"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &addKeyResp)
+	key := addKeyResp.Key
 
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest("GET", "/0key/api/keys/"+key.ID+"/secret", nil)

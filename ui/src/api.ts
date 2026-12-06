@@ -11,6 +11,7 @@ export interface ModelItem {
   reasoning?: boolean
   input?: string[]
   enabled: boolean
+  user_overrides?: Record<string, boolean>
 }
 
 export interface KeyItem {
@@ -41,6 +42,7 @@ export interface AgentItem {
   hidden?: boolean
   default_model?: ModelRef
   models?: ModelRef[]
+  hidden_models?: ModelRef[]
   tier_map?: Record<string, ModelRef>
   default_model_display?: string
   allowed_protocols: string[]
@@ -108,6 +110,7 @@ export interface StatusResponse {
     gateway_port: number
     gateway_disabled: boolean
     show_gateway_page: boolean
+    catalog_synced_at?: string
   }
   capabilities: {
     is_desktop: boolean
@@ -146,24 +149,57 @@ export const api = {
   status: () => req<StatusResponse>('/0key/api/status'),
   updateSettings: (body: Partial<StatusResponse['settings']>) =>
     req('/0key/api/settings', { method: 'PATCH', body: JSON.stringify(body) }),
+  syncCatalog: () =>
+    req<{ catalog_size: number; updated_models: number; synced_at: string }>('/0key/api/catalog/sync', { method: 'POST' }),
 
   providers: () => req<{ providers: ProviderItem[] }>('/0key/api/providers'),
   addProvider: (name: string, url: string) =>
-    req<ProviderItem>('/0key/api/providers', { method: 'POST', body: JSON.stringify({ name, url }) }),
+    req<{ provider: ProviderItem; upgraded_to_https?: boolean }>('/0key/api/providers', {
+      method: 'POST',
+      body: JSON.stringify({ name, url }),
+    }),
+  reorderProviders: (ids: string[]) =>
+    req('/0key/api/providers/reorder', { method: 'PUT', body: JSON.stringify({ ids }) }),
   deleteProvider: (id: string) => req(`/0key/api/providers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   syncProvider: (id: string) => req(`/0key/api/providers/${encodeURIComponent(id)}/sync`, { method: 'POST' }),
   addKey: (provId: string, name: string, group: string, secret: string) =>
-    req<KeyItem>(`/0key/api/providers/${encodeURIComponent(provId)}/keys`, {
+    req<{ key: KeyItem; sync_error?: string }>(`/0key/api/providers/${encodeURIComponent(provId)}/keys`, {
       method: 'POST',
       body: JSON.stringify({ name, group, secret }),
     }),
+  reorderKeys: (provId: string, ids: string[]) =>
+    req(`/0key/api/providers/${encodeURIComponent(provId)}/keys/reorder`, {
+      method: 'PUT',
+      body: JSON.stringify({ ids }),
+    }),
   deleteKey: (provId: string, keyId: string) =>
     req(`/0key/api/providers/${encodeURIComponent(provId)}/keys/${encodeURIComponent(keyId)}`, { method: 'DELETE' }),
+  syncKey: (keyId: string) =>
+    req<{ key: KeyItem; models: number }>(`/0key/api/keys/${encodeURIComponent(keyId)}/sync`, { method: 'POST' }),
+  testModel: (keyId: string, modelId: string, protocol?: string) =>
+    req<{ ok: boolean; protocol: string; status_code: number; latency_ms: number; error?: string }>(
+      `/0key/api/keys/${encodeURIComponent(keyId)}/test-model`,
+      { method: 'POST', body: JSON.stringify({ model_id: modelId, protocol }) },
+    ),
   getKeySecret: (keyId: string) => req<{ secret: string }>(`/0key/api/keys/${encodeURIComponent(keyId)}/secret`),
   updateKeyModels: (keyId: string, body: { enable?: string[]; disable?: string[]; protocols?: Record<string, string[]> }) =>
     req<KeyItem>(`/0key/api/keys/${encodeURIComponent(keyId)}/models`, { method: 'PATCH', body: JSON.stringify(body) }),
+  updateModelMeta: (
+    keyId: string,
+    body: {
+      model_id: string
+      context_window?: number
+      max_tokens?: number
+      reasoning?: boolean
+      input?: string[]
+      protocols?: string[]
+      reset_fields?: string[]
+    },
+  ) => req<ModelItem>(`/0key/api/keys/${encodeURIComponent(keyId)}/model-meta`, { method: 'PATCH', body: JSON.stringify(body) }),
 
   agents: () => req<{ agents: AgentItem[] }>('/0key/api/agents'),
+  reorderAgents: (ids: string[]) =>
+    req('/0key/api/agents/reorder', { method: 'PUT', body: JSON.stringify({ ids }) }),
   scanAgents: () => req('/0key/api/agents/scan', { method: 'POST' }),
   addAgent: (body: { type: string; name: string; profile?: string; config_path?: string }) =>
     req<AgentItem>('/0key/api/agents', { method: 'POST', body: JSON.stringify(body) }),
@@ -173,11 +209,11 @@ export const api = {
       { method: 'PATCH', body: JSON.stringify(body) },
     ),
   deleteAgent: (id: string) => req(`/0key/api/agents/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  copyModels: (srcId: string, targetIds: string[]) =>
-    req(`/0key/api/agents/${encodeURIComponent(srcId)}/copy-models`, {
-      method: 'POST',
-      body: JSON.stringify({ target_ids: targetIds }),
-    }),
+  mergeModels: (dstId: string, sourceId: string) =>
+    req<{ agent: AgentItem; added: number; skipped: number; apply_result?: { backup_id?: string } }>(
+      `/0key/api/agents/${encodeURIComponent(dstId)}/merge-models`,
+      { method: 'POST', body: JSON.stringify({ source_id: sourceId }) },
+    ),
   getAgentGatewayKey: (id: string) => req<{ gateway_key: string }>(`/0key/api/agents/${encodeURIComponent(id)}/gateway-key`),
   rotateAgentGatewayKey: (id: string) => req<{ gateway_key_masked: string }>(`/0key/api/agents/${encodeURIComponent(id)}/rotate-key`, { method: 'POST' }),
   doctorAgent: (id: string) => req<DoctorReport>(`/0key/api/agents/${encodeURIComponent(id)}/doctor`),

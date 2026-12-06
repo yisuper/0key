@@ -418,6 +418,16 @@ html, body, #root {
   text-decoration: underline;
 }
 
+.ext-link {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.ext-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
 .dropdown-wrap {
   position: relative;
 }

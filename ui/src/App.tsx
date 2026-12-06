@@ -1421,7 +1421,16 @@ function ProvidersPage({
                     {p.is_new && <span className="badge new">New</span>}
                   </div>
                   <div className="row-sub">
-                    {p.url} · {p.keys.length} {p.keys.length === 1 ? 'key' : 'keys'} · {enabled} {enabled === 1 ? 'model' : 'models'} enabled
+                    <a
+                      className="ext-link"
+                      href={p.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {p.url}
+                    </a>
+                    {' '}· {p.keys.length} {p.keys.length === 1 ? 'key' : 'keys'} · {enabled} {enabled === 1 ? 'model' : 'models'} enabled
                   </div>
                 </div>
               </div>
@@ -1462,7 +1471,17 @@ function ProvidersPage({
                 >
                   <div className="row-main">
                     <div className="row-title">{p.name}</div>
-                    <div className="row-sub">{p.url}</div>
+                    <div className="row-sub">
+                      <a
+                        className="ext-link"
+                        href={p.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {p.url}
+                      </a>
+                    </div>
                   </div>
                   <div className="row-actions" onClick={(e) => e.stopPropagation()}>
                     <button className="btn" onClick={() => toggleProviderDisabled(p)}>Enable</button>
@@ -1660,7 +1679,11 @@ function ProviderDetailPage({
           <button className="btn primary" onClick={() => setAdding(!adding)}>+ Add Key</button>
         </div>
       </div>
-      <div className="row-sub" style={{ marginBottom: 16 }}>{provider.url}</div>
+      <div className="row-sub" style={{ marginBottom: 16 }}>
+        <a className="ext-link" href={provider.url} target="_blank" rel="noopener noreferrer">
+          {provider.url}
+        </a>
+      </div>
 
       {syncErrors.length > 0 && (
         <div className="banner">

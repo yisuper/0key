@@ -69,43 +69,58 @@ func gatewayStartCmd() *cobra.Command {
 				return gateway.ServeGateway(ctx, s, gw)
 			}
 
-			// Spawn detached background process.
-			exe, err := os.Executable()
+			info, err := startGatewayBackground(s, port)
 			if err != nil {
 				return err
 			}
-			logFile, err := os.OpenFile(gateway.LogPath(s), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-			if err != nil {
-				return err
+			if jsonOutput {
+				return printJSON(info)
 			}
-			defer logFile.Close()
-
-			args := []string{"gateway", "start", "--foreground", "--port", fmt.Sprintf("%d", port)}
-			sub := exec.Command(exe, args...)
-			sub.Stdout = logFile
-			sub.Stderr = logFile
-			detachProc(sub)
-			if err := sub.Start(); err != nil {
-				return fmt.Errorf("failed to start gateway: %w", err)
-			}
-
-			deadline := time.Now().Add(4 * time.Second)
-			for time.Now().Before(deadline) {
-				if info, err := gateway.CheckHealth(port); err == nil {
-					if jsonOutput {
-						return printJSON(info)
-					}
-					fmt.Printf("gateway started on 127.0.0.1:%d (pid %d)\n", info.Port, info.PID)
-					return nil
-				}
-				time.Sleep(100 * time.Millisecond)
-			}
-			return fmt.Errorf("gateway did not become healthy on 127.0.0.1:%d (see %s)", port, gateway.LogPath(s))
+			fmt.Printf("gateway started on 127.0.0.1:%d (pid %d)\n", info.Port, info.PID)
+			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&foreground, "foreground", false, "run in the foreground")
 	cmd.Flags().IntVar(&port, "port", 0, "override listening port")
 	return cmd
+}
+
+// startGatewayBackground spawns a detached `agent-0key gateway start --foreground`
+// process and waits up to 4 seconds for it to report healthy on port.
+func startGatewayBackground(s *store.Store, port int) (*gateway.HealthInfo, error) {
+	if port <= 0 {
+		port = store.DefaultGatewayPort
+	}
+	if info, err := gateway.CheckHealth(port); err == nil {
+		return info, nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	logFile, err := os.OpenFile(gateway.LogPath(s), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	defer logFile.Close()
+
+	args := []string{"gateway", "start", "--foreground", "--port", fmt.Sprintf("%d", port)}
+	sub := exec.Command(exe, args...)
+	sub.Stdout = logFile
+	sub.Stderr = logFile
+	detachProc(sub)
+	if err := sub.Start(); err != nil {
+		return nil, fmt.Errorf("failed to start gateway: %w", err)
+	}
+
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if info, err := gateway.CheckHealth(port); err == nil {
+			return info, nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return nil, fmt.Errorf("gateway did not become healthy on 127.0.0.1:%d (see %s)", port, gateway.LogPath(s))
 }
 
 func gatewayStopCmd() *cobra.Command {

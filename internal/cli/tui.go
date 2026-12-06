@@ -17,6 +17,13 @@ func tuiCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if d, err := s.Load(); err == nil && !d.GatewayDisabled {
+				port := d.GatewayPort
+				if port <= 0 {
+					port = store.DefaultGatewayPort
+				}
+				_, _ = startGatewayBackground(s, port)
+			}
 			return tui.Run(s)
 		},
 	}

@@ -1652,7 +1652,8 @@ func (m Model) viewProviderKeys() string {
 		if i == m.cursor {
 			nameCell = selRow.Render(nameCell)
 		}
-		fmt.Fprintf(&b, "%s%s  group:%-10s  sk-****%s  %d/%d enabled\n", prefix, nameCell, k.Group, k.Last4, enabled, len(k.Models))
+		groupCell := padVisual(k.Group, 12)
+		fmt.Fprintf(&b, "%s%s  %s  sk-****%s  %d/%d enabled\n", prefix, nameCell, groupCell, k.Last4, enabled, len(k.Models))
 	}
 	return b.String()
 }

@@ -44,6 +44,17 @@ const (
 	modeKeyModels
 )
 
+type promptKind int
+
+const (
+	promptNone promptKind = iota
+	promptAgentName
+	promptAgentConfigPath
+	promptProviderName
+	promptKeyName
+	promptKeyGroup
+)
+
 type modelTestResult struct {
 	OK        bool
 	LatencyMs int64
@@ -93,6 +104,12 @@ type Model struct {
 	// Fuzzy search input
 	searching bool
 	searchBuf string
+
+	// Inline edit prompt (rename / config path / key group)
+	prompt         promptKind
+	promptTargetID string
+	promptLabel    string
+	promptBuf      string
 
 	// Add-agent wizard
 	addTypeIdx int
@@ -213,6 +230,31 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	if k == "ctrl+c" {
 		return m, tea.Quit
+	}
+
+	// Inline edit prompt mode (rename, config path, key group).
+	if m.prompt != promptNone {
+		switch k {
+		case "esc":
+			m.prompt = promptNone
+			m.promptBuf = ""
+		case "ctrl+u":
+			m.promptBuf = ""
+		case "backspace":
+			r := []rune(m.promptBuf)
+			if len(r) > 0 {
+				m.promptBuf = string(r[:len(r)-1])
+			}
+		case "enter":
+			m.commitPrompt()
+		default:
+			if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 {
+				m.promptBuf += string(msg.Runes)
+			} else if k == " " {
+				m.promptBuf += " "
+			}
+		}
+		return m, nil
 	}
 
 	// Text input modes (search or add-agent name).
@@ -351,6 +393,77 @@ func (m *Model) undoLast() {
 	m.statusMsg = fmt.Sprintf("Undid change (restored %s)", entry.ID)
 }
 
+func (m *Model) startPrompt(kind promptKind, targetID, label, initial string) {
+	m.prompt = kind
+	m.promptTargetID = targetID
+	m.promptLabel = label
+	m.promptBuf = initial
+}
+
+func (m *Model) commitPrompt() {
+	kind := m.prompt
+	targetID := m.promptTargetID
+	val := strings.TrimSpace(m.promptBuf)
+	m.prompt = promptNone
+	m.promptTargetID = ""
+	m.promptLabel = ""
+	m.promptBuf = ""
+
+	switch kind {
+	case promptAgentName:
+		if val == "" {
+			return
+		}
+		if err := m.data.RenameAgent(targetID, val); err != nil {
+			m.statusMsg = "Rename failed: " + err.Error()
+			return
+		}
+		_ = m.store.Save(m.data)
+		m.statusMsg = ""
+	case promptAgentConfigPath:
+		validated, err := agents.ValidateConfigPath(val)
+		if err != nil {
+			m.statusMsg = "Invalid config path: " + err.Error()
+			return
+		}
+		if err := m.data.SetAgentConfigPath(targetID, validated); err != nil {
+			m.statusMsg = "Update failed: " + err.Error()
+			return
+		}
+		_ = m.store.Save(m.data)
+		if a := m.data.FindAgentByID(targetID); a != nil {
+			m.applyIfManaged(a, "Updated config path")
+		}
+	case promptProviderName:
+		if val == "" {
+			return
+		}
+		if err := m.data.RenameProvider(targetID, val); err != nil {
+			m.statusMsg = "Rename failed: " + err.Error()
+			return
+		}
+		_ = m.store.Save(m.data)
+		m.statusMsg = ""
+	case promptKeyName:
+		if val == "" {
+			return
+		}
+		if _, err := m.data.UpdateKey(targetID, &val, nil); err != nil {
+			m.statusMsg = "Rename failed: " + err.Error()
+			return
+		}
+		_ = m.store.Save(m.data)
+		m.statusMsg = ""
+	case promptKeyGroup:
+		if _, err := m.data.UpdateKey(targetID, nil, &val); err != nil {
+			m.statusMsg = "Update group failed: " + err.Error()
+			return
+		}
+		_ = m.store.Save(m.data)
+		m.statusMsg = ""
+	}
+}
+
 func (m Model) visibleAgents() []store.AgentConfig {
 	var out []store.AgentConfig
 	for _, a := range m.data.Agents {
@@ -430,6 +543,16 @@ func (m Model) handleAgentsListKey(k string) Model {
 			m.prevMode = modeList
 			m.mode = modeAgentHistory
 			m.cursor = 0
+		}
+	case "r":
+		if m.cursor < len(list) {
+			a := list[m.cursor]
+			m.startPrompt(promptAgentName, a.ID, "Agent Name", a.Name)
+		}
+	case "p":
+		if m.cursor < len(list) {
+			a := list[m.cursor]
+			m.startPrompt(promptAgentConfigPath, a.ID, "Config Path (empty for manual)", a.ConfigPath)
 		}
 	case "x":
 		if m.cursor < len(list) {
@@ -616,6 +739,14 @@ func (m Model) handleAgentDetailKey(k string) (tea.Model, tea.Cmd) {
 			m.mode = modeAgentHistory
 			m.cursor = 0
 		}
+	case "r":
+		if a != nil {
+			m.startPrompt(promptAgentName, a.ID, "Agent Name", a.Name)
+		}
+	case "p":
+		if a != nil {
+			m.startPrompt(promptAgentConfigPath, a.ID, "Config Path (empty for manual)", a.ConfigPath)
+		}
 	case "R":
 		if a != nil {
 			if newKey, err := m.store.RotateGatewayKey(a.GatewayKeyRef); err == nil {
@@ -723,6 +854,11 @@ func (m Model) handleProvidersListKey(k string) Model {
 			m.mode = modeProviderKeys
 			m.cursor = 0
 		}
+	case "r":
+		if m.cursor < len(m.data.Providers) {
+			p := m.data.Providers[m.cursor]
+			m.startPrompt(promptProviderName, p.ID, "Provider Name", p.Name)
+		}
 	case "d":
 		if m.cursor < len(m.data.Providers) {
 			p := &m.data.Providers[m.cursor]
@@ -810,6 +946,18 @@ func (m Model) handleProviderKeysKey(k string) Model {
 			_ = m.store.Save(m.data)
 			m.statusMsg = ""
 		}
+	case "r":
+		if m.cursor < len(p.Keys) {
+			key := p.Keys[m.cursor]
+			m.startPrompt(promptKeyName, key.ID, "Key Name", key.Name)
+		}
+	case "g":
+		if m.cursor < len(p.Keys) {
+			key := p.Keys[m.cursor]
+			m.startPrompt(promptKeyGroup, key.ID, "Key Group (empty to clear)", key.Group)
+		}
+	case "R":
+		m.startPrompt(promptProviderName, p.ID, "Provider Name", p.Name)
 	case "s":
 		if m.cursor < len(p.Keys) {
 			key := &p.Keys[m.cursor]
@@ -881,6 +1029,10 @@ func (m Model) handleKeyModelsKey(k string) (tea.Model, tea.Cmd) {
 		m.mode = modeProviderKeys
 		m.cursor = 0
 		m.searchBuf = ""
+	case "r":
+		m.startPrompt(promptKeyName, key.ID, "Key Name", key.Name)
+	case "g":
+		m.startPrompt(promptKeyGroup, key.ID, "Key Group (empty to clear)", key.Group)
 	case "/":
 		m.searching = true
 	case "up", "k":
@@ -1262,6 +1414,11 @@ func (m Model) View() string {
 	}
 
 	b.WriteString("\n" + dimStyle.Render(strings.Repeat("─", min(max(m.width, 40), 100))) + "\n")
+	if m.prompt != promptNone {
+		b.WriteString(selRow.Render(fmt.Sprintf("%s: %s_", m.promptLabel, m.promptBuf)) + "\n")
+		b.WriteString(dimStyle.Render("Enter save  Ctrl+U clear  Esc cancel") + "\n")
+		return b.String()
+	}
 	if m.statusMsg != "" {
 		b.WriteString(warnStyle.Render(m.statusMsg) + "\n")
 	}
@@ -1639,19 +1796,19 @@ func (m Model) viewSettings() string {
 func (m Model) footerHints() string {
 	switch m.mode {
 	case modeAgentDetail:
-		return "↑↓ move  Enter/d switch  t test  h hide  H show hidden  b history  / search  R rotate key  u undo  Esc back"
+		return "↑↓ move  Enter/d switch  t test  h hide  H show hidden  r rename  p config path  b history  / search  R rotate key  u undo  Esc back"
 	case modeAgentHistory:
 		return "↑↓ move  Enter restore  d delete  D delete all  n backup now  Esc back"
 	case modeProviderKeys:
-		return "↑↓ move  Enter models  d disable/enable  s sync  x delete  Esc back"
+		return "↑↓ move  Enter models  r rename key  g group  R rename provider  d disable/enable  s sync  x delete  Esc back"
 	case modeKeyModels:
-		return "↑↓ move  Space toggle  t test  T test all  f disable failed  a all  n none  / search  Esc back"
+		return "↑↓ move  Space toggle  t test  T test all  f disable failed  r rename  g group  a all  n none  / search  Esc back"
 	default:
 		switch m.tab {
 		case tabAgents:
-			return "↑↓ move  Enter detail  Space manage  b history  s scan  a add  h hide  H show hidden  x delete  u undo  Tab/1-6 tabs  q quit"
+			return "↑↓ move  Enter detail  Space manage  r rename  p config path  b history  s scan  a add  h hide  H show hidden  x delete  u undo  Tab/1-6 tabs  q quit"
 		case tabProviders:
-			return "↑↓ move  Enter keys  d disable/enable  s sync  x delete  Tab/1-6 tabs  q quit"
+			return "↑↓ move  Enter keys  r rename  d disable/enable  s sync  x delete  Tab/1-6 tabs  q quit"
 		case tabActivity:
 			return "e toggle errors  r refresh  Tab/1-6 tabs  q quit"
 		case tabBackup:

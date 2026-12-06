@@ -133,3 +133,71 @@ func TestTUIDisableProtectionTestDisableFailedAndColumnAlignment(t *testing.T) {
 		t.Fatalf("expected sonnet enabled and failed haiku disabled, got %+v", updatedKey.Models)
 	}
 }
+
+func TestTUIEditPrompts(t *testing.T) {
+	dir := t.TempDir()
+	s := &store.Store{Dir: dir}
+	d := &store.Data{Version: 1, GatewayPort: 4100}
+	_ = d.AddProvider("acme", "https://api.acme.test")
+	ref, _ := d.AddKey("acme", "main", "default", "sk-test-1234567890")
+	_ = s.SetSecret(ref, "sk-test-1234567890")
+	agt, _ := d.AddAgent("claude-code", store.AgentClaudeCode, "", "", store.AgentSourceManual)
+	_ = s.Save(d)
+
+	m, err := New(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	typeString := func(text string) {
+		nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlU})
+		m = nm.(Model)
+		for _, r := range text {
+			nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+			m = nm.(Model)
+		}
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		m = nm.(Model)
+	}
+
+	// 1. Rename agent ('r')
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	m = nm.(Model)
+	typeString("my-claude")
+	if got := m.data.FindAgentByID(agt.ID).Name; got != "my-claude" {
+		t.Fatalf("expected renamed agent my-claude, got %q", got)
+	}
+
+	// 2. Set agent config path ('p')
+	cfgPath := dir
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'p'}})
+	m = nm.(Model)
+	typeString(cfgPath)
+	if got := m.data.FindAgentByID(agt.ID).ConfigPath; got != cfgPath {
+		t.Fatalf("expected config path %q, got %q (status=%q)", cfgPath, got, m.statusMsg)
+	}
+
+	// 3. Switch to Providers -> rename provider ('r')
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	m = nm.(Model)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	m = nm.(Model)
+	typeString("acme-renamed")
+	if got := m.data.Providers[0].Name; got != "acme-renamed" {
+		t.Fatalf("expected renamed provider acme-renamed, got %q", got)
+	}
+
+	// 4. Enter provider keys -> rename key ('r') and edit group ('g')
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(Model)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	m = nm.(Model)
+	typeString("prod")
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'g'}})
+	m = nm.(Model)
+	typeString("claude-group")
+	k := m.data.Providers[0].Keys[0]
+	if k.Name != "prod" || k.Group != "claude-group" {
+		t.Fatalf("expected key prod / claude-group, got %q / %q", k.Name, k.Group)
+	}
+}

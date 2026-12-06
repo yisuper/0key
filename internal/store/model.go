@@ -25,6 +25,7 @@ const (
 	AgentOpenCode   AgentType = "opencode"
 	AgentPi         AgentType = "pi"
 	AgentDSH        AgentType = "dsh"
+	AgentOther      AgentType = "other"
 )
 
 // KnownAgentTypes lists all supported agent types.
@@ -34,6 +35,7 @@ var KnownAgentTypes = []AgentType{
 	AgentOpenCode,
 	AgentPi,
 	AgentDSH,
+	AgentOther,
 }
 
 // AllowedProtocols returns the wire protocols natively supported by this agent type.
@@ -43,7 +45,7 @@ func (t AgentType) AllowedProtocols() []Protocol {
 		return []Protocol{ProtoAnthropic}
 	case AgentCodex:
 		return []Protocol{ProtoResponses}
-	case AgentOpenCode, AgentPi, AgentDSH:
+	case AgentOpenCode, AgentPi, AgentDSH, AgentOther:
 		return []Protocol{ProtoAnthropic, ProtoResponses, ProtoChat}
 	default:
 		return nil

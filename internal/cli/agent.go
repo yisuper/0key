@@ -240,7 +240,7 @@ func agentAddCmd() *cobra.Command {
 			if name == "" {
 				return errors.New("--name is required")
 			}
-			validPath, err := agents.ValidateConfigPath(configPath)
+			validPath, err := agents.ValidateConfigPathForAgent(store.AgentType(agentType), configPath)
 			if err != nil {
 				return err
 			}
@@ -304,7 +304,12 @@ func agentSetCmd() *cobra.Command {
 			var validPath string
 			if pathChanged {
 				var err error
-				validPath, err = agents.ValidateConfigPath(configPath)
+				a := d.FindAgent(args[0])
+				var agentType store.AgentType
+				if a != nil {
+					agentType = a.Type
+				}
+				validPath, err = agents.ValidateConfigPathForAgent(agentType, configPath)
 				if err != nil {
 					return err
 				}

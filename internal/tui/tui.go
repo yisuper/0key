@@ -422,7 +422,12 @@ func (m *Model) commitPrompt() {
 		_ = m.store.Save(m.data)
 		m.statusMsg = ""
 	case promptAgentConfigPath:
-		validated, err := agents.ValidateConfigPath(val)
+		a := m.data.FindAgentByID(targetID)
+		var at store.AgentType
+		if a != nil {
+			at = a.Type
+		}
+		validated, err := agents.ValidateConfigPathForAgent(at, val)
 		if err != nil {
 			m.statusMsg = "Invalid config path: " + err.Error()
 			return

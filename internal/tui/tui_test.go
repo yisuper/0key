@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -168,8 +170,9 @@ func TestTUIEditPrompts(t *testing.T) {
 		t.Fatalf("expected renamed agent my-claude, got %q", got)
 	}
 
-	// 2. Set agent config path ('p')
+	// 2. Set agent config path ('p') — must contain valid settings.json for claude-code
 	cfgPath := dir
+	_ = os.WriteFile(filepath.Join(dir, "settings.json"), []byte("{}"), 0o600)
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'p'}})
 	m = nm.(Model)
 	typeString(cfgPath)

@@ -57,6 +57,81 @@ func ValidateConfigPath(raw string) (string, error) {
 	return p, nil
 }
 
+// ValidateConfigPathForAgent validates that raw is a valid existing config file
+// or directory containing the expected config file(s) for agentType.
+// An empty path is allowed for all agent types (and required for "other").
+func ValidateConfigPathForAgent(agentType store.AgentType, raw string) (string, error) {
+	p, err := ValidateConfigPath(raw)
+	if err != nil {
+		return "", err
+	}
+	if agentType == store.AgentOther {
+		if p != "" {
+			return "", fmt.Errorf("other agents must leave config path empty (manage configuration manually)")
+		}
+		return "", nil
+	}
+	if p == "" {
+		return "", nil
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return "", err
+	}
+	base := strings.ToLower(filepath.Base(p))
+	hasAny := func(names ...string) bool {
+		for _, n := range names {
+			if _, statErr := os.Stat(filepath.Join(p, n)); statErr == nil {
+				return true
+			}
+		}
+		return false
+	}
+	switch agentType {
+	case store.AgentClaudeCode:
+		if fi.IsDir() {
+			if !hasAny("settings.json", "claude.json") {
+				return "", fmt.Errorf("%q does not look like a Claude Code config directory (expected settings.json)", p)
+			}
+		} else if base != "settings.json" && base != "claude.json" {
+			return "", fmt.Errorf("%q is not a Claude Code config file (expected settings.json)", p)
+		}
+	case store.AgentCodex:
+		if fi.IsDir() {
+			if !hasAny("config.toml", "auth.json") {
+				return "", fmt.Errorf("%q does not look like a Codex config directory (expected config.toml or auth.json)", p)
+			}
+		} else if !strings.HasSuffix(base, ".toml") {
+			return "", fmt.Errorf("%q is not a Codex config file (expected config.toml)", p)
+		}
+	case store.AgentOpenCode:
+		if fi.IsDir() {
+			if !hasAny("opencode.jsonc", "opencode.json") {
+				return "", fmt.Errorf("%q does not look like an opencode config directory (expected opencode.json or opencode.jsonc)", p)
+			}
+		} else if base != "opencode.jsonc" && base != "opencode.json" {
+			return "", fmt.Errorf("%q is not an opencode config file (expected opencode.json or opencode.jsonc)", p)
+		}
+	case store.AgentPi:
+		if fi.IsDir() {
+			if !hasAny("models.json", "settings.json") {
+				return "", fmt.Errorf("%q does not look like a pi config directory (expected models.json or settings.json)", p)
+			}
+		} else if base != "models.json" && base != "settings.json" {
+			return "", fmt.Errorf("%q is not a pi config file (expected models.json or settings.json)", p)
+		}
+	case store.AgentDSH:
+		if fi.IsDir() {
+			if !hasAny("cordis.patch.yml", "cordis.patch.yaml", ".credentials.yaml", "profiles") {
+				return "", fmt.Errorf("%q does not look like a dsh config directory (expected cordis.patch.yml or profiles/)", p)
+			}
+		} else if base != "cordis.patch.yml" && base != "cordis.patch.yaml" && base != ".credentials.yaml" {
+			return "", fmt.Errorf("%q is not a dsh config file (expected cordis.patch.yml)", p)
+		}
+	}
+	return p, nil
+}
+
 // ShortenHome replaces a leading homeDir prefix with "~" for display.
 func ShortenHome(path, homeDir string) string {
 	if path == "" || homeDir == "" {

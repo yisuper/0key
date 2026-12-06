@@ -183,6 +183,26 @@ func TestValidateConfigPathAndShortenHome(t *testing.T) {
 		t.Fatalf("ValidateConfigPath(%q) = %q, %v", f, got, err)
 	}
 
+	// Per-agent config path validation
+	emptyDir := t.TempDir()
+	if _, err := ValidateConfigPathForAgent(store.AgentClaudeCode, emptyDir); err == nil {
+		t.Fatal("expected empty dir to fail Claude Code config path validation")
+	}
+	if _, err := ValidateConfigPathForAgent(store.AgentCodex, f); err == nil {
+		t.Fatal("expected non-toml file to fail Codex validation")
+	}
+	claudeSettings := filepath.Join(emptyDir, "settings.json")
+	_ = os.WriteFile(claudeSettings, []byte("{}"), 0o600)
+	if _, err := ValidateConfigPathForAgent(store.AgentClaudeCode, emptyDir); err != nil {
+		t.Fatalf("expected dir with settings.json to pass Claude Code validation: %v", err)
+	}
+	if _, err := ValidateConfigPathForAgent(store.AgentOther, emptyDir); err == nil {
+		t.Fatal("expected non-empty path to fail for AgentOther")
+	}
+	if got, err := ValidateConfigPathForAgent(store.AgentOther, ""); err != nil || got != "" {
+		t.Fatalf("expected empty path to pass for AgentOther, got %q err=%v", got, err)
+	}
+
 	// ShortenHome
 	if s := ShortenHome("/home/alice/.claude/settings.json", "/home/alice"); s != "~/.claude/settings.json" {
 		t.Fatalf("ShortenHome = %q", s)

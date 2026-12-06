@@ -1519,7 +1519,7 @@ func (s *Server) handleAddAgent(w http.ResponseWriter, r *http.Request) {
 	if body.GatewayKey != "" && !s.requireKeyAccess(w) {
 		return
 	}
-	cfgPath, err := agents.ValidateConfigPath(body.ConfigPath)
+	cfgPath, err := agents.ValidateConfigPathForAgent(body.Type, body.ConfigPath)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -1603,7 +1603,7 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 		changeNotes = append(changeNotes, fmt.Sprintf("Renamed from %s to %s", oldName, *body.Name))
 	}
 	if body.ConfigPath != nil {
-		validated, err := agents.ValidateConfigPath(*body.ConfigPath)
+		validated, err := agents.ValidateConfigPathForAgent(a.Type, *body.ConfigPath)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return

@@ -623,13 +623,24 @@ function AgentsPage({
     return a.name
   }
 
-  const handleScan = async () => {
-    try {
-      await api.scanAgents()
-      onNotify('Scanned local agents')
-      onRefresh()
-    } catch (e) { onError(e) }
-  }
+  // Auto-scan when opening the Agents page (only reads files if new paths appear).
+  useEffect(() => {
+    let cancelled = false
+    api.scanAgents()
+      .then((res) => {
+        if (cancelled) return
+        const added = res.added?.length || 0
+        const moved = res.moved?.length || 0
+        if (added > 0 || moved > 0) {
+          onRefresh()
+          if (added > 0) {
+            onNotify(`Found ${added} new ${added === 1 ? 'agent' : 'agents'}`)
+          }
+        }
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -735,7 +746,6 @@ function AgentsPage({
       <div className="header">
         <h1>Agents</h1>
         <div className="row-actions">
-          <button className="btn" onClick={handleScan}>Scan</button>
           <button className="btn primary" onClick={() => setAdding(!adding)}>+ Add</button>
         </div>
       </div>

@@ -1226,17 +1226,21 @@ func (s *Server) handleScanAgents(w http.ResponseWriter, _ *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	// agents.Scan only stats/lists directories; MergeScanned only reads config
+	// file contents if a new unmatched path is found and a missing agent exists.
 	discovered := agents.Scan(agents.DefaultScanEnv())
 	res, err := agents.MergeScanned(d, discovered, s.store.GetSecret)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if err := s.store.Save(d); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
+	if len(res.Added) > 0 || len(res.Moved) > 0 {
+		if err := s.store.Save(d); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		s.broadcast("state_changed", map[string]string{"scope": "agents"})
 	}
-	s.broadcast("state_changed", map[string]string{"scope": "agents"})
 	writeJSON(w, http.StatusOK, res)
 }
 

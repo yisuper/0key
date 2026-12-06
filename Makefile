@@ -1,0 +1,73 @@
+SHELL := /usr/bin/env bash
+
+GO ?= $(shell command -v go 2>/dev/null || echo $(HOME)/.local/go/bin/go)
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+DIST_DIR := dist
+
+GOOS := $(shell $(GO) env GOOS)
+GOARCH := $(shell $(GO) env GOARCH)
+EXE := $(if $(filter windows,$(GOOS)),.exe,)
+
+# Reproducible build flags (especially deterministic for CGO_ENABLED=0 nogui builds).
+LDFLAGS := -s -w -buildid= -X main.version=$(VERSION)
+BUILD_FLAGS := -trimpath -buildvcs=false -ldflags "$(LDFLAGS)"
+
+# Auto-detect Linux GTK/WebKit version for Wails v3 (gtk4 default, fallback to gtk3).
+GUI_TAGS :=
+ifeq ($(GOOS),linux)
+  ifneq ($(shell pkg-config --exists gtk4 webkitgtk-6.0 2>/dev/null && echo ok),ok)
+    ifeq ($(shell pkg-config --exists gtk+-3.0 webkit2gtk-4.1 2>/dev/null && echo ok),ok)
+      GUI_TAGS := -tags gtk3
+    endif
+  endif
+endif
+
+OUT_GUI := $(DIST_DIR)/agent-0key-$(GOOS)-$(GOARCH)$(EXE)
+OUT_NOGUI := $(DIST_DIR)/agent-0key-$(GOOS)-$(GOARCH)-nogui$(EXE)
+
+.PHONY: help ui build build-nogui cross-nogui test install clean
+
+help:
+	@echo "Targets:"
+	@echo "  make ui           Build shared React/Vite frontend into internal/uiassets/dist"
+	@echo "  make build        Build full binary (CLI/TUI/Gateway/WebUI/GUI) -> $(OUT_GUI)"
+	@echo "  make build-nogui  Build pure-Go headless binary (no CGO)       -> $(OUT_NOGUI)"
+	@echo "  make cross-nogui  Cross-compile nogui binaries for macOS/Linux/Windows into $(DIST_DIR)/"
+	@echo "  make test         Run Go test suite (both GUI and nogui builds)"
+	@echo "  make install      Build current platform and install to ~/.local/bin/agent-0key"
+	@echo "  make clean        Remove $(DIST_DIR)/"
+
+ui:
+	cd ui && npm ci --no-audit --no-fund && npm run build
+
+build:
+	@mkdir -p $(DIST_DIR)
+	$(GO) build $(GUI_TAGS) $(BUILD_FLAGS) -o $(OUT_GUI) ./cmd/agent-0key
+	@echo "Built $(OUT_GUI)"
+
+build-nogui:
+	@mkdir -p $(DIST_DIR)
+	CGO_ENABLED=0 $(GO) build -tags nogui $(BUILD_FLAGS) -o $(OUT_NOGUI) ./cmd/agent-0key
+	@echo "Built $(OUT_NOGUI)"
+
+cross-nogui:
+	@mkdir -p $(DIST_DIR)
+	@for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64; do \
+		os=$${target%/*}; arch=$${target#*/}; ext=""; \
+		if [ "$$os" = "windows" ]; then ext=".exe"; fi; \
+		out="$(DIST_DIR)/agent-0key-$$os-$$arch-nogui$$ext"; \
+		echo "Building $$out ..."; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -tags nogui $(BUILD_FLAGS) -o "$$out" ./cmd/agent-0key || exit 1; \
+	done
+
+test:
+	$(GO) test $(GUI_TAGS) ./...
+	$(GO) test -tags nogui ./...
+
+install: build
+	@mkdir -p $(HOME)/.local/bin
+	cp $(OUT_GUI) $(HOME)/.local/bin/agent-0key$(EXE)
+	@echo "Installed $(HOME)/.local/bin/agent-0key$(EXE)"
+
+clean:
+	rm -rf $(DIST_DIR)

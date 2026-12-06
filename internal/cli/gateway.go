@@ -82,7 +82,7 @@ func gatewayStartCmd() *cobra.Command {
 			sub := exec.Command(exe, args...)
 			sub.Stdout = logFile
 			sub.Stderr = logFile
-			sub.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			detachProc(sub)
 			if err := sub.Start(); err != nil {
 				return fmt.Errorf("failed to start gateway: %w", err)
 			}

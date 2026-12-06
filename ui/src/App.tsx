@@ -25,6 +25,78 @@ const AGENT_TYPES = ['claude-code', 'codex', 'opencode', 'pi', 'dsh']
 const ALL_PROTOCOLS = ['anthropic', 'responses', 'chat']
 const ICON_COLORS = ['#1d1d1f', '#0071e3', '#34c759', '#ff9500', '#ff3b30', '#af52de', '#5856d6', '#00a3a3']
 
+interface FriendlyError {
+  summary: string
+  action: string
+  detail: string
+}
+
+function formatFriendlyError(raw: string): FriendlyError {
+  const detail = raw.trim()
+  const lower = detail.toLowerCase()
+  if (lower.includes('401') || lower.includes('invalid token') || lower.includes('unauthorized') || lower.includes('invalid api key') || lower.includes('incorrect api key')) {
+    return {
+      summary: 'This API key is invalid or has expired.',
+      action: 'Check the key on your provider’s website and update it with a valid key.',
+      detail,
+    }
+  }
+  if (lower.includes('403') || lower.includes('forbidden') || lower.includes('permission')) {
+    return {
+      summary: 'This API key doesn’t have permission for this request.',
+      action: 'Check the key’s group permissions or account status on your provider’s website.',
+      detail,
+    }
+  }
+  if (lower.includes('429') || lower.includes('rate limit') || lower.includes('quota') || lower.includes('insufficient')) {
+    return {
+      summary: 'Rate limit reached or quota exhausted.',
+      action: 'Wait a moment or check your balance on the provider’s website.',
+      detail,
+    }
+  }
+  if (lower.includes('404') || lower.includes('not found') || lower.includes('invalid url')) {
+    return {
+      summary: 'The provider address doesn’t match a supported API endpoint.',
+      action: 'Double-check the provider URL.',
+      detail,
+    }
+  }
+  if (lower.includes('500') || lower.includes('502') || lower.includes('503') || lower.includes('504')) {
+    return {
+      summary: 'The provider’s server is temporarily unavailable.',
+      action: 'Try again in a moment.',
+      detail,
+    }
+  }
+  if (lower.includes('timeout') || lower.includes('deadline exceeded') || lower.includes('no such host') || lower.includes('connection refused') || lower.includes('tls') || lower.includes('x509') || lower.includes('cannot reach')) {
+    return {
+      summary: 'Could not connect to the provider over HTTPS.',
+      action: 'Check your network connection, proxy settings, or the provider URL.',
+      detail,
+    }
+  }
+  return {
+    summary: 'Something went wrong while contacting the provider.',
+    action: 'Please try again, or copy the error details for troubleshooting.',
+    detail,
+  }
+}
+
+function copyText(text: string, onCopied: () => void) {
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).then(onCopied).catch(() => {})
+    return
+  }
+  const ta = document.createElement('textarea')
+  ta.value = text
+  document.body.appendChild(ta)
+  ta.select()
+  document.execCommand('copy')
+  document.body.removeChild(ta)
+  onCopied()
+}
+
 function displayURL(raw: string): string {
   return raw.replace(/^https?:\/\//i, '').replace(/\/+$/, '')
 }
@@ -258,7 +330,7 @@ export default function App() {
   const [editingModel, setEditingModel] = useState<EditingModelState | null>(null)
   const [editingProvIcon, setEditingProvIcon] = useState<ProviderItem | null>(null)
   const [renameModal, setRenameModal] = useState<RenameModalState | null>(null)
-  const [alertModal, setAlertModal] = useState<{ title: string; message: string } | null>(null)
+  const [alertModal, setAlertModal] = useState<{ title: string; message: string; action?: string; detail?: string } | null>(null)
   const [toast, setToast] = useState<{ text: string; backupId?: string } | null>(null)
 
   const notify = useCallback((text: string, backupId?: string) => {
@@ -272,16 +344,22 @@ export default function App() {
         return
       }
       if (err.code === 'https_required') {
+        const fe = formatFriendlyError(err.message)
         setAlertModal({
           title: 'Cannot Add Provider',
-          message: err.message,
+          message: fe.summary,
+          action: fe.action,
+          detail: fe.detail,
         })
         return
       }
       if (err.code === 'key_verification_failed') {
+        const fe = formatFriendlyError(err.message)
         setAlertModal({
           title: 'Key Verification Failed',
-          message: err.message,
+          message: fe.summary,
+          action: fe.action,
+          detail: fe.detail,
         })
         return
       }
@@ -643,7 +721,20 @@ export default function App() {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h2>{alertModal.title}</h2>
             <p style={{ margin: 0 }}>{alertModal.message}</p>
+            {alertModal.action && (
+              <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>{alertModal.action}</p>
+            )}
             <div className="modal-footer">
+              {alertModal.detail && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => copyText(alertModal.detail!, () => notify('Copied error details'))}
+                >
+                  Copy error
+                </button>
+              )}
+              <div style={{ flex: 1 }} />
               <button className="btn primary" onClick={() => setAlertModal(null)}>OK</button>
             </div>
           </div>
@@ -1805,14 +1896,25 @@ function ProviderDetailPage({
         </a>
       </div>
 
-      {syncErrors.length > 0 && (
-        <div className="banner">
-          <strong>⚠ Auto-sync encountered issues:</strong>
-          {syncErrors.map((msg, i) => (
-            <div key={i} className="row-sub">{msg}</div>
-          ))}
-        </div>
-      )}
+      {syncErrors.length > 0 && (() => {
+        const fe = formatFriendlyError(syncErrors[0])
+        return (
+          <div className="banner" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <div>
+              <strong>⚠ {fe.summary}</strong>
+              <div className="row-sub" style={{ whiteSpace: 'normal' }}>{fe.action}</div>
+            </div>
+            <button
+              type="button"
+              className="btn"
+              style={{ flexShrink: 0 }}
+              onClick={() => copyText(syncErrors.join('\n'), () => onNotify('Copied error details'))}
+            >
+              Copy error
+            </button>
+          </div>
+        )
+      })()}
 
       {adding && (
         <div className="modal-backdrop" onClick={() => setAdding(false)}>
@@ -2069,9 +2171,10 @@ function KeyDetailPage({
     try {
       const res = await api.testModel(key.id, m.id)
       if (res.ok) {
-        onNotify(`${m.id}: OK (${res.status_code}, ${res.latency_ms}ms)`)
+        onNotify(`${m.id}: Available (${res.latency_ms}ms)`)
       } else {
-        onNotify(`${m.id}: Failed (${res.status_code || 'err'}) ${res.error || ''}`)
+        const fe = formatFriendlyError(res.error || `HTTP ${res.status_code}`)
+        onNotify(`${m.id}: ${fe.summary}`)
       }
     } catch (e) {
       onError(e)
@@ -2180,11 +2283,25 @@ function KeyDetailPage({
         </div>
       </div>
 
-      {syncError && (
-        <div className="banner">
-          <strong>⚠ Auto-sync failed:</strong> {syncError}
-        </div>
-      )}
+      {syncError && (() => {
+        const fe = formatFriendlyError(syncError)
+        return (
+          <div className="banner" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <div>
+              <strong>⚠ {fe.summary}</strong>
+              <div className="row-sub" style={{ whiteSpace: 'normal' }}>{fe.action}</div>
+            </div>
+            <button
+              type="button"
+              className="btn"
+              style={{ flexShrink: 0 }}
+              onClick={() => copyText(fe.detail, () => onNotify('Copied error details'))}
+            >
+              Copy error
+            </button>
+          </div>
+        )
+      })()}
 
       <div className="form-row" style={{ marginBottom: 20 }}>
         <span

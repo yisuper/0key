@@ -664,8 +664,8 @@ function AgentsPage({
   const toggleManaged = async (a: AgentItem) => {
     try {
       const res = await api.updateAgent(a.id, { managed: !a.managed })
-      const restartHint = res.apply_result?.needs_restart ? ` · Restart ${a.name} to take effect` : ''
-      onNotify(`${!a.managed ? 'Enabled' : 'Disabled'} ${a.name}${restartHint}`, res.apply_result?.backup_id)
+      const hint = res.apply_result?.effect_hint ? ` · ${res.apply_result.effect_hint}` : ''
+      onNotify(`${!a.managed ? 'Enabled' : 'Disabled'} ${a.name}${hint}`, res.apply_result?.backup_id)
       onRefresh()
     } catch (err) { onError(err) }
   }
@@ -719,8 +719,8 @@ function AgentsPage({
           if (!copiedAgent) return
           try {
             const res = await api.mergeModels(a.id, copiedAgent.id)
-            const restartHint = res.apply_result?.needs_restart ? ` · Restart ${a.name} to take effect` : ''
-            onNotify(`Merged ${res.added} model(s) into ${a.name}${restartHint}`, res.apply_result?.backup_id)
+            const hint = res.apply_result?.effect_hint ? ` · ${res.apply_result.effect_hint}` : ''
+            onNotify(`Merged ${res.added} model(s) into ${a.name}${hint}`, res.apply_result?.backup_id)
             onRefresh()
           } catch (err) { onError(err) }
         },
@@ -969,8 +969,8 @@ function AgentDetailPage({
   const switchModel = async (ref: ModelRef) => {
     try {
       const res = await api.updateAgent(agent.id, { default_model: ref })
-      const restartHint = res.apply_result?.needs_restart ? ` · Restart ${agent.name} to take effect` : ''
-      onNotify(`Switched ${agent.name} to ${ref.model_id}${restartHint}`, res.apply_result?.backup_id)
+      const hint = res.apply_result?.effect_hint ? ` · ${res.apply_result.effect_hint}` : ''
+      onNotify(`Switched ${agent.name} to ${ref.model_id}${hint}`, res.apply_result?.backup_id)
       onRefresh()
     } catch (e) { onError(e) }
   }

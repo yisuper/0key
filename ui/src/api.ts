@@ -225,13 +225,13 @@ export const api = {
   addAgent: (body: { type: string; name: string; profile?: string; config_path?: string }) =>
     req<AgentItem>('/0key/api/agents', { method: 'POST', body: JSON.stringify(body) }),
   updateAgent: (id: string, body: Record<string, unknown>) =>
-    req<{ agent: AgentItem; apply_result?: { backup_id?: string; needs_restart?: boolean } }>(
+    req<{ agent: AgentItem; apply_result?: { backup_id?: string; needs_restart?: boolean; effect_hint?: string } }>(
       `/0key/api/agents/${encodeURIComponent(id)}`,
       { method: 'PATCH', body: JSON.stringify(body) },
     ),
   deleteAgent: (id: string) => req(`/0key/api/agents/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   mergeModels: (dstId: string, sourceId: string) =>
-    req<{ agent: AgentItem; added: number; skipped: number; apply_result?: { backup_id?: string; needs_restart?: boolean } }>(
+    req<{ agent: AgentItem; added: number; skipped: number; apply_result?: { backup_id?: string; needs_restart?: boolean; effect_hint?: string } }>(
       `/0key/api/agents/${encodeURIComponent(dstId)}/merge-models`,
       { method: 'POST', body: JSON.stringify({ source_id: sourceId }) },
     ),

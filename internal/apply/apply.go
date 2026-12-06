@@ -29,6 +29,7 @@ type Result struct {
 	BackupID         string       `json:"backup_id,omitempty"`
 	Files            []FileChange `json:"files,omitempty"`
 	NeedsRestart     bool         `json:"needs_restart,omitempty"`
+	EffectHint       string       `json:"effect_hint,omitempty"`
 	ExternalModified []string     `json:"external_modified,omitempty"`
 }
 
@@ -126,6 +127,7 @@ func Apply(s *store.Store, d *store.Data, agent *store.AgentConfig, opts Options
 	}
 	res.Files = changes
 	res.NeedsRestart = needsRestart
+	res.EffectHint = effectHintFor(agent.Type, needsRestart)
 
 	if opts.DryRun || !anyChanged {
 		return res, nil
@@ -284,6 +286,28 @@ func readExistingFile(path string, defaultMode os.FileMode) (content string, mod
 func isDir(path string) bool {
 	fi, err := os.Stat(path)
 	return err == nil && fi.IsDir()
+}
+
+func effectHintFor(agentType store.AgentType, needsRestart bool) string {
+	switch agentType {
+	case store.AgentClaudeCode:
+		if needsRestart {
+			return "Restart Claude Code to take effect"
+		}
+	case store.AgentCodex:
+		if needsRestart {
+			return "Start a new session or restart Codex to take effect"
+		}
+	case store.AgentPi:
+		if needsRestart {
+			return "Start a new session or restart pi to take effect"
+		}
+	case store.AgentOpenCode:
+		return "Applies to new sessions (existing sessions keep their current model)"
+	case store.AgentDSH:
+		return "Applies to new sessions (existing sessions keep their current model)"
+	}
+	return ""
 }
 
 func atomicWriteFile(path string, data []byte, perm os.FileMode) error {

@@ -294,4 +294,11 @@ export const ru: Messages = {
   'iconModal.letterColor': 'Буква и цвет',
   'iconModal.uploadImage': 'Загрузить изображение',
   'iconModal.fetchFavicon': 'Загрузить favicon',
+
+  'agents.issuesCount': 'Проблем: {count}',
+  'provider.keyModelsEnabled': 'Включено {enabled}/{total}',
+  'settings.proxy': 'Сетевой прокси',
+  'settings.proxySub': 'HTTP(S) или SOCKS5 прокси для всех исходящих запросов LLM и models.dev',
+  'settings.launchAtLogin': 'Запускать при входе',
+  'settings.launchAtLoginSub': 'Автоматически запускать 0key при входе в систему',
 }

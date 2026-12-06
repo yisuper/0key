@@ -157,6 +157,8 @@ export interface StatusResponse {
     lite_mode_idle_mins?: number
     appearance?: 'auto' | 'light' | 'dark'
     language?: string
+    proxy_url?: string
+    launch_at_login?: boolean
     catalog_synced_at?: string
   }
   capabilities: {
@@ -279,7 +281,7 @@ export const api = {
     req('/0key/api/agents/reorder', { method: 'PUT', body: JSON.stringify({ ids }) }),
   scanAgents: () =>
     req<{ added?: AgentItem[]; moved?: unknown[] }>('/0key/api/agents/scan', { method: 'POST' }),
-  addAgent: (body: { type: string; name: string; profile?: string; config_path?: string }) =>
+  addAgent: (body: { type: string; name: string; profile?: string; config_path?: string; protocols?: string[] }) =>
     req<AgentItem>('/0key/api/agents', { method: 'POST', body: JSON.stringify(body) }),
   updateAgent: (id: string, body: Record<string, unknown>) =>
     req<{ agent: AgentItem; apply_result?: { backup_id?: string; needs_restart?: boolean; effect_hint?: string } }>(

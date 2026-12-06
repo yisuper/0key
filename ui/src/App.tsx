@@ -1236,6 +1236,7 @@ function AgentsPage({
   const [newType, setNewType] = useState(AGENT_TYPES[0])
   const [newName, setNewName] = useState('')
   const [newPath, setNewPath] = useState('')
+  const [newProtocols, setNewProtocols] = useState<string[]>([...ALL_PROTOCOLS])
   const [dragIdx, setDragIdx] = useState<number | null>(null)
   const [overIdx, setOverIdx] = useState<number | null>(null)
 
@@ -1286,10 +1287,12 @@ function AgentsPage({
         type: newType,
         name: newName.trim() || newType,
         config_path: newType === 'other' ? '' : newPath.trim(),
+        ...(newType === 'other' ? { protocols: newProtocols } : {}),
       })
       setAdding(false)
       setNewName('')
       setNewPath('')
+      setNewProtocols([...ALL_PROTOCOLS])
       onRefresh()
     } catch (err) { onError(err) }
   }
@@ -1422,9 +1425,32 @@ function AgentsPage({
               <input {...NO_AUTO_CAP} className="input" placeholder={newType === 'other' ? 'e.g. my-tool' : newType} value={newName} onChange={(e) => setNewName(e.target.value)} autoFocus />
             </div>
             {newType === 'other' ? (
-              <div className="row-sub" style={{ whiteSpace: 'normal' }}>
-                {t('agents.configPathManualHint')}
-              </div>
+              <>
+                <div className="field-group">
+                  <div className="field-label"><span>{t('modelMeta.protocols')}</span></div>
+                  <div className="form-row">
+                    {ALL_PROTOCOLS.map((p) => (
+                      <label key={p} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13 }}>
+                        <input
+                          type="checkbox"
+                          checked={newProtocols.includes(p)}
+                          onChange={() =>
+                            setNewProtocols((prev) =>
+                              prev.includes(p)
+                                ? prev.length > 1 ? prev.filter((x) => x !== p) : prev
+                                : [...prev, p],
+                            )
+                          }
+                        />
+                        {p}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+                <div className="row-sub" style={{ whiteSpace: 'normal' }}>
+                  {t('agents.configPathManualHint')}
+                </div>
+              </>
             ) : (
               <div className="field-group">
                 <div className="field-label"><span>{t('agents.configPath')}</span></div>
@@ -1475,8 +1501,8 @@ function AgentsPage({
                 <button
                   type="button"
                   className="switch-issue-btn"
-                  data-tip={`${a.issues_count} ${a.issues_count === 1 ? 'issue' : 'issues'}`}
-                  aria-label={`${a.issues_count} ${a.issues_count === 1 ? 'issue' : 'issues'}`}
+                  data-tip={t('agents.issuesCount', { count: a.issues_count })}
+                  aria-label={t('agents.issuesCount', { count: a.issues_count })}
                   onClick={() => onSelect(a.id)}
                 >
                   ⚠
@@ -1798,6 +1824,42 @@ function AgentDetailPage({
         )
       })()}
 
+      {isOther && (
+        <div className="section" style={{ marginTop: 0, marginBottom: 16 }}>
+          <div className="row-list">
+            <div className="row">
+              <div className="row-main">
+                <div className="row-title">{t('modelMeta.protocols')}</div>
+              </div>
+              <div className="form-row">
+                {ALL_PROTOCOLS.map((p) => {
+                  const checked = agent.allowed_protocols.includes(p)
+                  return (
+                    <label key={p} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13 }}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={async () => {
+                          const next = checked
+                            ? agent.allowed_protocols.filter((x) => x !== p)
+                            : [...agent.allowed_protocols, p]
+                          if (next.length === 0) return
+                          try {
+                            await api.updateAgent(agent.id, { protocols: next })
+                            onRefresh()
+                          } catch (e) { onError(e) }
+                        }}
+                      />
+                      {p}
+                    </label>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="section" style={{ marginTop: 0 }}>
         <div className="header" style={{ marginBottom: 10 }}>
           <h3 className="section-title" style={{ margin: 0 }}>{t('agent.selectModels')}</h3>
@@ -1822,10 +1884,6 @@ function AgentDetailPage({
                 onClick: () => onEditModel({ keyId: m.ref.key_id, providerName: m.providerName, keyName: m.keyName, model: m.model }),
               },
               ...buildModelMetaMenuItems(m.ref.key_id, m.model),
-              {
-                label: t('common.hide'),
-                onClick: () => toggleHideModel(m.ref, true),
-              },
             ]
             return (
               <div
@@ -2375,7 +2433,7 @@ function ProvidersPage({
                     >
                       {displayURL(p.url)}
                     </a>
-                    {' '}· {p.keys.length} {p.keys.length === 1 ? 'key' : 'keys'} · {enabled} {enabled === 1 ? 'model' : 'models'} enabled
+                    {' '}· {t('providers.keysCount', { keys: p.keys.length, models: enabled })}
                   </div>
                 </div>
               </div>
@@ -2637,7 +2695,7 @@ function ProviderDetailPage({
               } catch (e) { onError(e) }
             }}
           />
-          {syncing && <span className="badge">Syncing...</span>}
+          {syncing && <span className="badge">{t('common.syncing')}</span>}
         </div>
         <div className="row-actions">
           <button className="btn primary" onClick={() => setAdding(!adding)}>{t('provider.addKey')}</button>
@@ -2719,7 +2777,7 @@ function ProviderDetailPage({
                     <span>{k.name}</span>
                     {k.group && <span className="badge">{k.group}</span>}
                   </div>
-                  <div className="row-sub mono">sk-****{k.last4} · {enabled}/{k.models.length} enabled</div>
+                  <div className="row-sub mono">sk-****{k.last4} · {t('provider.keyModelsEnabled', { enabled, total: k.models.length })}</div>
                 </div>
               </div>
               <div className="row-actions" onClick={(e) => e.stopPropagation()}>
@@ -3034,7 +3092,7 @@ function KeyDetailPage({
               } catch (e) { onError(e) }
             }}
           />
-          {syncing && <span className="badge">Syncing...</span>}
+          {syncing && <span className="badge">{t('common.syncing')}</span>}
         </div>
       </div>
 
@@ -3661,7 +3719,12 @@ function SettingsPage({
 }) {
   const { t } = useI18n()
   const [port, setPort] = useState(String(status.settings.gateway_port))
+  const [proxyUrl, setProxyUrl] = useState(status.settings.proxy_url || '')
   const [syncingCatalog, setSyncingCatalog] = useState(false)
+
+  useEffect(() => {
+    setProxyUrl(status.settings.proxy_url || '')
+  }, [status.settings.proxy_url])
 
   const update = async (patch: Partial<StatusResponse['settings']>) => {
     try {
@@ -3756,25 +3819,68 @@ function SettingsPage({
         </div>
         <div className="row">
           <div className="row-main">
+            <div className="row-title">{t('settings.proxy')}</div>
+            <div className="row-sub">{t('settings.proxySub')}</div>
+          </div>
+          <div className="row-actions">
+            <input
+              {...NO_AUTO_CAP}
+              className="input mono"
+              style={{ width: 220 }}
+              placeholder="http://127.0.0.1:7890"
+              value={proxyUrl}
+              onChange={(e) => setProxyUrl(e.target.value)}
+            />
+            <button className="btn" onClick={() => update({ proxy_url: proxyUrl.trim() })}>{t('common.save')}</button>
+          </div>
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-title">{t('settings.launchAtLogin')}</div>
+            <div className="row-sub">{t('settings.launchAtLoginSub')}</div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(status.settings.launch_at_login)}
+            aria-label={t('settings.launchAtLogin')}
+            className={`switch ${status.settings.launch_at_login ? 'on' : ''}`}
+            onClick={() => update({ launch_at_login: !status.settings.launch_at_login })}
+          >
+            <span className="switch-thumb" />
+          </button>
+        </div>
+        <div className="row">
+          <div className="row-main">
             <div className="row-title">{t('settings.directMode')}</div>
             <div className="row-sub">{t('settings.directModeSub')}</div>
           </div>
-          <input
-            type="checkbox"
-            checked={status.settings.gateway_disabled}
-            onChange={(e) => update({ gateway_disabled: e.target.checked })}
-          />
+          <button
+            type="button"
+            role="switch"
+            aria-checked={status.settings.gateway_disabled}
+            aria-label={t('settings.directMode')}
+            className={`switch ${status.settings.gateway_disabled ? 'on' : ''}`}
+            onClick={() => update({ gateway_disabled: !status.settings.gateway_disabled })}
+          >
+            <span className="switch-thumb" />
+          </button>
         </div>
         <div className="row">
           <div className="row-main">
             <div className="row-title">{t('settings.showGateway')}</div>
             <div className="row-sub">{t('settings.showGatewaySub')}</div>
           </div>
-          <input
-            type="checkbox"
-            checked={status.settings.show_gateway_page}
-            onChange={(e) => update({ show_gateway_page: e.target.checked })}
-          />
+          <button
+            type="button"
+            role="switch"
+            aria-checked={status.settings.show_gateway_page}
+            aria-label={t('settings.showGateway')}
+            className={`switch ${status.settings.show_gateway_page ? 'on' : ''}`}
+            onClick={() => update({ show_gateway_page: !status.settings.show_gateway_page })}
+          >
+            <span className="switch-thumb" />
+          </button>
         </div>
         {status.capabilities.is_desktop && (
           <div className="row">

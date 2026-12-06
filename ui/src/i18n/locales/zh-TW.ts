@@ -294,4 +294,11 @@ export const zhTW: Messages = {
   'iconModal.letterColor': '文字與顏色',
   'iconModal.uploadImage': '上傳圖片',
   'iconModal.fetchFavicon': '擷取網站圖示',
+
+  'agents.issuesCount': '{count} 個問題',
+  'provider.keyModelsEnabled': '已啟用 {enabled}/{total}',
+  'settings.proxy': '網路代理',
+  'settings.proxySub': '支援 HTTP(S) 與 SOCKS5 代理，用於所有 LLM 與 models.dev 對外請求',
+  'settings.launchAtLogin': '開機自動啟動',
+  'settings.launchAtLoginSub': '登入系統時自動啟動 0key',
 }

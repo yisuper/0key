@@ -294,4 +294,11 @@ export const ja: Messages = {
   'iconModal.letterColor': '文字と色',
   'iconModal.uploadImage': '画像をアップロード',
   'iconModal.fetchFavicon': 'ファビコンを取得',
+
+  'agents.issuesCount': '{count} 件の問題',
+  'provider.keyModelsEnabled': '{enabled}/{total} 有効',
+  'settings.proxy': 'ネットワークプロキシ',
+  'settings.proxySub': 'すべての LLM・models.dev 外部通信に使う HTTP(S) / SOCKS5 プロキシ',
+  'settings.launchAtLogin': 'ログイン時に起動',
+  'settings.launchAtLoginSub': 'OS ログイン時に 0key を自動的に起動する',
 }

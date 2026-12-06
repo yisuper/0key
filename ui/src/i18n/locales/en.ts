@@ -307,6 +307,13 @@ export const en = {
   'iconModal.letterColor': 'Letter & Color',
   'iconModal.uploadImage': 'Upload Image',
   'iconModal.fetchFavicon': 'Fetch Favicon',
+
+  'agents.issuesCount': '{count} issue(s)',
+  'provider.keyModelsEnabled': '{enabled}/{total} enabled',
+  'settings.proxy': 'Network Proxy',
+  'settings.proxySub': 'HTTP(S) or SOCKS5 proxy for all outbound LLM and models.dev requests',
+  'settings.launchAtLogin': 'Launch at Login',
+  'settings.launchAtLoginSub': 'Automatically start 0key when you sign in to your computer',
 } as const
 
 export type MessageKey = keyof typeof en

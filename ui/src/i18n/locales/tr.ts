@@ -294,4 +294,11 @@ export const tr: Messages = {
   'iconModal.letterColor': 'Harf ve Renk',
   'iconModal.uploadImage': 'Görsel Yükle',
   'iconModal.fetchFavicon': 'Favicon Getir',
+
+  'agents.issuesCount': '{count} sorun',
+  'provider.keyModelsEnabled': '{enabled}/{total} etkin',
+  'settings.proxy': 'Ağ Vekil Sunucusu (Proxy)',
+  'settings.proxySub': 'Tüm giden LLM ve models.dev istekleri için HTTP(S) veya SOCKS5 proxy',
+  'settings.launchAtLogin': 'Oturum Açıldığında Başlat',
+  'settings.launchAtLoginSub': 'Bilgisayara giriş yapıldığında 0key’i otomatik başlat',
 }

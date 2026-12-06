@@ -294,4 +294,11 @@ export const de: Messages = {
   'iconModal.letterColor': 'Buchstabe & Farbe',
   'iconModal.uploadImage': 'Bild hochladen',
   'iconModal.fetchFavicon': 'Favicon abrufen',
+
+  'agents.issuesCount': '{count} Problem(e)',
+  'provider.keyModelsEnabled': '{enabled}/{total} aktiv',
+  'settings.proxy': 'Netzwerk-Proxy',
+  'settings.proxySub': 'HTTP(S)- oder SOCKS5-Proxy für alle ausgehenden LLM- und models.dev-Anfragen',
+  'settings.launchAtLogin': 'Bei Anmeldung starten',
+  'settings.launchAtLoginSub': '0key automatisch beim Systemstart öffnen',
 }

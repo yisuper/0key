@@ -294,4 +294,11 @@ export const zhCN: Messages = {
   'iconModal.letterColor': '文字与颜色',
   'iconModal.uploadImage': '上传图片',
   'iconModal.fetchFavicon': '获取网站图标',
+
+  'agents.issuesCount': '{count} 个问题',
+  'provider.keyModelsEnabled': '已启用 {enabled}/{total}',
+  'settings.proxy': '网络代理',
+  'settings.proxySub': '支持 HTTP(S) 和 SOCKS5 代理，用于所有 LLM 与 models.dev 出站请求',
+  'settings.launchAtLogin': '开机自启动',
+  'settings.launchAtLoginSub': '登录系统时自动启动 0key',
 }

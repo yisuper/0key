@@ -294,4 +294,11 @@ export const ko: Messages = {
   'iconModal.letterColor': '문자 및 색상',
   'iconModal.uploadImage': '이미지 업로드',
   'iconModal.fetchFavicon': '파비콘 가져오기',
+
+  'agents.issuesCount': '문제 {count}개',
+  'provider.keyModelsEnabled': '{enabled}/{total} 활성화됨',
+  'settings.proxy': '네트워크 프록시',
+  'settings.proxySub': '모든 LLM 및 models.dev 외부 요청에 사용할 HTTP(S) / SOCKS5 프록시',
+  'settings.launchAtLogin': '로그인 시 자동 실행',
+  'settings.launchAtLoginSub': '시스템 로그인 시 0key를 자동으로 시작합니다',
 }

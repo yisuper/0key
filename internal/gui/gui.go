@@ -427,13 +427,18 @@ func buildTrayMenu(app *application.App, host *desktopHost, s *store.Store) *app
 
 	if d, err := s.Load(); err == nil {
 		added := 0
-		for _, a := range d.Agents {
-			if a.Hidden || !a.Managed || len(a.Models) == 0 {
+		for i := range d.Agents {
+			a := d.Agents[i]
+			if a.Hidden || !a.Managed {
+				continue
+			}
+			refs := trayAgentModelRefs(d, &a)
+			if len(refs) == 0 {
 				continue
 			}
 			agentID := a.ID
 			sub := menu.AddSubmenu(a.Ref())
-			for _, ref := range a.Models {
+			for _, ref := range refs {
 				r := ref
 				label := d.FormatModelRef(r)
 				if a.DefaultModel != nil && *a.DefaultModel == r {
@@ -472,4 +477,48 @@ func buildTrayMenu(app *application.App, host *desktopHost, s *store.Store) *app
 		go host.requestQuit()
 	})
 	return menu
+}
+
+// trayAgentModelRefs returns all enabled, protocol-compatible models an agent
+// can switch to from the system tray, starting with its effective active models.
+func trayAgentModelRefs(d *store.Data, a *store.AgentConfig) []store.ModelRef {
+	if d == nil || a == nil {
+		return nil
+	}
+	hidden := make(map[store.ModelRef]bool, len(a.HiddenModels))
+	for _, h := range a.HiddenModels {
+		hidden[h] = true
+	}
+	seen := map[store.ModelRef]bool{}
+	var out []store.ModelRef
+	add := func(ref store.ModelRef) {
+		if hidden[ref] || seen[ref] {
+			return
+		}
+		seen[ref] = true
+		out = append(out, ref)
+	}
+	for _, ref := range d.EffectiveAgentModelRefs(a) {
+		add(ref)
+	}
+	for i := range d.Providers {
+		p := &d.Providers[i]
+		if p.Disabled {
+			continue
+		}
+		for j := range p.Keys {
+			k := &p.Keys[j]
+			if k.Disabled {
+				continue
+			}
+			for mIdx := range k.Models {
+				m := &k.Models[mIdx]
+				if !m.Enabled || !a.SupportsModel(*m) {
+					continue
+				}
+				add(store.ModelRef{KeyID: k.ID, ModelID: m.ID})
+			}
+		}
+	}
+	return out
 }

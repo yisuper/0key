@@ -61,6 +61,8 @@ html, body, #root {
   margin: 0;
   padding: 0;
   height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
   background: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
@@ -71,7 +73,17 @@ html, body, #root {
 
 .layout {
   display: flex;
+  flex-direction: column;
   height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.layout-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
 }
 
 .layout.is-mac-desktop .sidebar {
@@ -84,33 +96,25 @@ html, body, #root {
   user-select: none;
 }
 
-.layout.is-win-desktop .main {
-  padding-top: 32px;
-}
-
 .win-titlebar {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
   height: 32px;
+  flex-shrink: 0;
   display: flex;
   align-items: stretch;
-  z-index: 900;
-  pointer-events: none;
+  background: var(--sidebar-bg);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
 }
 
 .win-titlebar-drag {
   flex: 1;
   --wails-draggable: drag;
-  pointer-events: auto;
 }
 
 .win-window-controls {
   display: flex;
   align-items: stretch;
   --wails-draggable: no-drag;
-  pointer-events: auto;
 }
 
 .win-ctrl-btn {
@@ -223,7 +227,9 @@ html, body, #root {
 .main {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: none;
 }
 
 .main-inner {

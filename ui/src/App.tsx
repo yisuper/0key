@@ -953,6 +953,7 @@ export default function App() {
           </div>
         </div>
       )}
+      <div className="layout-body">
       <aside className="sidebar">
         <div className="sidebar-brand"><BrandLogo iconSize={22} fontSize={16} /></div>
         <button className={`nav-item ${tab === 'agents' ? 'active' : ''}`} onClick={() => switchTab('agents')}>
@@ -1108,6 +1109,7 @@ export default function App() {
         )}
         </div>
       </main>
+      </div>
 
       {ctxMenu && (
         <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} onClick={(e) => e.stopPropagation()}>

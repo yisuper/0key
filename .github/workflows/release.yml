@@ -5,86 +5,240 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing git tag to release (must match vX.Y.Z, e.g. v0.1.0)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark GitHub Release as a prerelease (auto-detected if tag has a '-' suffix)"
+        required: false
+        type: boolean
+        default: false
 
-permissions:
-  contents: write
-  id-token: write
-  attestations: write
+# Security: deny all permissions by default; grant minimal permissions per job.
+permissions: {}
+
+# Race condition & idempotency protection:
+# Serialize runs targeting the same release tag, and never cancel an in-flight
+# release (cancelling mid-publish can leave a half-uploaded release).
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Validate inputs & pin the exact commit SHA (prevents injection & TOCTOU)
+  # ---------------------------------------------------------------------------
+  prepare:
+    name: Validate & Pin Release Tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.validate.outputs.tag }}
+      commit_sha: ${{ steps.validate.outputs.commit_sha }}
+      is_prerelease: ${{ steps.validate.outputs.is_prerelease }}
+    steps:
+      - name: Checkout repository (tags only)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate tag format and resolve immutable commit SHA
+        id: validate
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            RAW_TAG="$INPUT_TAG"
+          else
+            RAW_TAG="$REF_NAME"
+          fi
+
+          # Strict allowlist: blocks shell injection, XML/plist injection,
+          # path traversal (../), and CLI flag injection (--...).
+          if [[ ! "$RAW_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::Invalid release tag '${RAW_TAG}'. Expected SemVer format like v1.2.3 or v1.2.3-rc.1."
+            exit 1
+          fi
+
+          # Verify the tag exists in git and resolve it to an immutable 40-char commit SHA.
+          # Downstream jobs checkout this SHA so a force-moved tag cannot cause a mixed build.
+          COMMIT_SHA="$(git rev-parse --verify --quiet "refs/tags/${RAW_TAG}^{commit}" || true)"
+          if [[ ! "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Git tag '${RAW_TAG}' does not exist in this repository. Push the tag first."
+            exit 1
+          fi
+
+          IS_PRERELEASE="false"
+          if [ "$INPUT_PRERELEASE" = "true" ] || [[ "$RAW_TAG" == *-* ]]; then
+            IS_PRERELEASE="true"
+          fi
+
+          {
+            echo "tag=${RAW_TAG}"
+            echo "commit_sha=${COMMIT_SHA}"
+            echo "is_prerelease=${IS_PRERELEASE}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Validated release tag: ${RAW_TAG} -> ${COMMIT_SHA} (prerelease=${IS_PRERELEASE})"
+
+  # ---------------------------------------------------------------------------
+  # 2. Build shared React/Vite frontend ONCE for deterministic embedding
+  # ---------------------------------------------------------------------------
+  build-ui:
+    name: Build Embedded Frontend
+    needs: [prepare]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout pinned commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.prepare.outputs.commit_sha }}
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22.14.0"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install dependencies & build frontend
+        working-directory: ui
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Upload built frontend assets
+        uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4.3.3
+        with:
+          name: ui-dist
+          path: internal/uiassets/dist
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  # ---------------------------------------------------------------------------
+  # 3. Build GUI binaries: 3 OS x 2 Arch = 6 targets (named with -gui)
+  # ---------------------------------------------------------------------------
   build-gui:
     name: Build GUI (${{ matrix.os_name }}/${{ matrix.arch }})
+    needs: [prepare, build-ui]
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         include:
           - runner: macos-14
             os_name: darwin
-            arch: arm64
+            arch: amd64
+            cgo: "1"
             ext: ""
           - runner: macos-14
             os_name: darwin
-            arch: amd64
+            arch: arm64
+            cgo: "1"
             ext: ""
           - runner: ubuntu-24.04
             os_name: linux
             arch: amd64
+            cgo: "1"
             ext: ""
           - runner: ubuntu-24.04-arm
             os_name: linux
             arch: arm64
+            cgo: "1"
             ext: ""
-          - runner: windows-latest
+          - runner: ubuntu-24.04
             os_name: windows
             arch: amd64
+            cgo: "0"
+            ext: ".exe"
+          - runner: ubuntu-24.04
+            os_name: windows
+            arch: arm64
+            cgo: "0"
             ext: ".exe"
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout pinned commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.prepare.outputs.commit_sha }}
+          persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - name: Setup Go
+        uses: actions/setup-go@3041bf56c941b39c61721a86cd11f3bb1338122a # v5.2.0
         with:
           go-version-file: go.mod
+          cache: true
 
-      - uses: actions/setup-node@v4
+      - name: Download built frontend assets
+        uses: actions/download-artifact@65a9edc5881444af0b9093a5e628f2fe47ea3b2e # v4.1.7
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
+          name: ui-dist
+          path: internal/uiassets/dist
 
       - name: Install Linux GTK/WebKit dev dependencies
-        if: runner.os == 'Linux'
+        if: matrix.os_name == 'linux'
+        shell: bash
         run: |
+          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev
 
-      - name: Build frontend
-        working-directory: ui
-        run: |
-          npm ci --no-audit --no-fund
-          npm run build
-
-      - name: Build binary
+      - name: Build GUI binary
         shell: bash
         env:
-          VERSION: ${{ github.ref_name }}
+          VERSION: ${{ needs.prepare.outputs.tag }}
+          TARGET_OS: ${{ matrix.os_name }}
+          TARGET_ARCH: ${{ matrix.arch }}
+          TARGET_EXT: ${{ matrix.ext }}
+          GOOS: ${{ matrix.os_name }}
           GOARCH: ${{ matrix.arch }}
-          CGO_ENABLED: "1"
+          CGO_ENABLED: ${{ matrix.cgo }}
         run: |
+          set -euo pipefail
           mkdir -p dist
-          TAGS=""
-          if [ "${{ runner.os }}" = "Linux" ]; then
-            TAGS="-tags gtk3"
+
+          BUILD_TAGS=()
+          if [ "$TARGET_OS" = "linux" ]; then
+            BUILD_TAGS=(-tags gtk3)
           fi
-          OUT="dist/0key-${{ matrix.os_name }}-${{ matrix.arch }}${{ matrix.ext }}"
-          go build $TAGS -trimpath -buildvcs=false \
+
+          OUT="dist/0key-${TARGET_OS}-${TARGET_ARCH}-gui${TARGET_EXT}"
+          go build "${BUILD_TAGS[@]}" -trimpath -buildvcs=false \
             -ldflags "-s -w -buildid= -X main.version=${VERSION}" \
             -o "$OUT" ./cmd/0key
-          if [ "${{ runner.os }}" = "macOS" ]; then
+
+          if [ "$TARGET_OS" = "darwin" ]; then
             APP="dist/0key.app"
+            rm -rf "$APP"
             mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
             cp "$OUT" "$APP/Contents/MacOS/0key"
+            chmod +x "$APP/Contents/MacOS/0key"
+
             if [ -d design/0key.icon ] && command -v xcrun >/dev/null 2>&1; then
               ACTOOL_OUT="dist/actool"
               rm -rf "$ACTOOL_OUT" && mkdir -p "$ACTOOL_OUT"
@@ -100,6 +254,7 @@ jobs:
               fi
               rm -rf "$ACTOOL_OUT"
             fi
+
             if [ ! -f "$APP/Contents/Resources/0key.icns" ]; then
               ICONSET="dist/0key.iconset"
               rm -rf "$ICONSET" && mkdir -p "$ICONSET"
@@ -111,6 +266,7 @@ jobs:
               iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/0key.icns"
               rm -rf "$ICONSET"
             fi
+
             cat > "$APP/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -130,89 +286,175 @@ jobs:
           </dict>
           </plist>
           EOF
+
             touch "$APP"
-            ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/0key-${{ matrix.os_name }}-${{ matrix.arch }}.app.zip"
+            ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/0key-${TARGET_OS}-${TARGET_ARCH}-gui.app.zip"
             rm -rf "$APP"
           fi
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - name: Upload GUI artifact
+        uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4.3.3
         with:
-          name: gui-${{ matrix.os_name }}-${{ matrix.arch }}
+          name: release-gui-${{ matrix.os_name }}-${{ matrix.arch }}
           path: dist/0key-*
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
 
+  # ---------------------------------------------------------------------------
+  # 4. Build CLI-only (nogui) binaries: 3 OS x 2 Arch = 6 targets on 1 Linux runner
+  # ---------------------------------------------------------------------------
   build-nogui:
-    name: Build Reproducible nogui Binaries
+    name: Build nogui (all 6 targets)
+    needs: [prepare, build-ui]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout pinned commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.prepare.outputs.commit_sha }}
+          persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - name: Setup Go
+        uses: actions/setup-go@3041bf56c941b39c61721a86cd11f3bb1338122a # v5.2.0
         with:
           go-version-file: go.mod
+          cache: true
 
-      - uses: actions/setup-node@v4
+      - name: Download built frontend assets
+        uses: actions/download-artifact@65a9edc5881444af0b9093a5e628f2fe47ea3b2e # v4.1.7
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
+          name: ui-dist
+          path: internal/uiassets/dist
 
-      - name: Build frontend
-        working-directory: ui
-        run: |
-          npm ci --no-audit --no-fund
-          npm run build
-
-      - name: Cross-compile reproducible nogui binaries
+      - name: Cross-compile all 6 reproducible nogui binaries
+        shell: bash
         env:
-          VERSION: ${{ github.ref_name }}
-        run: make cross-nogui VERSION="$VERSION"
+          VERSION: ${{ needs.prepare.outputs.tag }}
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          TARGETS=(
+            "darwin/amd64"
+            "darwin/arm64"
+            "linux/amd64"
+            "linux/arm64"
+            "windows/amd64"
+            "windows/arm64"
+          )
+
+          for target in "${TARGETS[@]}"; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            ext=""
+            if [ "$os" = "windows" ]; then
+              ext=".exe"
+            fi
+            out="dist/0key-${os}-${arch}-nogui${ext}"
+            echo "Building ${out} ..."
+            GOOS="$os" GOARCH="$arch" go build -tags nogui -trimpath -buildvcs=false \
+              -ldflags "-s -w -buildid= -X main.version=${VERSION}" \
+              -o "$out" ./cmd/0key
+          done
 
       - name: Upload nogui artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4.3.3
         with:
-          name: nogui-all
+          name: release-nogui-all
           path: dist/0key-*-nogui*
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
 
+  # ---------------------------------------------------------------------------
+  # 5. Verify completeness, generate checksums & SLSA attestations, publish
+  # ---------------------------------------------------------------------------
   release:
-    name: Attest & Publish Release
-    needs: [build-gui, build-nogui]
+    name: Checksum, Attest & Publish Release
+    needs: [prepare, build-gui, build-nogui]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
+      - name: Download all release artifacts
+        uses: actions/download-artifact@65a9edc5881444af0b9093a5e628f2fe47ea3b2e # v4.1.7
         with:
+          pattern: "release-*"
           path: release-dist
           merge-multiple: true
 
-      - name: Generate SHA-256 checksums
+      - name: Verify all expected binaries exist & generate SHA-256 checksums
         working-directory: release-dist
-        run: sha256sum 0key-* > checksums.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          EXPECTED_FILES=(
+            "0key-darwin-amd64-gui"
+            "0key-darwin-amd64-gui.app.zip"
+            "0key-darwin-arm64-gui"
+            "0key-darwin-arm64-gui.app.zip"
+            "0key-linux-amd64-gui"
+            "0key-linux-arm64-gui"
+            "0key-windows-amd64-gui.exe"
+            "0key-windows-arm64-gui.exe"
+            "0key-darwin-amd64-nogui"
+            "0key-darwin-arm64-nogui"
+            "0key-linux-amd64-nogui"
+            "0key-linux-arm64-nogui"
+            "0key-windows-amd64-nogui.exe"
+            "0key-windows-arm64-nogui.exe"
+          )
+
+          for f in "${EXPECTED_FILES[@]}"; do
+            if [ ! -f "$f" ]; then
+              echo "::error::Missing expected release artifact: $f"
+              exit 1
+            fi
+          done
+
+          # Deterministic sorted SHA-256 checksums + immediate self-verification
+          LC_ALL=C sha256sum -- "${EXPECTED_FILES[@]}" > checksums.txt
+          sha256sum -c checksums.txt
+          cat checksums.txt
 
       - name: Generate SLSA build provenance attestations
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: |
             release-dist/0key-*
             release-dist/checksums.txt
 
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+      - name: Publish GitHub Release (idempotent)
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          files: release-dist/*
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          target_commitish: ${{ needs.prepare.outputs.commit_sha }}
+          prerelease: ${{ needs.prepare.outputs.is_prerelease == 'true' }}
+          fail_on_unmatched_files: true
           generate_release_notes: true
+          files: |
+            release-dist/0key-*
+            release-dist/checksums.txt
           body: |
+            ### Verify SHA-256 Checksums
+
+            ```bash
+            sha256sum -c checksums.txt --ignore-missing
+            ```
+
             ### Verify Binary Provenance (SLSA Attestation)
 
             All release binaries are built exclusively by GitHub Actions from this repository and attested with SLSA build provenance:
 
             ```bash
-            gh attestation verify 0key-<os>-<arch> --repo ${{ github.repository }}
-            ```
-
-            To verify SHA-256 checksums:
-
-            ```bash
-            sha256sum -c checksums.txt --ignore-missing
+            gh attestation verify 0key-<os>-<arch>-<gui|nogui> --repo ${{ github.repository }}
             ```

@@ -120,6 +120,7 @@ func (h *desktopHost) openOrFocusWindow() *application.WebviewWindow {
 		w = h.createWindow()
 	}
 	if w != nil {
+		w.Restore()
 		w.Show()
 		w.Focus()
 	}
@@ -220,6 +221,51 @@ func (h *desktopHost) ConfirmQuit() {
 	if h.app != nil {
 		h.app.Quit()
 	}
+}
+
+func (h *desktopHost) needsQuitConfirmation() bool {
+	if h.allowQuit.Load() || !h.ownsGateway {
+		return false
+	}
+	cur, err := h.store.Load()
+	if err != nil || cur.GatewayDisabled {
+		return false
+	}
+	for _, a := range cur.Agents {
+		if a.Managed && !a.Hidden {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *desktopHost) showQuitPrompt() {
+	h.winMu.Lock()
+	wasLite := h.win == nil
+	h.winMu.Unlock()
+	h.openOrFocusWindow()
+	if h.api == nil {
+		return
+	}
+	if wasLite {
+		go func() {
+			time.Sleep(600 * time.Millisecond)
+			h.api.RequestQuit()
+		}()
+	} else {
+		go func() {
+			time.Sleep(80 * time.Millisecond)
+			h.api.RequestQuit()
+		}()
+	}
+}
+
+func (h *desktopHost) requestQuit() {
+	if h.needsQuitConfirmation() {
+		h.showQuitPrompt()
+		return
+	}
+	h.ConfirmQuit()
 }
 
 func (h *desktopHost) MinimizeWindow() {
@@ -323,35 +369,13 @@ func Run(s *store.Store) error {
 			DisableQuitOnLastWindowClosed: ownsGateway,
 			ApplicationID:                 "dev.zerokey.app",
 		},
+		Windows: application.WindowsOptions{
+			DisableQuitOnLastWindowClosed: ownsGateway,
+		},
 		ShouldQuit: func() bool {
-			if allowQuit.Load() || !ownsGateway {
-				return true
-			}
-			// Only intercept quit in gateway mode when this instance owns the gateway
-			// and at least one managed agent exists.
-			if cur, err := s.Load(); err == nil && !cur.GatewayDisabled {
-				hasManaged := false
-				for _, a := range cur.Agents {
-					if a.Managed && !a.Hidden {
-						hasManaged = true
-						break
-					}
-				}
-				if hasManaged {
-					host.winMu.Lock()
-					wasLite := host.win == nil
-					host.winMu.Unlock()
-					host.openOrFocusWindow()
-					if wasLite {
-						go func() {
-							time.Sleep(600 * time.Millisecond)
-							desktopAPI.RequestQuit()
-						}()
-					} else {
-						desktopAPI.RequestQuit()
-					}
-					return false
-				}
+			if host.needsQuitConfirmation() {
+				host.showQuitPrompt()
+				return false
 			}
 			return true
 		},
@@ -394,10 +418,10 @@ func Run(s *store.Store) error {
 func buildTrayMenu(app *application.App, host *desktopHost, s *store.Store) *application.Menu {
 	menu := app.NewMenu()
 	menu.Add("Open 0key").OnClick(func(_ *application.Context) {
-		host.openOrFocusWindow()
+		go host.openOrFocusWindow()
 	})
 	menu.Add("Enter Lite Mode").OnClick(func(_ *application.Context) {
-		host.enterLiteMode()
+		go host.enterLiteMode()
 	})
 	menu.AddSeparator()
 
@@ -445,7 +469,7 @@ func buildTrayMenu(app *application.App, host *desktopHost, s *store.Store) *app
 	}
 
 	menu.Add("Quit").OnClick(func(_ *application.Context) {
-		app.Quit()
+		go host.requestQuit()
 	})
 	return menu
 }

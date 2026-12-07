@@ -243,19 +243,24 @@ func (h *desktopHost) showQuitPrompt() {
 	h.winMu.Lock()
 	wasLite := h.win == nil
 	h.winMu.Unlock()
-	h.openOrFocusWindow()
-	if h.api == nil {
-		return
+	w := h.openOrFocusWindow()
+	trigger := func() {
+		if w != nil {
+			w.ExecJS(`window.__zerokeyPendingQuit = true; window.dispatchEvent(new CustomEvent('zerokey:quit_requested'))`)
+		}
+		if h.api != nil {
+			h.api.RequestQuit()
+		}
 	}
 	if wasLite {
 		go func() {
-			time.Sleep(600 * time.Millisecond)
-			h.api.RequestQuit()
+			time.Sleep(700 * time.Millisecond)
+			trigger()
 		}()
 	} else {
 		go func() {
 			time.Sleep(80 * time.Millisecond)
-			h.api.RequestQuit()
+			trigger()
 		}()
 	}
 }
@@ -460,6 +465,12 @@ func buildTrayMenu(app *application.App, host *desktopHost, s *store.Store) *app
 							_, _ = apply.Apply(s, cur, ag, apply.Options{Action: "tray", Summary: fmt.Sprintf("switch default model to %s", cur.FormatModelRef(r))})
 						}
 						host.refreshTrayMenu()
+						host.winMu.Lock()
+						w := host.win
+						host.winMu.Unlock()
+						if w != nil {
+							w.ExecJS(`window.dispatchEvent(new CustomEvent('zerokey:state_changed'))`)
+						}
 						if host.api != nil {
 							host.api.NotifyStateChanged()
 						}

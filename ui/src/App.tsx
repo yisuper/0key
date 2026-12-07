@@ -787,6 +787,27 @@ export default function App() {
     return () => es.close()
   }, [needsAuth, loadAll, notify])
 
+  // Listen for direct desktop host events dispatched via Wails ExecJS
+  // (bypasses SSE buffering in WebView2's in-process asset handler).
+  useEffect(() => {
+    const onQuit = () => {
+      delete (window as unknown as { __zerokeyPendingQuit?: boolean }).__zerokeyPendingQuit
+      setQuitStep(1)
+    }
+    const onStateChanged = () => {
+      loadAll()
+    }
+    window.addEventListener('zerokey:quit_requested', onQuit)
+    window.addEventListener('zerokey:state_changed', onStateChanged)
+    if ((window as unknown as { __zerokeyPendingQuit?: boolean }).__zerokeyPendingQuit) {
+      onQuit()
+    }
+    return () => {
+      window.removeEventListener('zerokey:quit_requested', onQuit)
+      window.removeEventListener('zerokey:state_changed', onStateChanged)
+    }
+  }, [loadAll])
+
   // Also intercept Alt+Q / Cmd+Q inside the desktop WebView.
   useEffect(() => {
     if (!status?.capabilities.is_desktop) return

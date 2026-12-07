@@ -365,9 +365,4 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ restore }),
     }),
-  windowAction: (action: 'minimize' | 'toggle_maximize' | 'close') =>
-    req<{ ok: boolean }>('/0key/api/app/window', {
-      method: 'POST',
-      body: JSON.stringify({ action }),
-    }),
 }

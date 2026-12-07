@@ -934,47 +934,9 @@ export default function App() {
     /mac/i.test(navigator.platform || navigator.userAgent),
   )
 
-  const isWinDesktop = Boolean(
-    status?.capabilities.is_desktop &&
-    typeof navigator !== 'undefined' &&
-    /win/i.test(navigator.platform || navigator.userAgent),
-  )
-
   return (
     <I18nProvider language={language}>
-    <div className={`layout${isMacDesktop ? ' is-mac-desktop' : ''}${isWinDesktop ? ' is-win-desktop' : ''}`}>
-      {isWinDesktop && (
-        <div className="win-titlebar" onDoubleClick={() => { api.windowAction('toggle_maximize').catch(() => {}) }}>
-          <div className="win-titlebar-drag" />
-          <div className="win-window-controls">
-            <button
-              type="button"
-              className="win-ctrl-btn"
-              aria-label="Minimize"
-              onClick={() => { api.windowAction('minimize').catch(() => {}) }}
-            >
-              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 5h8" stroke="currentColor" strokeWidth="1.1" /></svg>
-            </button>
-            <button
-              type="button"
-              className="win-ctrl-btn"
-              aria-label="Maximize"
-              onClick={() => { api.windowAction('toggle_maximize').catch(() => {}) }}
-            >
-              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" strokeWidth="1.1" /></svg>
-            </button>
-            <button
-              type="button"
-              className="win-ctrl-btn win-ctrl-close"
-              aria-label="Close"
-              onClick={() => { api.windowAction('close').catch(() => {}) }}
-            >
-              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" strokeWidth="1.1" /></svg>
-            </button>
-          </div>
-        </div>
-      )}
-      <div className="layout-body">
+    <div className={`layout${isMacDesktop ? ' is-mac-desktop' : ''}`}>
       <aside className="sidebar">
         <div className="sidebar-brand"><BrandLogo iconSize={22} fontSize={16} /></div>
         <button className={`nav-item ${tab === 'agents' ? 'active' : ''}`} onClick={() => switchTab('agents')}>
@@ -1130,7 +1092,6 @@ export default function App() {
         )}
         </div>
       </main>
-      </div>
 
       {ctxMenu && (
         <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} onClick={(e) => e.stopPropagation()}>

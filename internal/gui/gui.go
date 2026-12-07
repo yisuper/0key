@@ -80,6 +80,7 @@ func paddedTrayIcon(src []byte, marginRatio float64) []byte {
 type desktopHost struct {
 	app            *application.App
 	store          *store.Store
+	api            *api.Server
 	ownsGateway    bool
 	allowQuit      *atomic.Bool
 	closingForLite *atomic.Bool
@@ -87,10 +88,24 @@ type desktopHost struct {
 	winMu     sync.Mutex
 	win       *application.WebviewWindow
 	idleTimer *time.Timer
+
+	trayMu sync.Mutex
+	tray   *application.SystemTray
 }
 
 func (h *desktopHost) IsDesktop() bool       { return true }
 func (h *desktopHost) Notify(string, string) {}
+func (h *desktopHost) OnStateChanged()       { h.refreshTrayMenu() }
+
+func (h *desktopHost) refreshTrayMenu() {
+	h.trayMu.Lock()
+	tray := h.tray
+	h.trayMu.Unlock()
+	if tray == nil || h.app == nil {
+		return
+	}
+	tray.SetMenu(buildTrayMenu(h.app, h, h.store))
+}
 
 func (h *desktopHost) openOrFocusWindow() *application.WebviewWindow {
 	h.winMu.Lock()
@@ -256,6 +271,7 @@ func Run(s *store.Store) error {
 		Host:           host,
 		AllowKeyAccess: true,
 	})
+	host.api = desktopAPI
 	mux := http.NewServeMux()
 	mux.Handle("/0key/api/", desktopAPI.Handler())
 	mux.Handle("/", uiassets.FileServer())
@@ -323,6 +339,9 @@ func Run(s *store.Store) error {
 	if ownsGateway {
 		// SystemTray with quick model switching and Lite mode (primary instance only).
 		tray := app.SystemTray.New()
+		host.trayMu.Lock()
+		host.tray = tray
+		host.trayMu.Unlock()
 		if runtime.GOOS == "darwin" {
 			tray.SetTemplateIcon(paddedTrayIcon(trayIcon, 0.16))
 		} else {
@@ -330,6 +349,15 @@ func Run(s *store.Store) error {
 		}
 		tray.SetTooltip("0key")
 		tray.SetMenu(buildTrayMenu(app, host, s))
+		if runtime.GOOS == "windows" {
+			tray.OnClick(func() {
+				host.openOrFocusWindow()
+			})
+			tray.OnRightClick(func() {
+				host.refreshTrayMenu()
+				tray.OpenMenu()
+			})
+		}
 	}
 
 	return app.Run()
@@ -360,17 +388,25 @@ func buildTrayMenu(app *application.App, host *desktopHost, s *store.Store) *app
 					label = "✓ " + label
 				}
 				sub.Add(label).OnClick(func(_ *application.Context) {
-					cur, err := s.Load()
-					if err != nil {
-						return
-					}
-					if err := cur.SetAgentDefaultModel(agentID, r); err != nil {
-						return
-					}
-					_ = s.Save(cur)
-					if ag := cur.FindAgentByID(agentID); ag != nil && ag.ConfigPath != "" {
-						_, _ = apply.Apply(s, cur, ag, apply.Options{Action: "tray", Summary: fmt.Sprintf("switch default model to %s", cur.FormatModelRef(r))})
-					}
+					go func() {
+						cur, err := s.Load()
+						if err != nil {
+							return
+						}
+						if err := cur.SetAgentDefaultModel(agentID, r); err != nil {
+							return
+						}
+						if err := s.Save(cur); err != nil {
+							return
+						}
+						if ag := cur.FindAgentByID(agentID); ag != nil && ag.ConfigPath != "" {
+							_, _ = apply.Apply(s, cur, ag, apply.Options{Action: "tray", Summary: fmt.Sprintf("switch default model to %s", cur.FormatModelRef(r))})
+						}
+						host.refreshTrayMenu()
+						if host.api != nil {
+							host.api.NotifyStateChanged()
+						}
+					}()
 				})
 			}
 			added++

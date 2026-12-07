@@ -33,6 +33,7 @@ type Host interface {
 	Notify(title, body string)
 	HideToTray()
 	ConfirmQuit()
+	OnStateChanged()
 }
 
 // HeadlessHost is the default Host for WebUI and background gateway processes.
@@ -42,6 +43,7 @@ func (HeadlessHost) IsDesktop() bool       { return false }
 func (HeadlessHost) Notify(string, string) {}
 func (HeadlessHost) HideToTray()           {}
 func (HeadlessHost) ConfirmQuit()          {}
+func (HeadlessHost) OnStateChanged()       {}
 
 // Options configures the management API handler.
 type Options struct {
@@ -163,6 +165,12 @@ func (s *Server) RequestQuit() {
 	s.broadcast("quit_requested", map[string]bool{"ok": true})
 }
 
+// NotifyStateChanged broadcasts a state_changed event to connected UI clients
+// without re-triggering the desktop host's OnStateChanged hook.
+func (s *Server) NotifyStateChanged() {
+	s.broadcastOnly("state_changed", map[string]bool{"ok": true})
+}
+
 func (s *Server) handleAppHide(w http.ResponseWriter, _ *http.Request) {
 	s.host.HideToTray()
 	writeJSON(w, http.StatusOK, map[string]bool{"hidden": true})
@@ -190,6 +198,13 @@ func (s *Server) handleAppQuit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) broadcast(evType string, data any) {
+	s.broadcastOnly(evType, data)
+	if evType == "state_changed" || evType == "imported" {
+		go s.host.OnStateChanged()
+	}
+}
+
+func (s *Server) broadcastOnly(evType string, data any) {
 	s.evMu.Lock()
 	subs := make([]chan sseEvent, 0, len(s.evSubs))
 	for _, ch := range s.evSubs {

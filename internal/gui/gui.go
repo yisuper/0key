@@ -134,6 +134,7 @@ func (h *desktopHost) createWindow() *application.WebviewWindow {
 		MinWidth:  720,
 		MinHeight: 500,
 		URL:       "/",
+		Frameless: runtime.GOOS == "windows",
 		Mac: application.MacWindow{
 			TitleBar:                application.MacTitleBarHiddenInset,
 			InvisibleTitleBarHeight: 28,
@@ -218,6 +219,33 @@ func (h *desktopHost) ConfirmQuit() {
 	}
 	if h.app != nil {
 		h.app.Quit()
+	}
+}
+
+func (h *desktopHost) MinimizeWindow() {
+	h.winMu.Lock()
+	w := h.win
+	h.winMu.Unlock()
+	if w != nil {
+		w.Minimise()
+	}
+}
+
+func (h *desktopHost) ToggleMaximizeWindow() {
+	h.winMu.Lock()
+	w := h.win
+	h.winMu.Unlock()
+	if w != nil {
+		w.ToggleMaximise()
+	}
+}
+
+func (h *desktopHost) CloseWindow() {
+	h.winMu.Lock()
+	w := h.win
+	h.winMu.Unlock()
+	if w != nil {
+		w.Close()
 	}
 }
 

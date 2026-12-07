@@ -34,6 +34,9 @@ type Host interface {
 	HideToTray()
 	ConfirmQuit()
 	OnStateChanged()
+	MinimizeWindow()
+	ToggleMaximizeWindow()
+	CloseWindow()
 }
 
 // HeadlessHost is the default Host for WebUI and background gateway processes.
@@ -44,6 +47,9 @@ func (HeadlessHost) Notify(string, string) {}
 func (HeadlessHost) HideToTray()           {}
 func (HeadlessHost) ConfirmQuit()          {}
 func (HeadlessHost) OnStateChanged()       {}
+func (HeadlessHost) MinimizeWindow()       {}
+func (HeadlessHost) ToggleMaximizeWindow() {}
+func (HeadlessHost) CloseWindow()          {}
 
 // Options configures the management API handler.
 type Options struct {
@@ -156,6 +162,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /0key/api/events", s.handleEvents)
 	mux.HandleFunc("POST /0key/api/app/hide", s.handleAppHide)
 	mux.HandleFunc("POST /0key/api/app/quit", s.handleAppQuit)
+	mux.HandleFunc("POST /0key/api/app/window", s.handleAppWindow)
 
 	return mux
 }
@@ -174,6 +181,28 @@ func (s *Server) NotifyStateChanged() {
 func (s *Server) handleAppHide(w http.ResponseWriter, _ *http.Request) {
 	s.host.HideToTray()
 	writeJSON(w, http.StatusOK, map[string]bool{"hidden": true})
+}
+
+func (s *Server) handleAppWindow(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Action string `json:"action"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid json"))
+		return
+	}
+	switch body.Action {
+	case "minimize":
+		s.host.MinimizeWindow()
+	case "toggle_maximize":
+		s.host.ToggleMaximizeWindow()
+	case "close":
+		s.host.CloseWindow()
+	default:
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("unsupported window action"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleAppQuit(w http.ResponseWriter, r *http.Request) {

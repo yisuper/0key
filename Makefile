@@ -14,12 +14,16 @@ BUILD_FLAGS := -trimpath -buildvcs=false -ldflags "$(LDFLAGS)"
 
 # Auto-detect Linux GTK/WebKit version for Wails v3 (gtk4 default, fallback to gtk3).
 GUI_TAGS :=
+GUI_ENV :=
 ifeq ($(GOOS),linux)
   ifneq ($(shell pkg-config --exists gtk4 webkitgtk-6.0 2>/dev/null && echo ok),ok)
     ifeq ($(shell pkg-config --exists gtk+-3.0 webkit2gtk-4.1 2>/dev/null && echo ok),ok)
       GUI_TAGS := -tags gtk3
     endif
   endif
+endif
+ifeq ($(GOOS),darwin)
+  GUI_ENV := MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS="-mmacosx-version-min=13.0" CGO_CXXFLAGS="-mmacosx-version-min=13.0" CGO_LDFLAGS="-mmacosx-version-min=13.0"
 endif
 
 OUT_GUI := $(DIST_DIR)/0key-$(GOOS)-$(GOARCH)$(EXE)
@@ -44,7 +48,7 @@ ui:
 
 build:
 	@mkdir -p $(DIST_DIR)
-	$(GO) build $(GUI_TAGS) $(BUILD_FLAGS) -o $(OUT_GUI) ./cmd/0key
+	$(GUI_ENV) $(GO) build $(GUI_TAGS) $(BUILD_FLAGS) -o $(OUT_GUI) ./cmd/0key
 	@echo "Built $(OUT_GUI)"
 
 macos-app: build

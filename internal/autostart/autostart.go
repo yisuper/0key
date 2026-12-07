@@ -48,7 +48,9 @@ func IsEnabled() bool {
 		_, err = os.Stat(p)
 		return err == nil
 	case "windows":
-		out, err := exec.Command("reg", "query", winRunKey, "/v", winValueName).Output()
+		cmd := exec.Command("reg", "query", winRunKey, "/v", winValueName)
+		hideWindow(cmd)
+		out, err := cmd.Output()
 		return err == nil && strings.Contains(string(out), winValueName)
 	default:
 		return false
@@ -156,7 +158,9 @@ X-GNOME-Autostart-enabled=true
 
 func setEnabledWindows(enabled bool) error {
 	if !enabled {
-		_ = exec.Command("reg", "delete", winRunKey, "/v", winValueName, "/f").Run()
+		cmd := exec.Command("reg", "delete", winRunKey, "/v", winValueName, "/f")
+		hideWindow(cmd)
+		_ = cmd.Run()
 		return nil
 	}
 	exe, err := os.Executable()
@@ -164,7 +168,9 @@ func setEnabledWindows(enabled bool) error {
 		return err
 	}
 	val := fmt.Sprintf(`"%s"`, exe)
-	out, err := exec.Command("reg", "add", winRunKey, "/v", winValueName, "/t", "REG_SZ", "/d", val, "/f").CombinedOutput()
+	cmd := exec.Command("reg", "add", winRunKey, "/v", winValueName, "/t", "REG_SZ", "/d", val, "/f")
+	hideWindow(cmd)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("failed to register startup item: %s (%w)", strings.TrimSpace(string(out)), err)
 	}

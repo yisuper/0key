@@ -72,7 +72,9 @@ func parseScutilProxy(text string) *SystemProxyInfo {
 }
 
 func detectWindowsProxy() *SystemProxyInfo {
-	out, err := exec.Command("reg", "query", `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`).Output()
+	cmd := exec.Command("reg", "query", `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`)
+	hideWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return nil
 	}

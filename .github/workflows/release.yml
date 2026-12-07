@@ -237,6 +237,11 @@ jobs:
               -ldflags "-s -w -buildid= -X main.version=${VERSION}" \
               -o "$OUT" ./cmd/0key
             otool -l "$OUT" | grep -A 3 LC_BUILD_VERSION || true
+          elif [ "$TARGET_OS" = "windows" ]; then
+            # -H=windowsgui hides the console window when double-clicking the GUI exe in Explorer.
+            go build -trimpath -buildvcs=false \
+              -ldflags "-H=windowsgui -s -w -buildid= -X main.version=${VERSION}" \
+              -o "$OUT" ./cmd/0key
           else
             go build -trimpath -buildvcs=false \
               -ldflags "-s -w -buildid= -X main.version=${VERSION}" \
@@ -298,6 +303,7 @@ jobs:
           </plist>
           EOF
 
+            codesign --force --deep --sign - "$APP"
             touch "$APP"
             ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/0key-${TARGET_OS}-${TARGET_ARCH}-gui.app.zip"
             rm -rf "$APP"
@@ -456,6 +462,19 @@ jobs:
             release-dist/0key-*
             release-dist/checksums.txt
           body: |
+            ### macOS Note (Unsigned / Ad-hoc Signed)
+
+            This release is not yet notarized with an Apple Developer ID certificate. If macOS Gatekeeper blocks the downloaded app or binary, remove the quarantine attribute once:
+
+            ```bash
+            # For 0key.app (after unzipping 0key-darwin-<arch>-gui.app.zip)
+            xattr -cr 0key.app
+
+            # For standalone CLI/GUI binary
+            chmod +x 0key-darwin-<arch>-<gui|nogui>
+            xattr -d com.apple.quarantine 0key-darwin-<arch>-<gui|nogui>
+            ```
+
             ### Verify SHA-256 Checksums
 
             ```bash

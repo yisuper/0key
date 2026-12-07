@@ -15,6 +15,12 @@ import (
 var jsonOutput bool
 
 func Main(version string) {
+	// Allow double-clicking the GUI binary in Windows Explorer instead of showing
+	// Cobra's default "This is a command line tool" mousetrap message.
+	if gui.Supported {
+		cobra.MousetrapHelpText = ""
+	}
+
 	// Strip macOS Finder's -psn_* process serial number argument when launched as a .app bundle.
 	if len(os.Args) > 1 {
 		cleaned := make([]string, 0, len(os.Args))

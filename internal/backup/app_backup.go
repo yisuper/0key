@@ -17,7 +17,13 @@ import (
 	"github.com/agent-0key/agent-0key/internal/store"
 )
 
-const AppBundleFormatVersion = 1
+const (
+	AppBundleFormatVersion          = 1
+	EncryptedAppBundleFormatVersion = 2
+)
+
+// ErrBackupPasswordRequired is returned when importing an encrypted backup without a password.
+var ErrBackupPasswordRequired = errors.New("backup file is encrypted; password is required")
 
 // RestoreScope controls which parts of an AppBundle are restored.
 type RestoreScope string
@@ -44,24 +50,41 @@ func ParseRestoreScope(raw string) (RestoreScope, error) {
 
 // RestoreOptions configures how a backup is restored or imported.
 type RestoreOptions struct {
-	Scope         RestoreScope
-	MapHomeDir    bool
-	TargetOS      string // defaults to runtime.GOOS when empty
-	TargetHomeDir string // defaults to os.UserHomeDir() when empty
+	Scope           RestoreScope
+	MapHomeDir      bool
+	TargetOS        string // defaults to runtime.GOOS when empty
+	TargetHomeDir   string // defaults to os.UserHomeDir() when empty
+	DecryptPassword string // required when importing an encrypted export bundle
 }
 
 // AppBundle is a portable snapshot of 0key's own configuration (data.json
-// and optionally secrets.json).
+// and optionally secrets.json). Local backups store EncryptedSecrets (the
+// verbatim encrypted v2 vault envelope) so plaintext secrets never touch disk.
 type AppBundle struct {
-	FormatVersion int               `json:"format_version"`
-	ExportedAt    time.Time         `json:"exported_at"`
-	OS            string            `json:"os,omitempty"`
-	HomeDir       string            `json:"home_dir,omitempty"`
-	Summary       string            `json:"summary,omitempty"`
-	Reason        string            `json:"reason,omitempty"`
-	IncludeKeys   bool              `json:"include_keys"`
-	Data          store.Data        `json:"data"`
-	Secrets       map[string]string `json:"secrets,omitempty"`
+	FormatVersion    int               `json:"format_version"`
+	ExportedAt       time.Time         `json:"exported_at"`
+	OS               string            `json:"os,omitempty"`
+	HomeDir          string            `json:"home_dir,omitempty"`
+	Summary          string            `json:"summary,omitempty"`
+	Reason           string            `json:"reason,omitempty"`
+	IncludeKeys      bool              `json:"include_keys"`
+	Data             store.Data        `json:"data"`
+	Secrets          map[string]string `json:"secrets,omitempty"`
+	EncryptedSecrets json.RawMessage   `json:"encrypted_secrets,omitempty"`
+}
+
+// EncryptedAppBundle is the password-encrypted export envelope (format_version 2).
+type EncryptedAppBundle struct {
+	FormatVersion int       `json:"format_version"`
+	Encrypted     bool      `json:"encrypted"`
+	ExportedAt    time.Time `json:"exported_at"`
+	OS            string    `json:"os,omitempty"`
+	HomeDir       string    `json:"home_dir,omitempty"`
+	IncludeKeys   bool      `json:"include_keys"`
+	KDF           string    `json:"kdf"`
+	KDFIterations int       `json:"kdf_iterations"`
+	Salt          string    `json:"salt"`
+	Ciphertext    string    `json:"ciphertext"`
 }
 
 // AppBackupEntry summarizes one local app config backup stored in <backupBaseDir>/app-backups/.
@@ -123,8 +146,14 @@ func countDataEntities(d *store.Data) (providers, keys, models, agents int) {
 	return providers, keys, models, agents
 }
 
-// BuildBundle constructs an AppBundle from the current store state.
+// BuildBundle constructs a portable AppBundle from the current store state.
+// For local on-disk snapshots, prefer buildLocalBundle so encrypted vaults never
+// write plaintext secrets to disk.
 func BuildBundle(s *store.Store, reason, summary string, includeKeys bool) (*AppBundle, error) {
+	return buildBundle(s, reason, summary, includeKeys, false)
+}
+
+func buildBundle(s *store.Store, reason, summary string, includeKeys, keepVaultEncrypted bool) (*AppBundle, error) {
 	d, err := s.Load()
 	if err != nil {
 		return nil, err
@@ -141,6 +170,16 @@ func BuildBundle(s *store.Store, reason, summary string, includeKeys bool) (*App
 		Data:          *d,
 	}
 	if includeKeys {
+		if keepVaultEncrypted {
+			rawEnv, isEnc, err := s.ReadRawSecretsEnvelope()
+			if err != nil {
+				return nil, err
+			}
+			if isEnc {
+				bundle.EncryptedSecrets = rawEnv
+				return bundle, nil
+			}
+		}
 		secs, err := s.ExportSecrets()
 		if err != nil {
 			return nil, err
@@ -157,6 +196,40 @@ func (m *AppManager) Export(s *store.Store, includeKeys bool) ([]byte, error) {
 		return nil, err
 	}
 	b, err := json.MarshalIndent(bundle, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
+// ExportEncrypted serializes the current store state and encrypts the entire
+// bundle with exportPassword using PBKDF2-SHA256 + HKDF + AES-256-GCM.
+func (m *AppManager) ExportEncrypted(s *store.Store, includeKeys bool, exportPassword string) ([]byte, error) {
+	bundle, err := BuildBundle(s, "export", "Exported configuration", includeKeys)
+	if err != nil {
+		return nil, err
+	}
+	plainJSON, err := json.Marshal(bundle)
+	if err != nil {
+		return nil, err
+	}
+	blob, err := store.EncryptWithPassword(exportPassword, plainJSON)
+	if err != nil {
+		return nil, err
+	}
+	env := EncryptedAppBundle{
+		FormatVersion: EncryptedAppBundleFormatVersion,
+		Encrypted:     true,
+		ExportedAt:    bundle.ExportedAt,
+		OS:            bundle.OS,
+		HomeDir:       bundle.HomeDir,
+		IncludeKeys:   bundle.IncludeKeys,
+		KDF:           blob.KDF,
+		KDFIterations: blob.KDFIterations,
+		Salt:          blob.Salt,
+		Ciphertext:    blob.Ciphertext,
+	}
+	b, err := json.MarshalIndent(env, "", "  ")
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +259,9 @@ func (m *AppManager) CreateWithSummary(s *store.Store, reason, summary string, i
 	if err := os.MkdirAll(m.Dir, 0o700); err != nil {
 		return nil, err
 	}
-	bundle, err := BuildBundle(s, reason, summary, includeKeys)
+	// Always preserve the encrypted vault envelope for local on-disk snapshots
+	// so plaintext API keys are never written to app-backups/*.json.
+	bundle, err := buildBundle(s, reason, summary, includeKeys, true)
 	if err != nil {
 		return nil, err
 	}
@@ -338,6 +413,31 @@ func (m *AppManager) ImportWithOptions(s *store.Store, raw []byte, opts RestoreO
 	if err != nil {
 		return nil, err
 	}
+
+	// Detect password-encrypted export envelope (format_version 2, encrypted: true).
+	var encProbe struct {
+		Encrypted bool `json:"encrypted"`
+	}
+	if json.Unmarshal(raw, &encProbe) == nil && encProbe.Encrypted {
+		if opts.DecryptPassword == "" {
+			return nil, ErrBackupPasswordRequired
+		}
+		var encEnv EncryptedAppBundle
+		if err := json.Unmarshal(raw, &encEnv); err != nil {
+			return nil, fmt.Errorf("invalid encrypted backup file: %w", err)
+		}
+		plain, err := store.DecryptWithPassword(opts.DecryptPassword, &store.EncryptedBlob{
+			KDF:           encEnv.KDF,
+			KDFIterations: encEnv.KDFIterations,
+			Salt:          encEnv.Salt,
+			Ciphertext:    encEnv.Ciphertext,
+		})
+		if err != nil {
+			return nil, err
+		}
+		raw = plain
+	}
+
 	var bundle AppBundle
 	if err := json.Unmarshal(raw, &bundle); err != nil {
 		return nil, fmt.Errorf("invalid backup file: %w", err)
@@ -353,6 +453,17 @@ func (m *AppManager) ImportWithOptions(s *store.Store, raw []byte, opts RestoreO
 	}
 	// Take a safety snapshot before overwriting current state.
 	_, _ = m.CreateWithSummary(s, "pre-restore", "Before restore", true, 0)
+
+	// Resolve bundle secrets for selective scopes when stored as encrypted vault envelope.
+	resolveBundleSecrets := func() (map[string]string, error) {
+		if bundle.Secrets != nil {
+			return bundle.Secrets, nil
+		}
+		if len(bundle.EncryptedSecrets) > 0 {
+			return s.DecryptRawSecretsEnvelope(bundle.EncryptedSecrets)
+		}
+		return nil, nil
+	}
 
 	if opts.MapHomeDir && (scope == RestoreScopeAll || scope == RestoreScopeAgents) {
 		targetOS := opts.TargetOS
@@ -377,7 +488,11 @@ func (m *AppManager) ImportWithOptions(s *store.Store, raw []byte, opts RestoreO
 		if err := s.SaveWithoutHook(cur); err != nil {
 			return nil, fmt.Errorf("restore providers to data.json: %w", err)
 		}
-		if bundle.IncludeKeys && bundle.Secrets != nil {
+		if bundle.IncludeKeys && (bundle.Secrets != nil || len(bundle.EncryptedSecrets) > 0) {
+			bundleSecs, err := resolveBundleSecrets()
+			if err != nil {
+				return nil, fmt.Errorf("decrypt backup provider secrets: %w", err)
+			}
 			curSecrets, err := s.ExportSecrets()
 			if err != nil {
 				return nil, fmt.Errorf("load current secrets.json: %w", err)
@@ -391,7 +506,7 @@ func (m *AppManager) ImportWithOptions(s *store.Store, raw []byte, opts RestoreO
 				}
 			}
 			newKeyRefs := collectProviderSecretRefs(bundle.Data.Providers)
-			for ref, val := range bundle.Secrets {
+			for ref, val := range bundleSecs {
 				if newKeyRefs[ref] || strings.HasPrefix(ref, "key:") {
 					curSecrets[ref] = val
 				}
@@ -413,7 +528,11 @@ func (m *AppManager) ImportWithOptions(s *store.Store, raw []byte, opts RestoreO
 		if err := s.SaveWithoutHook(cur); err != nil {
 			return nil, fmt.Errorf("restore agents to data.json: %w", err)
 		}
-		if bundle.IncludeKeys && bundle.Secrets != nil {
+		if bundle.IncludeKeys && (bundle.Secrets != nil || len(bundle.EncryptedSecrets) > 0) {
+			bundleSecs, err := resolveBundleSecrets()
+			if err != nil {
+				return nil, fmt.Errorf("decrypt backup agent secrets: %w", err)
+			}
 			curSecrets, err := s.ExportSecrets()
 			if err != nil {
 				return nil, fmt.Errorf("load current secrets.json: %w", err)
@@ -422,7 +541,7 @@ func (m *AppManager) ImportWithOptions(s *store.Store, raw []byte, opts RestoreO
 				delete(curSecrets, ref)
 			}
 			newAgentRefs := collectAgentSecretRefs(restoredAgents)
-			for ref, val := range bundle.Secrets {
+			for ref, val := range bundleSecs {
 				if newAgentRefs[ref] {
 					curSecrets[ref] = val
 				}
@@ -435,9 +554,15 @@ func (m *AppManager) ImportWithOptions(s *store.Store, raw []byte, opts RestoreO
 		if err := s.SaveWithoutHook(&bundle.Data); err != nil {
 			return nil, fmt.Errorf("restore data.json: %w", err)
 		}
-		if bundle.IncludeKeys && bundle.Secrets != nil {
-			if err := s.ReplaceSecrets(bundle.Secrets); err != nil {
-				return nil, fmt.Errorf("restore secrets.json: %w", err)
+		if bundle.IncludeKeys {
+			if len(bundle.EncryptedSecrets) > 0 {
+				if err := s.RestoreRawSecretsEnvelope(bundle.EncryptedSecrets); err != nil {
+					return nil, fmt.Errorf("restore encrypted secrets.json: %w", err)
+				}
+			} else if bundle.Secrets != nil {
+				if err := s.ReplaceSecrets(bundle.Secrets); err != nil {
+					return nil, fmt.Errorf("restore secrets.json: %w", err)
+				}
 			}
 		}
 	}

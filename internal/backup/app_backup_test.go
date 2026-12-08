@@ -2,9 +2,11 @@ package backup
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -417,3 +419,102 @@ func TestAgentBackupDeleteAndPrunePreservesOldest(t *testing.T) {
 		t.Fatalf("expected 0 remaining after DeleteAll, got %d", len(after))
 	}
 }
+
+func TestEncryptedLocalBackupAndPasswordExport(t *testing.T) {
+	dir := t.TempDir()
+	st := &store.Store{Dir: dir, BackupDir: dir}
+
+	const masterPW = "vault-master-pass-123"
+	const secretVal = "sk-super-secret-live-key-9876543210"
+	if err := st.SetupVault(masterPW); err != nil {
+		t.Fatal(err)
+	}
+	d, err := st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.AddProvider("acme", "https://api.acme.test"); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := d.AddKey("acme", "prod", "default", secretVal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSecret(ref, secretVal); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveWithoutHook(d); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewAppManager(st.BackupBaseDir())
+
+	// 1. Local on-disk backup MUST NOT contain plaintext API key.
+	entry, err := mgr.CreateWithSummary(st, "manual", "Manual backup", true, 10)
+	if err != nil {
+		t.Fatalf("CreateWithSummary: %v", err)
+	}
+	bakRaw, err := os.ReadFile(filepath.Join(mgr.Dir, entry.ID+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(bakRaw), secretVal) {
+		t.Fatalf("local backup file leaked plaintext API key!")
+	}
+	if !strings.Contains(string(bakRaw), `"encrypted_secrets"`) {
+		t.Fatalf("expected encrypted_secrets envelope in local backup")
+	}
+
+	// Mutate secret, then restore local backup -> original secret recovered.
+	if err := st.SetSecret(ref, "sk-mutated-value"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Restore(st, entry.ID); err != nil {
+		t.Fatalf("Restore local encrypted backup: %v", err)
+	}
+	got, err := st.GetSecret(ref)
+	if err != nil || got != secretVal {
+		t.Fatalf("expected restored secret %q, got %q err=%v", secretVal, got, err)
+	}
+
+	// 2. Password-encrypted export MUST NOT contain plaintext API key or export password.
+	const exportPW = "export-bundle-pass-456"
+	encBytes, err := mgr.ExportEncrypted(st, true, exportPW)
+	if err != nil {
+		t.Fatalf("ExportEncrypted: %v", err)
+	}
+	if strings.Contains(string(encBytes), secretVal) || strings.Contains(string(encBytes), exportPW) {
+		t.Fatalf("encrypted export leaked plaintext!")
+	}
+
+	// Importing into a fresh vault with a DIFFERENT master password:
+	dir2 := t.TempDir()
+	st2 := &store.Store{Dir: dir2, BackupDir: dir2}
+	if err := st2.SetupVault("other-machine-master-pw"); err != nil {
+		t.Fatal(err)
+	}
+	mgr2 := NewAppManager(st2.BackupBaseDir())
+
+	if _, err := mgr2.ImportWithOptions(st2, encBytes, RestoreOptions{Scope: RestoreScopeAll}); !errors.Is(err, ErrBackupPasswordRequired) {
+		t.Fatalf("expected ErrBackupPasswordRequired, got %v", err)
+	}
+	if _, err := mgr2.ImportWithOptions(st2, encBytes, RestoreOptions{Scope: RestoreScopeAll, DecryptPassword: "wrong-export-pw"}); !errors.Is(err, store.ErrInvalidMasterPassword) {
+		t.Fatalf("expected ErrInvalidMasterPassword, got %v", err)
+	}
+	if _, err := mgr2.ImportWithOptions(st2, encBytes, RestoreOptions{Scope: RestoreScopeAll, DecryptPassword: exportPW}); err != nil {
+		t.Fatalf("ImportWithOptions encrypted: %v", err)
+	}
+	got2, err := st2.GetSecret(ref)
+	if err != nil || got2 != secretVal {
+		t.Fatalf("expected decrypted imported secret %q, got %q err=%v", secretVal, got2, err)
+	}
+	// Verify target machine's secrets.json is still encrypted (no plaintext on disk).
+	rawSec2, err := os.ReadFile(filepath.Join(dir2, "secrets.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawSec2), secretVal) {
+		t.Fatalf("target secrets.json leaked plaintext!")
+	}
+}
+

@@ -25,6 +25,7 @@ const (
 	vaultStretchedKeyInfo = "0key-vault-stretched-key-v1"
 	vaultProtectedKeyAAD  = "0key:protected-key:v1"
 	vaultEntryAADPrefix   = "0key:secret:v1:"
+	backupExportAAD       = "0key:backup-export:v1"
 )
 
 var (
@@ -375,4 +376,148 @@ func (s *Store) getVaultKeyCopy() ([]byte, error) {
 	out := make([]byte, len(s.vaultKey))
 	copy(out, s.vaultKey)
 	return out, nil
+}
+
+// VerifyMasterPassword checks password against the vault's protected key
+// without mutating unlock state. Returns nil when the vault is uninitialized.
+func (s *Store) VerifyMasterPassword(password string) error {
+	env, _, err := s.readSecretsEnvelope()
+	if err != nil {
+		return err
+	}
+	if env == nil {
+		return nil
+	}
+	salt, err := base64.StdEncoding.DecodeString(env.Salt)
+	if err != nil || len(salt) == 0 {
+		return fmt.Errorf("corrupt vault salt")
+	}
+	stretched, err := deriveStretchedMasterKey(password, salt, env.KDFIterations)
+	if err != nil {
+		return err
+	}
+	defer zeroBytes(stretched)
+
+	vaultKey, err := aesGCMDecrypt(stretched, env.ProtectedKey, []byte(vaultProtectedKeyAAD))
+	if err != nil || len(vaultKey) != vaultKeyLen {
+		return ErrInvalidMasterPassword
+	}
+	zeroBytes(vaultKey)
+	return nil
+}
+
+// ReadRawSecretsEnvelope returns the verbatim encrypted v2 secrets.json bytes
+// when the vault is encrypted, so local backups never write plaintext secrets to disk.
+func (s *Store) ReadRawSecretsEnvelope() (json.RawMessage, bool, error) {
+	env, _, err := s.readSecretsEnvelope()
+	if err != nil || env == nil {
+		return nil, false, err
+	}
+	b, err := json.Marshal(env)
+	if err != nil {
+		return nil, false, err
+	}
+	return json.RawMessage(b), true, nil
+}
+
+// DecryptRawSecretsEnvelope decrypts a v2 encrypted secrets envelope in memory
+// using the currently unlocked vault key.
+func (s *Store) DecryptRawSecretsEnvelope(raw json.RawMessage) (map[string]string, error) {
+	var env encryptedSecretsFile
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, fmt.Errorf("invalid encrypted secrets envelope: %w", err)
+	}
+	if env.Version < vaultFormatVersion || env.ProtectedKey == "" {
+		return nil, fmt.Errorf("not a valid v2 encrypted secrets envelope")
+	}
+	key, err := s.getVaultKeyCopy()
+	if err != nil {
+		return nil, err
+	}
+	defer zeroBytes(key)
+
+	out := make(map[string]string, len(env.Entries))
+	for ref, ct := range env.Entries {
+		plain, err := aesGCMDecrypt(key, ct, []byte(vaultEntryAADPrefix+ref))
+		if err != nil {
+			return nil, fmt.Errorf("decrypt backup secret %q: %w", ref, err)
+		}
+		out[ref] = string(plain)
+	}
+	return out, nil
+}
+
+// RestoreRawSecretsEnvelope writes a validated v2 encrypted secrets envelope
+// directly to secrets.json without touching plaintext.
+func (s *Store) RestoreRawSecretsEnvelope(raw json.RawMessage) error {
+	var env encryptedSecretsFile
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return fmt.Errorf("invalid encrypted secrets envelope: %w", err)
+	}
+	if env.Version < vaultFormatVersion || env.ProtectedKey == "" {
+		return fmt.Errorf("not a valid v2 encrypted secrets envelope")
+	}
+	return writeJSON(s.secretsPath(), &env, 0o600)
+}
+
+// EncryptedBlob is a password-encrypted container using PBKDF2-SHA256 + HKDF + AES-256-GCM.
+type EncryptedBlob struct {
+	KDF           string `json:"kdf"`
+	KDFIterations int    `json:"kdf_iterations"`
+	Salt          string `json:"salt"`
+	Ciphertext    string `json:"ciphertext"`
+}
+
+// EncryptWithPassword encrypts plaintext using a fresh random salt and nonce
+// derived from password (never stored).
+func EncryptWithPassword(password string, plaintext []byte) (*EncryptedBlob, error) {
+	return encryptWithPasswordIters(password, plaintext, vaultDefaultIters)
+}
+
+func encryptWithPasswordIters(password string, plaintext []byte, iterations int) (*EncryptedBlob, error) {
+	if len(password) < vaultMinPasswordLen {
+		return nil, fmt.Errorf("password must be at least %d characters", vaultMinPasswordLen)
+	}
+	salt := make([]byte, vaultSaltLen)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, err
+	}
+	key, err := deriveStretchedMasterKey(password, salt, iterations)
+	if err != nil {
+		return nil, err
+	}
+	defer zeroBytes(key)
+
+	ct, err := aesGCMEncrypt(key, plaintext, []byte(backupExportAAD))
+	if err != nil {
+		return nil, err
+	}
+	return &EncryptedBlob{
+		KDF:           vaultKDFName,
+		KDFIterations: iterations,
+		Salt:          base64.StdEncoding.EncodeToString(salt),
+		Ciphertext:    ct,
+	}, nil
+}
+
+// DecryptWithPassword decrypts an EncryptedBlob using password.
+func DecryptWithPassword(password string, blob *EncryptedBlob) ([]byte, error) {
+	if blob == nil || blob.Salt == "" || blob.Ciphertext == "" {
+		return nil, fmt.Errorf("invalid encrypted backup payload")
+	}
+	salt, err := base64.StdEncoding.DecodeString(blob.Salt)
+	if err != nil || len(salt) == 0 {
+		return nil, fmt.Errorf("corrupt backup salt")
+	}
+	key, err := deriveStretchedMasterKey(password, salt, blob.KDFIterations)
+	if err != nil {
+		return nil, err
+	}
+	defer zeroBytes(key)
+
+	plain, err := aesGCMDecrypt(key, blob.Ciphertext, []byte(backupExportAAD))
+	if err != nil {
+		return nil, ErrInvalidMasterPassword
+	}
+	return plain, nil
 }

@@ -174,6 +174,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /0key/api/extension/install-host", s.handleExtensionInstallHost)
 	mux.HandleFunc("POST /0key/api/extension/uninstall-host", s.handleExtensionUninstallHost)
 	mux.HandleFunc("POST /0key/api/extension/notify", s.handleExtensionNotify)
+	mux.HandleFunc("OPTIONS /0key/api/extension/bridge/{action}", s.handleExtensionBridgeCORS)
+	mux.HandleFunc("POST /0key/api/extension/bridge/ping", s.handleExtensionBridgePing)
+	mux.HandleFunc("POST /0key/api/extension/bridge/import", s.handleExtensionBridgeImport)
+	mux.HandleFunc("POST /0key/api/extension/bridge/import-batch", s.handleExtensionBridgeImportBatch)
 	mux.HandleFunc("POST /0key/api/app/hide", s.handleAppHide)
 	mux.HandleFunc("POST /0key/api/app/quit", s.handleAppQuit)
 

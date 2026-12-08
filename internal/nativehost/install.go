@@ -346,6 +346,29 @@ func Uninstall(browsers []string) ([]string, error) {
 	return removed, nil
 }
 
+// IsOriginAllowed reports whether origin (e.g. "chrome-extension://<id>" or
+// "chrome-extension://<id>/") is registered in any installed Native Messaging manifest.
+func IsOriginAllowed(origin string) bool {
+	clean := strings.TrimSpace(strings.ToLower(origin))
+	if !strings.HasPrefix(clean, "chrome-extension://") {
+		return false
+	}
+	if !strings.HasSuffix(clean, "/") {
+		clean += "/"
+	}
+	for _, st := range Status() {
+		if !st.Installed {
+			continue
+		}
+		for _, allowed := range st.AllowedOrigins {
+			if strings.EqualFold(strings.TrimSpace(allowed), clean) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Status inspects all supported browsers on this OS for installed Native Messaging manifests.
 func Status() []BrowserStatus {
 	browsers := SupportedBrowsers()

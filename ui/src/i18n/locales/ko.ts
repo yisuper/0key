@@ -385,4 +385,7 @@ export const ko: Messages = {
   'backup.scopeAgentsHint': '현재 구성에 존재하지 않는 공급자, 키 또는 모델 참조는 자동으로 제거됩니다.',
   'backup.importedProviders': '공급자 구성 복원됨 ({providers}개)',
   'backup.importedAgents': '에이전트 구성 복원됨 ({agents}개)',
+  'backup.crossOsWarning': '이 백업은 {sourceOS}에서 생성되었습니다(현재 OS: {targetOS}). 에이전트 구성 경로가 현재 시스템과 일치하지 않을 수 있습니다.',
+  'backup.mapHomeDir': '홈 디렉터리를 현재 OS로 매핑 ({sourceHome} → {targetHome})',
+  'backup.mapHomeDirGeneric': '에이전트 구성 경로의 홈 디렉터리를 현재 OS로 매핑',
 }

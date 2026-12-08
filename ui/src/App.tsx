@@ -20,6 +20,7 @@ import {
   APIError,
   type ActivityEntry,
   type AgentItem,
+  type AppBackupEntry,
   type BackupsOverview,
   type BackupSettings,
   type DoctorIssue,
@@ -4164,13 +4165,16 @@ function BackupPage({
   const [busy, setBusy] = useState(false)
   const [showBrowse, setShowBrowse] = useState(false)
   const [restoreScope, setRestoreScope] = useState<RestoreScope>('all')
+  const [mapHomeDir, setMapHomeDir] = useState(false)
   const [confirmAction, setConfirmAction] = useState<{
     title: string
     message: string
     confirmLabel: string
     danger?: boolean
     showScope?: boolean
-    run: (scope: RestoreScope) => Promise<void>
+    sourceOS?: string
+    sourceHomeDir?: string
+    run: (scope: RestoreScope, mapHome: boolean) => Promise<void>
   } | null>(null)
   const importRef = useRef<HTMLInputElement | null>(null)
 
@@ -4220,18 +4224,34 @@ function BackupPage({
     }
   }
 
-  const doImportFile = (file: File) => {
+  const doImportFile = async (file: File) => {
+    let text = ''
+    let sourceOS: string | undefined
+    let sourceHomeDir: string | undefined
+    try {
+      text = await file.text()
+      const parsed = JSON.parse(text) as { os?: unknown; home_dir?: unknown }
+      if (typeof parsed?.os === 'string' && parsed.os.trim()) sourceOS = parsed.os.trim()
+      if (typeof parsed?.home_dir === 'string' && parsed.home_dir.trim()) sourceHomeDir = parsed.home_dir.trim()
+    } catch {
+      // Let the backend validate and return a clear error if invalid JSON.
+    }
+    const currentOS = overview?.current_os
+    const crossOS = Boolean(sourceOS && currentOS && sourceOS !== currentOS)
     setRestoreScope('all')
+    setMapHomeDir(crossOS)
     setConfirmAction({
       title: t('backup.importTitle'),
       message: t('backup.importConfirm', { name: file.name }),
       confirmLabel: t('common.restore'),
       showScope: true,
-      run: async (scope) => {
+      sourceOS,
+      sourceHomeDir,
+      run: async (scope, mapHome) => {
         setBusy(true)
         try {
-          const text = await file.text()
-          const res = await api.importAppBackup(text, { scope })
+          const payload = text || (await file.text())
+          const res = await api.importAppBackup(payload, { scope, map_home_dir: mapHome })
           if (scope === 'providers') {
             onNotify(t('backup.importedProviders', { providers: res.providers }))
           } else if (scope === 'agents') {
@@ -4262,18 +4282,23 @@ function BackupPage({
     }
   }
 
-  const doRestoreAppBackup = (id: string) => {
+  const doRestoreAppBackup = (b: AppBackupEntry) => {
+    const currentOS = overview?.current_os
+    const crossOS = Boolean(b.os && currentOS && b.os !== currentOS)
     setRestoreScope('all')
+    setMapHomeDir(crossOS)
     setConfirmAction({
       title: t('backup.restoreTitle'),
       message: t('backup.restoreConfirm'),
       confirmLabel: t('common.restore'),
       showScope: true,
-      run: async (scope) => {
+      sourceOS: b.os,
+      sourceHomeDir: b.home_dir,
+      run: async (scope, mapHome) => {
         setBusy(true)
         try {
-          await api.restoreAppBackup(id, { scope })
-          onNotify(t('backup.restored', { id }))
+          await api.restoreAppBackup(b.id, { scope, map_home_dir: mapHome })
+          onNotify(t('backup.restored', { id: b.id }))
           await load()
           onRefreshAll()
         } catch (e) {
@@ -4483,7 +4508,8 @@ function BackupPage({
                   <div className="row-main">
                     <div className="row-title">{formatAppBackupSummary(b.summary, t)}</div>
                     <div className="row-sub">
-                      {new Date(b.timestamp).toLocaleString()} · {b.providers} {t('nav.providers')} · {b.keys} {t('backup.keysUnit')} · {b.models} {t('key.models')} · {b.agents} {t('nav.agents')}
+                      {new Date(b.timestamp).toLocaleString()}
+                      {b.os ? ` · ${formatOSName(b.os)}` : ''} · {b.providers} {t('nav.providers')} · {b.keys} {t('backup.keysUnit')} · {b.models} {t('key.models')} · {b.agents} {t('nav.agents')}
                     </div>
                   </div>
                   <div className="row-actions">
@@ -4491,7 +4517,7 @@ function BackupPage({
                       type="button"
                       className="btn"
                       disabled={busy}
-                      onClick={() => doRestoreAppBackup(b.id)}
+                      onClick={() => doRestoreAppBackup(b)}
                     >
                       {t('common.restore')}
                     </button>
@@ -4547,6 +4573,45 @@ function BackupPage({
                 )}
               </div>
             )}
+            {confirmAction.showScope &&
+              restoreScope !== 'providers' &&
+              confirmAction.sourceOS &&
+              overview?.current_os &&
+              confirmAction.sourceOS !== overview.current_os && (
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    background: 'var(--bg-subtle, rgba(245, 158, 11, 0.1))',
+                    border: '1px solid var(--border)',
+                  }}
+                >
+                  <div style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--fg)' }}>
+                    {t('backup.crossOsWarning', {
+                      sourceOS: formatOSName(confirmAction.sourceOS),
+                      targetOS: formatOSName(overview.current_os),
+                    })}
+                  </div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={mapHomeDir}
+                      onChange={(e) => setMapHomeDir(e.target.checked)}
+                    />
+                    <span>
+                      {confirmAction.sourceHomeDir && (overview.current_home_dir || homeDir)
+                        ? t('backup.mapHomeDir', {
+                            sourceHome: confirmAction.sourceHomeDir,
+                            targetHome: overview.current_home_dir || homeDir || '',
+                          })
+                        : t('backup.mapHomeDirGeneric')}
+                    </span>
+                  </label>
+                </div>
+              )}
             <div className="modal-footer">
               <button type="button" className="btn" disabled={busy} onClick={() => setConfirmAction(null)}>
                 {t('common.cancel')}
@@ -4558,8 +4623,16 @@ function BackupPage({
                 onClick={async () => {
                   const fn = confirmAction.run
                   const selectedScope = restoreScope
+                  const shouldMapHome =
+                    selectedScope !== 'providers' &&
+                    Boolean(
+                      confirmAction.sourceOS &&
+                        overview?.current_os &&
+                        confirmAction.sourceOS !== overview.current_os &&
+                        mapHomeDir,
+                    )
                   setConfirmAction(null)
-                  await fn(selectedScope)
+                  await fn(selectedScope, shouldMapHome)
                 }}
               >
                 {confirmAction.confirmLabel}
@@ -4570,6 +4643,15 @@ function BackupPage({
       )}
     </div>
   )
+}
+
+function formatOSName(os?: string): string {
+  switch ((os || '').toLowerCase()) {
+    case 'darwin': return 'macOS'
+    case 'windows': return 'Windows'
+    case 'linux': return 'Linux'
+    default: return os || ''
+  }
 }
 
 function formatAppBackupSummaryPart(part: string, t: TranslateFn): string {

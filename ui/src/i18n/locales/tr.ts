@@ -385,4 +385,7 @@ export const tr: Messages = {
   'backup.scopeAgentsHint': 'Mevcut yapılandırmanızda bulunmayan sağlayıcı, anahtar veya model referansları kaldırılacaktır.',
   'backup.importedProviders': 'Sağlayıcılar geri yüklendi ({providers})',
   'backup.importedAgents': 'Ajanlar geri yüklendi ({agents})',
+  'backup.crossOsWarning': 'Bu yedek {sourceOS} üzerinde oluşturuldu (mevcut işletim sistemi: {targetOS}). Ajan yapılandırma yolları bu sistemle uyuşmayabilir.',
+  'backup.mapHomeDir': 'Ana dizini mevcut sisteme eşle ({sourceHome} → {targetHome})',
+  'backup.mapHomeDirGeneric': 'Ajan yapılandırma yollarındaki ana dizini mevcut sisteme eşle',
 }

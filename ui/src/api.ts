@@ -117,6 +117,8 @@ export type RestoreScope = 'all' | 'providers' | 'agents'
 export interface AppBackupEntry {
   id: string
   timestamp: string
+  os?: string
+  home_dir?: string
   summary: string
   providers: number
   keys: number
@@ -133,6 +135,8 @@ export interface BackupsOverview {
   app_backups: AppBackupEntry[]
   agent_backups: HistoryEntry[]
   allow_key_access: boolean
+  current_os?: string
+  current_home_dir?: string
 }
 
 export interface StatusResponse {
@@ -321,10 +325,13 @@ export const api = {
     req<{ settings: BackupSettings }>('/0key/api/backups/settings', { method: 'PATCH', body: JSON.stringify(body) }),
   createAppBackup: (includeKeys = true) =>
     req<AppBackupEntry>('/0key/api/backups/app', { method: 'POST', body: JSON.stringify({ include_keys: includeKeys }) }),
-  restoreAppBackup: (id: string, opts?: { scope?: RestoreScope }) =>
+  restoreAppBackup: (id: string, opts?: { scope?: RestoreScope; map_home_dir?: boolean }) =>
     req<AppBackupEntry>(`/0key/api/backups/app/${encodeURIComponent(id)}/restore`, {
       method: 'POST',
-      body: JSON.stringify({ scope: opts?.scope || 'all' }),
+      body: JSON.stringify({
+        scope: opts?.scope || 'all',
+        map_home_dir: Boolean(opts?.map_home_dir),
+      }),
     }),
   deleteAppBackup: (id: string) =>
     req<{ deleted: boolean }>(`/0key/api/backups/app/${encodeURIComponent(id)}`, { method: 'DELETE' }),
@@ -345,9 +352,10 @@ export const api = {
     const m = /filename="([^"]+)"/.exec(cd)
     return { filename: m?.[1] || '0key-backup.json', text }
   },
-  importAppBackup: (rawJSON: string, opts?: { scope?: RestoreScope }) => {
+  importAppBackup: (rawJSON: string, opts?: { scope?: RestoreScope; map_home_dir?: boolean }) => {
     const p = new URLSearchParams()
     if (opts?.scope && opts.scope !== 'all') p.set('scope', opts.scope)
+    if (opts?.map_home_dir) p.set('map_home_dir', '1')
     const qs = p.toString()
     return req<{ restored: boolean; scope?: RestoreScope; providers: number; agents: number; include_keys: boolean }>(
       `/0key/api/backups/app/import${qs ? `?${qs}` : ''}`,

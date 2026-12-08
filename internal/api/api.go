@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -2384,6 +2385,8 @@ func (s *Server) handleGetBackups(w http.ResponseWriter, r *http.Request) {
 		"app_backups":       appEntries,
 		"agent_backups":     agentEntries,
 		"allow_key_access":  s.allowKeyAccess,
+		"current_os":        runtime.GOOS,
+		"current_home_dir":  homeDir,
 	})
 }
 
@@ -2477,7 +2480,8 @@ func (s *Server) handleRestoreAppBackup(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var body struct {
-		Scope string `json:"scope"`
+		Scope      string `json:"scope"`
+		MapHomeDir bool   `json:"map_home_dir"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 		writeErr(w, http.StatusBadRequest, err)
@@ -2491,7 +2495,10 @@ func (s *Server) handleRestoreAppBackup(w http.ResponseWriter, r *http.Request) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	mgr := backup.NewAppManager(s.store.BackupBaseDir())
-	entry, err := mgr.RestoreWithOptions(s.store, id, backup.RestoreOptions{Scope: scope})
+	entry, err := mgr.RestoreWithOptions(s.store, id, backup.RestoreOptions{
+		Scope:      scope,
+		MapHomeDir: body.MapHomeDir,
+	})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -2540,6 +2547,8 @@ func (s *Server) handleImportAppBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	mapHomeParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("map_home_dir")))
+	mapHomeDir := mapHomeParam == "1" || mapHomeParam == "true"
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 20<<20))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -2557,7 +2566,10 @@ func (s *Server) handleImportAppBackup(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	mgr := backup.NewAppManager(s.store.BackupBaseDir())
-	bundle, err := mgr.ImportWithOptions(s.store, raw, backup.RestoreOptions{Scope: scope})
+	bundle, err := mgr.ImportWithOptions(s.store, raw, backup.RestoreOptions{
+		Scope:      scope,
+		MapHomeDir: mapHomeDir,
+	})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return

@@ -385,4 +385,7 @@ export const de: Messages = {
   'backup.scopeAgentsHint': 'Verweise auf Anbieter, Schlüssel oder Modelle, die in der aktuellen Konfiguration fehlen, werden entfernt.',
   'backup.importedProviders': 'Anbieter wiederhergestellt ({providers})',
   'backup.importedAgents': 'Agents wiederhergestellt ({agents})',
+  'backup.crossOsWarning': 'Dieses Backup wurde unter {sourceOS} erstellt (aktuelles System: {targetOS}). Agent-Konfigurationspfade passen möglicherweise nicht zu diesem System.',
+  'backup.mapHomeDir': 'Home-Verzeichnis auf aktuelles System abbilden ({sourceHome} → {targetHome})',
+  'backup.mapHomeDirGeneric': 'Home-Verzeichnis in Agent-Konfigurationspfaden auf aktuelles System abbilden',
 }

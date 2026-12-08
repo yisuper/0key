@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -43,7 +44,10 @@ func ParseRestoreScope(raw string) (RestoreScope, error) {
 
 // RestoreOptions configures how a backup is restored or imported.
 type RestoreOptions struct {
-	Scope RestoreScope
+	Scope         RestoreScope
+	MapHomeDir    bool
+	TargetOS      string // defaults to runtime.GOOS when empty
+	TargetHomeDir string // defaults to os.UserHomeDir() when empty
 }
 
 // AppBundle is a portable snapshot of 0key's own configuration (data.json
@@ -51,6 +55,8 @@ type RestoreOptions struct {
 type AppBundle struct {
 	FormatVersion int               `json:"format_version"`
 	ExportedAt    time.Time         `json:"exported_at"`
+	OS            string            `json:"os,omitempty"`
+	HomeDir       string            `json:"home_dir,omitempty"`
 	Summary       string            `json:"summary,omitempty"`
 	Reason        string            `json:"reason,omitempty"`
 	IncludeKeys   bool              `json:"include_keys"`
@@ -62,6 +68,8 @@ type AppBundle struct {
 type AppBackupEntry struct {
 	ID          string    `json:"id"`
 	Timestamp   time.Time `json:"timestamp"`
+	OS          string    `json:"os,omitempty"`
+	HomeDir     string    `json:"home_dir,omitempty"`
 	Summary     string    `json:"summary"`
 	Providers   int       `json:"providers"`
 	Keys        int       `json:"keys"`
@@ -121,9 +129,12 @@ func BuildBundle(s *store.Store, reason, summary string, includeKeys bool) (*App
 	if err != nil {
 		return nil, err
 	}
+	homeDir, _ := os.UserHomeDir()
 	bundle := &AppBundle{
 		FormatVersion: AppBundleFormatVersion,
 		ExportedAt:    time.Now().UTC(),
+		OS:            runtime.GOOS,
+		HomeDir:       homeDir,
 		Reason:        reason,
 		Summary:       summary,
 		IncludeKeys:   includeKeys,
@@ -194,6 +205,8 @@ func (m *AppManager) CreateWithSummary(s *store.Store, reason, summary string, i
 	return &AppBackupEntry{
 		ID:          id,
 		Timestamp:   bundle.ExportedAt,
+		OS:          bundle.OS,
+		HomeDir:     bundle.HomeDir,
 		Summary:     bundle.Summary,
 		Providers:   provs,
 		Keys:        keys,
@@ -248,6 +261,8 @@ func (m *AppManager) List() ([]AppBackupEntry, error) {
 		out = append(out, AppBackupEntry{
 			ID:          id,
 			Timestamp:   ts,
+			OS:          bundle.OS,
+			HomeDir:     bundle.HomeDir,
 			Summary:     summary,
 			Providers:   provs,
 			Keys:        keys,
@@ -299,6 +314,8 @@ func (m *AppManager) RestoreWithOptions(s *store.Store, id string, opts RestoreO
 	return &AppBackupEntry{
 		ID:          id,
 		Timestamp:   bundle.ExportedAt,
+		OS:          bundle.OS,
+		HomeDir:     bundle.HomeDir,
 		Summary:     summary,
 		Providers:   provs,
 		Keys:        keys,
@@ -336,6 +353,18 @@ func (m *AppManager) ImportWithOptions(s *store.Store, raw []byte, opts RestoreO
 	}
 	// Take a safety snapshot before overwriting current state.
 	_, _ = m.CreateWithSummary(s, "pre-restore", "Before restore", true, 0)
+
+	if opts.MapHomeDir && (scope == RestoreScopeAll || scope == RestoreScopeAgents) {
+		targetOS := opts.TargetOS
+		if targetOS == "" {
+			targetOS = runtime.GOOS
+		}
+		targetHome := opts.TargetHomeDir
+		if targetHome == "" {
+			targetHome, _ = os.UserHomeDir()
+		}
+		bundle.Data.Agents = RemapAgentConfigPaths(bundle.Data.Agents, bundle.OS, bundle.HomeDir, targetOS, targetHome)
+	}
 
 	switch scope {
 	case RestoreScopeProviders:
@@ -506,6 +535,134 @@ func pruneAgentsModelRefs(agents []store.AgentConfig, providers []store.Provider
 		out[i] = a
 	}
 	return out
+}
+
+// RemapAgentConfigPaths rewrites each agent's ConfigPath from the backup's
+// source home directory to dstHome using dstOS path separators.
+func RemapAgentConfigPaths(agents []store.AgentConfig, srcOS, srcHome, dstOS, dstHome string) []store.AgentConfig {
+	if dstHome == "" || len(agents) == 0 {
+		return agents
+	}
+	out := make([]store.AgentConfig, len(agents))
+	for i, a := range agents {
+		if a.ConfigPath != "" {
+			a.ConfigPath = RemapHomePath(a.ConfigPath, srcOS, srcHome, dstOS, dstHome)
+		}
+		out[i] = a
+	}
+	return out
+}
+
+// RemapHomePath maps path from srcHome (or a standard home prefix for srcOS)
+// onto dstHome using dstOS path separators. Paths outside the home directory
+// are returned unchanged.
+func RemapHomePath(path, srcOS, srcHome, dstOS, dstHome string) string {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" || strings.TrimSpace(dstHome) == "" {
+		return path
+	}
+	normPath := strings.ReplaceAll(trimmed, "\\", "/")
+	rel, matched := extractHomeRelPath(normPath, srcOS, srcHome)
+	if !matched {
+		return path
+	}
+
+	sep := "/"
+	if dstOS == "windows" {
+		sep = "\\"
+	}
+	cleanDst := strings.TrimRight(strings.TrimSpace(dstHome), "/\\")
+	if dstOS == "windows" {
+		cleanDst = strings.ReplaceAll(cleanDst, "/", "\\")
+	} else {
+		cleanDst = strings.ReplaceAll(cleanDst, "\\", "/")
+	}
+	if rel == "" {
+		return cleanDst
+	}
+	var parts []string
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == "" || seg == "." {
+			continue
+		}
+		parts = append(parts, seg)
+	}
+	if len(parts) == 0 {
+		return cleanDst
+	}
+	return cleanDst + sep + strings.Join(parts, sep)
+}
+
+func extractHomeRelPath(normPath, srcOS, srcHome string) (string, bool) {
+	if normPath == "~" {
+		return "", true
+	}
+	if strings.HasPrefix(normPath, "~/") {
+		return normPath[2:], true
+	}
+	if strings.TrimSpace(srcHome) != "" {
+		normSrc := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(srcHome), "\\", "/"), "/")
+		if normSrc != "" {
+			caseInsensitive := srcOS == "windows" || (len(normSrc) >= 2 && normSrc[1] == ':')
+			if caseInsensitive {
+				if strings.EqualFold(normPath, normSrc) {
+					return "", true
+				}
+				prefix := normSrc + "/"
+				if len(normPath) >= len(prefix) && strings.EqualFold(normPath[:len(prefix)], prefix) {
+					return normPath[len(prefix):], true
+				}
+			} else {
+				if normPath == normSrc {
+					return "", true
+				}
+				prefix := normSrc + "/"
+				if strings.HasPrefix(normPath, prefix) {
+					return normPath[len(prefix):], true
+				}
+			}
+		}
+	}
+	// Fallback when srcHome is unavailable (e.g., older backup without home_dir).
+	switch srcOS {
+	case "darwin":
+		if strings.HasPrefix(normPath, "/Users/") {
+			rest := normPath[len("/Users/"):]
+			if idx := strings.IndexByte(rest, '/'); idx >= 0 {
+				return rest[idx+1:], true
+			}
+			if rest != "" {
+				return "", true
+			}
+		}
+	case "linux":
+		if strings.HasPrefix(normPath, "/home/") {
+			rest := normPath[len("/home/"):]
+			if idx := strings.IndexByte(rest, '/'); idx >= 0 {
+				return rest[idx+1:], true
+			}
+			if rest != "" {
+				return "", true
+			}
+		}
+		if normPath == "/root" {
+			return "", true
+		}
+		if strings.HasPrefix(normPath, "/root/") {
+			return normPath[len("/root/"):], true
+		}
+	case "windows":
+		if len(normPath) >= 9 && normPath[1] == ':' && strings.EqualFold(normPath[2:9], "/Users/") {
+			rest := normPath[9:]
+			if idx := strings.IndexByte(rest, '/'); idx >= 0 {
+				return rest[idx+1:], true
+			}
+			if rest != "" {
+				return "", true
+			}
+		}
+	}
+	return "", false
 }
 
 // Delete removes one local app backup by ID.

@@ -1,8 +1,10 @@
 package backup
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -268,6 +270,98 @@ func TestAppBackupSelectiveRestoreProvidersAndAgents(t *testing.T) {
 	}
 	if v, _ := s.GetSecret("proxy:pass"); v != "keep-proxy-pass" {
 		t.Fatalf("expected proxy secret preserved, got %q", v)
+	}
+}
+
+func TestAppBackupRecordsOSAndCrossOSHomeMapping(t *testing.T) {
+	dir := t.TempDir()
+	s := &store.Store{Dir: dir}
+	mgr := NewAppManager(dir)
+
+	if err := s.SaveWithoutHook(&store.Data{Version: 1, GatewayPort: 4100}); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	entry, err := mgr.Create(s, "manual", false, 5)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if entry.OS != runtime.GOOS {
+		t.Fatalf("expected entry.OS=%q, got %q", runtime.GOOS, entry.OS)
+	}
+
+	// Cross-OS bundle: macOS -> Windows
+	macBundle := AppBundle{
+		FormatVersion: AppBundleFormatVersion,
+		ExportedAt:    time.Now().UTC(),
+		OS:            "darwin",
+		HomeDir:       "/Users/alice",
+		Data: store.Data{
+			Version:     1,
+			GatewayPort: 4100,
+			Agents: []store.AgentConfig{
+				{ID: "agt_1", Name: "claude-code", Type: store.AgentClaudeCode, ConfigPath: "/Users/alice/.claude/settings.json"},
+				{ID: "agt_2", Name: "pi", Type: store.AgentPi, ConfigPath: "/Users/alice/.pi/agent"},
+				{ID: "agt_3", Name: "custom", Type: store.AgentOpenCode, ConfigPath: "/opt/shared/opencode.jsonc"},
+			},
+		},
+	}
+	rawMac, err := json.Marshal(macBundle)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if _, err := mgr.ImportWithOptions(s, rawMac, RestoreOptions{
+		Scope:         RestoreScopeAll,
+		MapHomeDir:    true,
+		TargetOS:      "windows",
+		TargetHomeDir: `C:\Users\bob`,
+	}); err != nil {
+		t.Fatalf("import mac->win: %v", err)
+	}
+	got, _ := s.Load()
+	if got.Agents[0].ConfigPath != `C:\Users\bob\.claude\settings.json` {
+		t.Fatalf("unexpected win claude path: %q", got.Agents[0].ConfigPath)
+	}
+	if got.Agents[1].ConfigPath != `C:\Users\bob\.pi\agent` {
+		t.Fatalf("unexpected win pi path: %q", got.Agents[1].ConfigPath)
+	}
+	if got.Agents[2].ConfigPath != "/opt/shared/opencode.jsonc" {
+		t.Fatalf("expected non-home path unchanged, got %q", got.Agents[2].ConfigPath)
+	}
+
+	// Cross-OS bundle: Windows -> Linux (case-insensitive Windows drive/home match)
+	winBundle := AppBundle{
+		FormatVersion: AppBundleFormatVersion,
+		ExportedAt:    time.Now().UTC(),
+		OS:            "windows",
+		HomeDir:       `C:\Users\Bob`,
+		Data: store.Data{
+			Version:     1,
+			GatewayPort: 4100,
+			Agents: []store.AgentConfig{
+				{ID: "agt_1", Name: "dsh", Type: store.AgentDSH, ConfigPath: `c:\users\bob\.dsh\profiles\web\cordis.patch.yml`},
+			},
+		},
+	}
+	rawWin, _ := json.Marshal(winBundle)
+	if _, err := mgr.ImportWithOptions(s, rawWin, RestoreOptions{
+		Scope:         RestoreScopeAll,
+		MapHomeDir:    true,
+		TargetOS:      "linux",
+		TargetHomeDir: "/home/charlie",
+	}); err != nil {
+		t.Fatalf("import win->linux: %v", err)
+	}
+	got2, _ := s.Load()
+	if got2.Agents[0].ConfigPath != "/home/charlie/.dsh/profiles/web/cordis.patch.yml" {
+		t.Fatalf("unexpected linux dsh path: %q", got2.Agents[0].ConfigPath)
+	}
+
+	// Fallback without HomeDir recorded (only OS recorded)
+	if p := RemapHomePath("/Users/alice/.config/opencode/opencode.jsonc", "darwin", "", "linux", "/home/dev"); p != "/home/dev/.config/opencode/opencode.jsonc" {
+		t.Fatalf("unexpected fallback remap: %q", p)
+	}
+	if p := RemapHomePath(`C:\Users\alice\.codex\config.toml`, "windows", "", "darwin", "/Users/dev"); p != "/Users/dev/.codex/config.toml" {
+		t.Fatalf("unexpected windows fallback remap: %q", p)
 	}
 }
 

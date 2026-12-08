@@ -398,6 +398,9 @@ export const en = {
   'backup.scopeAgentsHint': 'References to providers, keys, or models missing from your current configuration will be removed.',
   'backup.importedProviders': 'Restored providers ({providers})',
   'backup.importedAgents': 'Restored agents ({agents})',
+  'backup.crossOsWarning': 'This backup was created on {sourceOS} (current OS: {targetOS}). Agent config paths may not match this system.',
+  'backup.mapHomeDir': 'Map home directory to current OS ({sourceHome} → {targetHome})',
+  'backup.mapHomeDirGeneric': 'Map home directory in agent config paths to current OS',
 } as const
 
 export type MessageKey = keyof typeof en

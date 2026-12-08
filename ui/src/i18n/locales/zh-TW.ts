@@ -385,4 +385,7 @@ export const zhTW: Messages = {
   'backup.scopeAgentsHint': 'Agent 設定中參照的不存在的供應商、Key 或模型將會被自動移除。',
   'backup.importedProviders': '已還原供應商設定（{providers} 個供應商）',
   'backup.importedAgents': '已還原 Agent 設定（{agents} 個 Agent）',
+  'backup.crossOsWarning': '此備份建立於 {sourceOS}（目前系統：{targetOS}），Agent 設定路徑可能與目前系統不相容。',
+  'backup.mapHomeDir': '自動對應 Home 目錄（{sourceHome} → {targetHome}）',
+  'backup.mapHomeDirGeneric': '自動將 Agent 設定路徑中的 Home 目錄對應至目前系統',
 }

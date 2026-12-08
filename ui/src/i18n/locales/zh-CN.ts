@@ -385,4 +385,7 @@ export const zhCN: Messages = {
   'backup.scopeAgentsHint': 'Agent 配置中引用的不存在的供应商、Key 或模型将被自动移除。',
   'backup.importedProviders': '已恢复供应商配置（{providers} 个供应商）',
   'backup.importedAgents': '已恢复 Agent 配置（{agents} 个 Agent）',
+  'backup.crossOsWarning': '此备份创建于 {sourceOS}（当前系统：{targetOS}），Agent 配置路径可能与当前系统不兼容。',
+  'backup.mapHomeDir': '自动映射 Home 目录（{sourceHome} → {targetHome}）',
+  'backup.mapHomeDirGeneric': '自动将 Agent 配置路径中的 Home 目录映射到当前系统',
 }

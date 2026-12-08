@@ -385,4 +385,7 @@ export const ru: Messages = {
   'backup.scopeAgentsHint': 'Ссылки на отсутствующих в текущей конфигурации провайдеров, ключи или модели будут удалены.',
   'backup.importedProviders': 'Восстановлены провайдеры ({providers})',
   'backup.importedAgents': 'Восстановлены агенты ({agents})',
+  'backup.crossOsWarning': 'Эта резервная копия создана в {sourceOS} (текущая ОС: {targetOS}). Пути конфигурации агентов могут не совпадать с этой системой.',
+  'backup.mapHomeDir': 'Сопоставить домашний каталог ({sourceHome} → {targetHome})',
+  'backup.mapHomeDirGeneric': 'Сопоставить домашний каталог в путях агентов с текущей ОС',
 }

@@ -385,4 +385,7 @@ export const ja: Messages = {
   'backup.scopeAgentsHint': '現在の設定に存在しないプロバイダー・キー・モデルへの参照は削除されます。',
   'backup.importedProviders': 'プロバイダー設定を復元しました（{providers} 件）',
   'backup.importedAgents': 'エージェント設定を復元しました（{agents} 件）',
+  'backup.crossOsWarning': 'このバックアップは {sourceOS} で作成されました（現在の OS: {targetOS}）。エージェントの設定パスがこのシステムと一致しない可能性があります。',
+  'backup.mapHomeDir': 'ホームディレクトリを現在の OS にマップ（{sourceHome} → {targetHome}）',
+  'backup.mapHomeDirGeneric': 'エージェント設定パスのホームディレクトリを現在の OS にマップする',
 }

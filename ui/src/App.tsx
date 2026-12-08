@@ -1104,7 +1104,7 @@ export default function App() {
           <BackupPage
             agents={agents}
             homeDir={status?.home_dir}
-            isDesktop={Boolean(status?.is_desktop)}
+            isDesktop={Boolean(status?.capabilities?.is_desktop)}
             onRefreshAll={loadAll}
             onNotify={notify}
             onError={handleErr}

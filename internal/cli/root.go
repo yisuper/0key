@@ -46,6 +46,7 @@ func Main(version string) {
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if gui.Supported {
+				gui.LoadShellEnv()
 				s, err := store.Open()
 				if err != nil {
 					return err

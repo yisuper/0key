@@ -205,8 +205,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config \
-            libgtk-3-dev \
-            libwebkit2gtk-4.1-dev
+            libgtk-4-dev \
+            libwebkitgtk-6.0-dev
 
       - name: Build GUI binary
         shell: bash
@@ -224,7 +224,7 @@ jobs:
 
           OUT="dist/0key-${TARGET_OS}-${TARGET_ARCH}-gui${TARGET_EXT}"
           if [ "$TARGET_OS" = "linux" ]; then
-            go build -tags gtk3 -trimpath -buildvcs=false \
+            go build -trimpath -buildvcs=false \
               -ldflags "-s -w -buildid= -X main.version=${VERSION}" \
               -o "$OUT" ./cmd/0key
           elif [ "$TARGET_OS" = "darwin" ]; then

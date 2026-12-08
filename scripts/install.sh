@@ -1,0 +1,127 @@
+#!/usr/bin/env sh
+# 0key installer for Linux and macOS.
+# Usage:
+#   curl -fsSL https://raw.githubusercontent.com/agent-0key/agent-0key/main/scripts/install.sh | sh
+#
+# Environment overrides:
+#   ZEROKEY_VERSION      Release tag to install (default: latest release)
+#   ZEROKEY_VARIANT      "gui" or "nogui" (default: gui on macOS / Linux desktop, nogui on headless Linux)
+#   ZEROKEY_INSTALL_DIR  Destination directory (default: $XDG_BIN_HOME or ~/.local/bin)
+#   ZEROKEY_REPO         GitHub repo slug (default: agent-0key/agent-0key)
+
+set -eu
+
+REPO="${ZEROKEY_REPO:-agent-0key/agent-0key}"
+INSTALL_DIR="${ZEROKEY_INSTALL_DIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}"
+
+need_cmd() {
+  if ! command -v "$1" >/dev/null 2>&1; then
+    echo "error: required command '$1' not found" >&2
+    exit 1
+  fi
+}
+
+need_cmd curl
+need_cmd uname
+
+OS_RAW="$(uname -s)"
+case "$OS_RAW" in
+  Linux)  OS="linux" ;;
+  Darwin) OS="darwin" ;;
+  *)
+    echo "error: unsupported OS '$OS_RAW' (use Scoop on Windows)" >&2
+    exit 1
+    ;;
+esac
+
+ARCH_RAW="$(uname -m)"
+case "$ARCH_RAW" in
+  x86_64|amd64)   ARCH="amd64" ;;
+  arm64|aarch64)  ARCH="arm64" ;;
+  *)
+    echo "error: unsupported architecture '$ARCH_RAW'" >&2
+    exit 1
+    ;;
+esac
+
+VARIANT="${ZEROKEY_VARIANT:-}"
+if [ -z "$VARIANT" ]; then
+  if [ "$OS" = "darwin" ]; then
+    VARIANT="gui"
+  elif [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
+    VARIANT="gui"
+  else
+    VARIANT="nogui"
+  fi
+fi
+
+case "$VARIANT" in
+  gui|nogui) ;;
+  *)
+    echo "error: invalid ZEROKEY_VARIANT '$VARIANT' (expected gui or nogui)" >&2
+    exit 1
+    ;;
+esac
+
+VERSION="${ZEROKEY_VERSION:-}"
+if [ -z "$VERSION" ]; then
+  VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
+    | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+    | head -n 1)"
+  if [ -z "$VERSION" ]; then
+    # Fallback to most recent tag/prerelease when no stable release is published yet.
+    VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=1" \
+      | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+      | head -n 1)"
+  fi
+fi
+
+if [ -z "$VERSION" ]; then
+  echo "error: could not determine latest release version for ${REPO}" >&2
+  exit 1
+fi
+
+ASSET="0key-${OS}-${ARCH}-${VARIANT}"
+BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
+
+echo "Installing 0key ${VERSION} (${OS}/${ARCH}, ${VARIANT}) -> ${INSTALL_DIR}/0key"
+curl -fsSL "${BASE_URL}/${ASSET}" -o "${TMP_DIR}/${ASSET}"
+
+if curl -fsSL "${BASE_URL}/checksums.txt" -o "${TMP_DIR}/checksums.txt" 2>/dev/null; then
+  EXPECTED="$(grep "  ${ASSET}\$" "${TMP_DIR}/checksums.txt" | awk '{print $1}' | head -n 1 || true)"
+  if [ -n "$EXPECTED" ]; then
+    if command -v sha256sum >/dev/null 2>&1; then
+      ACTUAL="$(sha256sum "${TMP_DIR}/${ASSET}" | awk '{print $1}')"
+    elif command -v shasum >/dev/null 2>&1; then
+      ACTUAL="$(shasum -a 256 "${TMP_DIR}/${ASSET}" | awk '{print $1}')"
+    else
+      ACTUAL=""
+    fi
+    if [ -n "$ACTUAL" ] && [ "$ACTUAL" != "$EXPECTED" ]; then
+      echo "error: SHA-256 checksum mismatch for ${ASSET}" >&2
+      echo "  expected: ${EXPECTED}" >&2
+      echo "  actual:   ${ACTUAL}" >&2
+      exit 1
+    fi
+  fi
+fi
+
+mkdir -p "$INSTALL_DIR"
+chmod 0755 "${TMP_DIR}/${ASSET}"
+mv "${TMP_DIR}/${ASSET}" "${INSTALL_DIR}/0key"
+
+if [ "$OS" = "darwin" ] && command -v xattr >/dev/null 2>&1; then
+  xattr -d com.apple.quarantine "${INSTALL_DIR}/0key" 2>/dev/null || true
+fi
+
+echo "Installed 0key to ${INSTALL_DIR}/0key"
+case ":${PATH:-}:" in
+  *":${INSTALL_DIR}:"*) ;;
+  *)
+    echo "Note: ${INSTALL_DIR} is not in your PATH. Add it to your shell profile:"
+    echo "  export PATH=\"${INSTALL_DIR}:\$PATH\""
+    ;;
+esac

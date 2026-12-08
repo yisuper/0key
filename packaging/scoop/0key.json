@@ -1,0 +1,37 @@
+{
+  "version": "0.0.1-test.8",
+  "description": "Manage LLM API keys behind a local gateway and configure coding agents (Claude Code, Codex, OpenCode, pi, dsh)",
+  "homepage": "https://github.com/agent-0key/agent-0key",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/agent-0key/agent-0key/releases/download/v0.0.1-test.8/0key-windows-amd64-gui.exe#/0key.exe"
+    },
+    "arm64": {
+      "url": "https://github.com/agent-0key/agent-0key/releases/download/v0.0.1-test.8/0key-windows-arm64-gui.exe#/0key.exe"
+    }
+  },
+  "bin": "0key.exe",
+  "shortcuts": [
+    [
+      "0key.exe",
+      "0key"
+    ]
+  ],
+  "checkver": {
+    "github": "https://github.com/agent-0key/agent-0key"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/agent-0key/agent-0key/releases/download/v$version/0key-windows-amd64-gui.exe#/0key.exe"
+      },
+      "arm64": {
+        "url": "https://github.com/agent-0key/agent-0key/releases/download/v$version/0key-windows-arm64-gui.exe#/0key.exe"
+      }
+    },
+    "hash": {
+      "url": "$baseurl/checksums.txt"
+    }
+  }
+}

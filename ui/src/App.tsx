@@ -4209,7 +4209,7 @@ function BackupPage({
       a.click()
       a.remove()
       URL.revokeObjectURL(url)
-      onNotify(`Exported ${filename}`)
+      onNotify(t('backup.exported', { filename }))
     } catch (e) {
       onError(e)
     } finally {
@@ -4219,15 +4219,15 @@ function BackupPage({
 
   const doImportFile = (file: File) => {
     setConfirmAction({
-      title: 'Import & Restore Config',
-      message: `Restore 0key configuration from "${file.name}"? A safety backup of your current config will be saved first.`,
-      confirmLabel: 'Restore',
+      title: t('backup.importTitle'),
+      message: t('backup.importConfirm', { name: file.name }),
+      confirmLabel: t('common.restore'),
       run: async () => {
         setBusy(true)
         try {
           const text = await file.text()
           const res = await api.importAppBackup(text)
-          onNotify(`Restored 0key config (${res.providers} providers, ${res.agents} agents)`)
+          onNotify(t('backup.imported', { providers: res.providers, agents: res.agents }))
           await load()
           onRefreshAll()
         } catch (e) {
@@ -4253,14 +4253,14 @@ function BackupPage({
 
   const doRestoreAppBackup = (id: string) => {
     setConfirmAction({
-      title: 'Restore 0key Config',
-      message: 'Restore 0key configuration from this backup? A safety backup of your current config will be saved first.',
-      confirmLabel: 'Restore',
+      title: t('backup.restoreTitle'),
+      message: t('backup.restoreConfirm'),
+      confirmLabel: t('common.restore'),
       run: async () => {
         setBusy(true)
         try {
           await api.restoreAppBackup(id)
-          onNotify(`Restored 0key backup ${id}`)
+          onNotify(t('backup.restored', { id }))
           await load()
           onRefreshAll()
         } catch (e) {
@@ -4289,7 +4289,7 @@ function BackupPage({
     try {
       const res = await api.snapshotAgentConfigs()
       const count = res.created?.length || 0
-      onNotify(`Backed up ${count} agent config${count === 1 ? '' : 's'}`)
+      onNotify(t('backup.snapshotted', { count }))
       await load()
     } catch (e) {
       onError(e)
@@ -4590,14 +4590,14 @@ function AgentHistoryModal({
 
   const doRestore = (id: string) => {
     setConfirmState({
-      title: `Restore ${agent.name}`,
-      message: `Restore ${agent.name} config from this snapshot? A safety backup of the current files will be saved first.`,
-      confirmLabel: 'Restore',
+      title: t('history.restoreTitle', { name: agent.name }),
+      message: t('history.restoreConfirm', { name: agent.name }),
+      confirmLabel: t('common.restore'),
       run: async () => {
         setBusy(true)
         try {
           await api.restoreHistory(id)
-          onNotify(`Restored ${agent.name} config`)
+          onNotify(t('history.restored', { name: agent.name }))
           await load()
           onRefresh()
         } catch (e) {
@@ -4623,9 +4623,9 @@ function AgentHistoryModal({
 
   const doDeleteAll = () => {
     setConfirmState({
-      title: `Delete All History · ${agent.name}`,
-      message: `Delete all ${entries.length} config history snapshot${entries.length === 1 ? '' : 's'} for ${agent.name}? This cannot be undone.`,
-      confirmLabel: 'Delete All',
+      title: t('history.deleteAllTitle', { name: agent.name }),
+      message: t('history.deleteAllConfirm', { count: entries.length, name: agent.name }),
+      confirmLabel: t('common.deleteAll'),
       danger: true,
       run: async () => {
         setBusy(true)

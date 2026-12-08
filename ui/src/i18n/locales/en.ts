@@ -198,6 +198,14 @@ export const en = {
   'backup.browseTitle': '0key Config Backups',
   'backup.backupNow': 'Backup Now',
   'backup.noBackups': 'No 0key config backups yet.',
+  'backup.importTitle': 'Import & Restore Config',
+  'backup.importConfirm': 'Restore 0key configuration from "{name}"? A safety backup of your current config will be saved first.',
+  'backup.exported': 'Exported {filename}',
+  'backup.imported': 'Restored 0key config ({providers} providers, {agents} agents)',
+  'backup.restoreTitle': 'Restore 0key Config',
+  'backup.restoreConfirm': 'Restore 0key configuration from this backup? A safety backup of your current config will be saved first.',
+  'backup.restored': 'Restored 0key backup {id}',
+  'backup.snapshotted': 'Backed up {count} agent configs',
 
   // Settings page
   'settings.title': 'Settings',
@@ -226,6 +234,11 @@ export const en = {
   'history.title': 'History · {name}',
   'history.loading': 'Loading history...',
   'history.empty': 'No config history for {name} yet.',
+  'history.restoreTitle': 'Restore {name}',
+  'history.restoreConfirm': 'Restore {name} config from this snapshot? A safety backup of the current files will be saved first.',
+  'history.restored': 'Restored {name} config',
+  'history.deleteAllTitle': 'Delete All History · {name}',
+  'history.deleteAllConfirm': 'Delete all {count} config history snapshots for {name}? This cannot be undone.',
 
   'common.moreActions': 'More actions',
   'common.clickToReveal': 'Click to reveal',

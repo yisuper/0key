@@ -1,17 +1,17 @@
 #!/usr/bin/env sh
 # 0key installer for Linux and macOS.
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/agent-0key/agent-0key/main/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/yisuper/0key/main/scripts/install.sh | sh
 #
 # Environment overrides:
 #   ZEROKEY_VERSION      Release tag to install (default: latest release)
 #   ZEROKEY_VARIANT      "gui" or "nogui" (default: gui on macOS / Linux desktop, nogui on headless Linux)
 #   ZEROKEY_INSTALL_DIR  Destination directory (default: $XDG_BIN_HOME or ~/.local/bin)
-#   ZEROKEY_REPO         GitHub repo slug (default: agent-0key/agent-0key)
+#   ZEROKEY_REPO         GitHub repo slug (default: yisuper/0key)
 
 set -eu
 
-REPO="${ZEROKEY_REPO:-agent-0key/agent-0key}"
+REPO="${ZEROKEY_REPO:yisuper/0key}"
 INSTALL_DIR="${ZEROKEY_INSTALL_DIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}"
 
 need_cmd() {
@@ -65,12 +65,12 @@ esac
 
 VERSION="${ZEROKEY_VERSION:-}"
 if [ -z "$VERSION" ]; then
-  VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
+  VERSION="$( (curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null || true) \
     | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
     | head -n 1)"
   if [ -z "$VERSION" ]; then
     # Fallback to most recent tag/prerelease when no stable release is published yet.
-    VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=1" \
+    VERSION="$( (curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=1" 2>/dev/null || true) \
       | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
       | head -n 1)"
   fi

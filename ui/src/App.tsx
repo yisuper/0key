@@ -5391,9 +5391,9 @@ function AboutPage({
           <div className="row">
             <div className="row-main">
               <div className="row-title">{t('about.repository')}</div>
-              <div className="row-sub mono">https://github.com/agent-0key/agent-0key</div>
+              <div className="row-sub mono">https://github.com/yisuper/0key</div>
             </div>
-            <button className="btn ghost" onClick={() => copyText('https://github.com/agent-0key/agent-0key')}>
+            <button className="btn ghost" onClick={() => copyText('https://github.com/yisuper/0key')}>
               {t('common.copy')}
             </button>
           </div>

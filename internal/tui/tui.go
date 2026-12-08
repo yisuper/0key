@@ -2131,7 +2131,7 @@ func (m Model) viewAbout() string {
 	fmt.Fprintf(&b, "  Config Dir:  %s\n", shortenHome(m.store.Dir))
 	fmt.Fprintf(&b, "  Backup Dir:  %s\n", shortenHome(m.store.BackupBaseDir()))
 	b.WriteString("  Agents:      Claude Code · Codex · OpenCode · pi · dsh\n")
-	b.WriteString("  Repository:  https://github.com/agent-0key/agent-0key\n")
+	b.WriteString("  Repository:  https://github.com/yisuper/0key\n")
 	return b.String()
 }
 

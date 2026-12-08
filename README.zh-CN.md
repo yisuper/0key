@@ -50,8 +50,8 @@
 - **真实 Key 不落盘到 Agent 配置**：默认网关模式下，Claude Code（`apiKeyHelper`）、Codex（`auth.command`）、pi（`!command`）甚至连网关密钥都不写明文，运行时动态调用 `0key token` 获取。
 - **一 Agent 一密钥，随时一键轮换**：每个 Agent 实例（包括不同目录、不同 Profile）拥有独立的 `0key-` 网关密钥，只在本机有效；单个工具停用或泄漏时，一键轮换不影响其他 Agent。
 - **严格的模型与协议访问控制**：网关强制执行权限隔离——在 Agent 详情页取消勾选的模型、在供应商页禁用的供应商/Key/模型，或不在允许范围内的协议端点，一律返回 `403` 拒绝访问，防止 Agent 误调高价模型。
-- **凭据隔离存储**：API Key、网关密钥、代理密码独立存储在 `0600` 权限的 `secrets.json` 中，与普通配置分离；界面默认打码（`sk-****abcd`），CLI 仅通过 stdin 读入密钥，不进 shell 历史。
-- **修改前自动备份，随时一键撤销**：每次改写 Agent 配置前都会自动保存快照，支持底部 Toast 一键撤销，也可在“备份”页随时恢复任意历史版本或导出完整备份。
+- **主密码加密存储（参考 Bitwarden 加密模型）**：首次使用设置主密码，**主密码永不落盘**；通过 `PBKDF2-HMAC-SHA256 (600,000 次迭代) + HKDF-SHA256` 派生主密钥并封装 256-bit 对称密钥，使用 `AES-256-GCM` 对所有 API Key、网关密钥与代理密码加密存储。所有落盘文件（包括 `secrets.json` 与本地自动备份 `app-backups/*.json`）均**无任何明文密钥**；导出备份时支持校验主密码并使用独立导出密码加密整个备份文件。
+- **修改前自动备份，随时一键撤销**：每次改写 Agent 配置前都会自动保存快照，支持底部 Toast 一键撤销，也可在“备份”页随时恢复任意历史版本或加密导出完整备份。
 
 ### 2. 足够好用：30 秒上手，日常零心智负担
 
@@ -85,11 +85,44 @@
 
 ## 安装
 
+### 方式一：一键安装脚本（推荐）
+
+- **Linux / macOS（curl）**——自动识别架构与桌面/无头环境，校验 SHA-256，默认安装到 `${XDG_BIN_HOME:-~/.local/bin}/0key`，若未在 `PATH` 中会交互式提示写入 `~/.zshrc`（支持自定义 `ZDOTDIR`）/ `~/.bashrc` / `config.fish`：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/yisuper/0key/main/scripts/install.sh | sh
+```
+
+- **Windows（PowerShell）**——默认安装到 `%LOCALAPPDATA%\0key\bin\0key.exe`，校验 SHA-256 并交互式提示加入用户 `Path`：
+
+```powershell
+irm https://raw.githubusercontent.com/yisuper/0key/main/scripts/install.ps1 | iex
+```
+
+### 方式二：包管理器（Homebrew / Scoop）
+
+- **Homebrew（macOS / Linux）**：
+
+```bash
+brew tap yisuper/0key https://github.com/yisuper/0key
+brew install 0key
+# 或从 main 分支源码安装最新版：
+brew install --HEAD 0key
+```
+
+- **Scoop（Windows）**：
+
+```powershell
+scoop install https://raw.githubusercontent.com/yisuper/0key/main/packaging/scoop/0key.json
+```
+
+### 方式三：手动下载 GitHub Releases
+
 前往 [GitHub Releases](https://github.com/yisuper/0key/releases) 下载对应平台的预编译包：
 
-- **macOS（Apple Silicon / Intel）**：下载 `.app` 应用包（拖入 `/Applications` 双击运行），或下载命令行版本放进 `$PATH`。
-- **Linux**：提供桌面完整版（带 GUI + 托盘）与纯 Go 无 GUI 版（`*-nogui`，零系统依赖，非常适合服务器与 SSH 环境）。
-- **Windows**：下载 `.exe` 可执行文件直接运行。
+- **macOS（Apple Silicon / Intel）**：下载 `.app.zip` 解压拖入 `/Applications` 双击运行，或下载命令行版本放进 `$PATH`。
+- **Linux**：提供桌面完整版（带 GUI + 托盘）与纯 Go 无 GUI 版（`*-nogui`，零系统依赖，适合服务器与 SSH 环境）。
+- **Windows**：下载 `0key-windows-*-gui.exe` 直接双击运行。
 
 ### 从源码构建
 
@@ -108,12 +141,41 @@ make build
 # macOS 打包为可双击运行的 0key.app
 make macos-app
 
+# 交叉构建 Windows 双击版 GUI 可执行文件
+make windows-app
+
 # 构建纯 Go 无桌面依赖版（适合 Linux 服务器 / SSH）
 make build-nogui
 
 # 安装到 ~/.local/bin/0key
 make install
 ```
+
+---
+
+## 主密码与加密安全说明
+
+0key 参考 **Bitwarden** 的两层密钥加密模型保护所有敏感密钥：
+
+```text
+主密码 (永不存储) + 32 字节随机盐
+  ──▶ PBKDF2-HMAC-SHA256 (600,000 次迭代) ──▶ Master Key
+  ──▶ HKDF-SHA256 ──▶ Stretched Key
+                        │ (AES-256-GCM 封装/解封)
+                        ▼
+               随机 256-bit 对称密钥 (Vault Key)
+                        │ (AES-256-GCM + 独立随机 Nonce + 绑定 ref 的 AAD)
+                        ▼
+             secrets.json 中的每条 API Key / 网关密钥 / 代理密码
+```
+
+- **首次使用**：打开 0key 时会引导设置主密码（至少 6 位）；若检测到旧版明文 `secrets.json`，会自动加密迁移。主密码**不会以明文或哈希形式写入磁盘**，请妥善保管（忘记主密码将无法恢复已加密的密钥）。
+- **日常解锁与锁定**：每次重启 0key 后输入主密码解锁密钥库（当前默认不设自动锁定超时，可在「设置 → 主密码密钥库」随时手动锁定或修改主密码；修改主密码仅重新封装对称密钥，无需重加密全部数据）。
+- **全链路无明文落盘**：
+  - `secrets.json` 仅存密文信封；
+  - 每次变更自动生成的本地备份（`app-backups/*.json`）直接保存加密后的密钥信封，**绝不落盘明文 Key**；
+  - 手动导出备份时会询问是否加密：选择加密后需**先校验当前主密码**，再为导出文件设置独立的加密密码（支持跨机器导入时凭导出密码解密，并自动使用目标机器的主密码重新加密落盘）。
+- **无头环境 / 自动化**：CLI / 服务器无交互场景可通过环境变量 `ZEROKEY_MASTER_PASSWORD` 自动解锁密钥库。
 
 ---
 

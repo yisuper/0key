@@ -29,6 +29,8 @@ func nativeHostCmd(version string) *cobra.Command {
 						Type:    p.Type,
 						Text:    p.Text,
 						URL:     p.URL,
+						SiteURL: p.SiteURL,
+						IconURL: p.IconURL,
 						Key:     p.Key,
 						Name:    p.Name,
 						KeyName: p.KeyName,

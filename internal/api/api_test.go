@@ -235,3 +235,37 @@ func TestDeleteAgentWithMissingOrEmptyConfigPath(t *testing.T) {
 	}
 }
 
+func TestFetchImageAndFaviconDataURL(t *testing.T) {
+	svg := `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"></svg>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.Header.Get("User-Agent"), "Mozilla/5.0") {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(`<html><head><link rel="icon" href="assets/logo.svg"></head></html>`))
+		case "/assets/logo.svg":
+			w.Header().Set("Content-Type", "image/svg+xml")
+			_, _ = w.Write([]byte(svg))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	// Relative link href resolved against origin even when rawURL has a sub-path (/v1).
+	got := fetchFaviconDataURL(context.Background(), srv.URL+"/v1")
+	if !strings.HasPrefix(got, "data:image/svg+xml;base64,") {
+		t.Fatalf("expected svg data URL, got %q", got)
+	}
+
+	// Direct data:image/ URL passthrough.
+	inline := "data:image/png;base64,iVBORw0KGgo="
+	if gotInline := fetchImageDataURL(context.Background(), inline); gotInline != inline {
+		t.Fatalf("expected inline data URL passthrough, got %q", gotInline)
+	}
+}
+
+

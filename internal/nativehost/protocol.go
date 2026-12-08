@@ -28,6 +28,8 @@ type ImportPayload struct {
 	Type    string `json:"_type,omitempty"`
 	Text    string `json:"text,omitempty"`
 	URL     string `json:"url"`
+	SiteURL string `json:"site_url,omitempty"`
+	IconURL string `json:"icon_url,omitempty"`
 	Key     string `json:"key"`
 	Name    string `json:"name,omitempty"`
 	KeyName string `json:"key_name,omitempty"`

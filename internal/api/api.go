@@ -587,56 +587,86 @@ func (s *Server) handleAddProvider(w http.ResponseWriter, r *http.Request) {
 var faviconLinkRe = regexp.MustCompile(`(?i)<link[^>]+rel=["'][^"']*icon[^"']*["'][^>]*>`)
 var hrefAttrRe = regexp.MustCompile(`(?i)href=["']([^"']+)["']`)
 
+const faviconUserAgent = "Mozilla/5.0 (compatible; 0key/1.0)"
+
+func fetchImageDataURL(ctx context.Context, imgURL string) string {
+	trimmed := strings.TrimSpace(imgURL)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(trimmed), "data:image/") {
+		if len(trimmed) <= 256*1024 {
+			return trimmed
+		}
+		return ""
+	}
+	fctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	client := netproxy.NewClient(6 * time.Second)
+	req, err := http.NewRequestWithContext(fctx, http.MethodGet, trimmed, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("User-Agent", faviconUserAgent)
+	req.Header.Set("Accept", "image/*,*/*;q=0.8")
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024+1))
+	if err != nil || len(data) == 0 || len(data) > 256*1024 {
+		return ""
+	}
+	ct := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]))
+	if ct == "" || ct == "application/octet-stream" || ct == "text/plain" {
+		ct = http.DetectContentType(data)
+		if strings.Contains(strings.ToLower(string(data[:min(256, len(data))])), "<svg") {
+			ct = "image/svg+xml"
+		}
+	}
+	if !strings.HasPrefix(ct, "image/") {
+		return ""
+	}
+	return "data:" + ct + ";base64," + base64.StdEncoding.EncodeToString(data)
+}
+
 func fetchFaviconDataURL(ctx context.Context, rawURL string) string {
-	u, err := url.Parse(rawURL)
+	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return ""
 	}
 	origin := u.Scheme + "://" + u.Host
-	fctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	client := netproxy.NewClient(3 * time.Second)
-
-	tryImage := func(imgURL string) string {
-		req, err := http.NewRequestWithContext(fctx, http.MethodGet, imgURL, nil)
-		if err != nil {
-			return ""
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return ""
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return ""
-		}
-		data, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024+1))
-		if err != nil || len(data) == 0 || len(data) > 256*1024 {
-			return ""
-		}
-		ct := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]))
-		if ct == "" || ct == "application/octet-stream" || ct == "text/plain" {
-			ct = http.DetectContentType(data)
-			if strings.Contains(strings.ToLower(string(data[:min(256, len(data))])), "<svg") {
-				ct = "image/svg+xml"
-			}
-		}
-		if !strings.HasPrefix(ct, "image/") {
-			return ""
-		}
-		return "data:" + ct + ";base64," + base64.StdEncoding.EncodeToString(data)
+	originURL, err := url.Parse(origin + "/")
+	if err != nil {
+		return ""
 	}
+	fctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	client := netproxy.NewClient(6 * time.Second)
 
 	// 1. Try parsing <link rel="icon" href="..."> from homepage HTML first.
 	if req, err := http.NewRequestWithContext(fctx, http.MethodGet, origin+"/", nil); err == nil {
+		req.Header.Set("User-Agent", faviconUserAgent)
+		req.Header.Set("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
 		if resp, err := client.Do(req); err == nil {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
 			resp.Body.Close()
 			for _, tag := range faviconLinkRe.FindAllString(string(body), 5) {
 				if m := hrefAttrRe.FindStringSubmatch(tag); len(m) == 2 {
-					if ref, err := url.Parse(strings.TrimSpace(m[1])); err == nil {
-						resolved := u.ResolveReference(ref).String()
-						if dataURL := tryImage(resolved); dataURL != "" {
+					href := strings.TrimSpace(m[1])
+					if strings.HasPrefix(strings.ToLower(href), "data:image/") {
+						if dataURL := fetchImageDataURL(fctx, href); dataURL != "" {
+							return dataURL
+						}
+						continue
+					}
+					if ref, err := url.Parse(href); err == nil {
+						resolved := originURL.ResolveReference(ref).String()
+						if dataURL := fetchImageDataURL(fctx, resolved); dataURL != "" {
 							return dataURL
 						}
 					}
@@ -647,7 +677,7 @@ func fetchFaviconDataURL(ctx context.Context, rawURL string) string {
 
 	// 2. Fallback to standard favicon paths.
 	for _, path := range []string{"/favicon.svg", "/favicon.png", "/favicon.ico"} {
-		if dataURL := tryImage(origin + path); dataURL != "" {
+		if dataURL := fetchImageDataURL(fctx, origin+path); dataURL != "" {
 			return dataURL
 		}
 	}
@@ -1051,6 +1081,8 @@ type ImportPayload struct {
 	Type    string `json:"_type,omitempty"`
 	Text    string `json:"text,omitempty"`
 	URL     string `json:"url"`
+	SiteURL string `json:"site_url,omitempty"`
+	IconURL string `json:"icon_url,omitempty"`
 	Key     string `json:"key"`
 	Name    string `json:"name,omitempty"`
 	KeyName string `json:"key_name,omitempty"`
@@ -1166,7 +1198,19 @@ func ImportKeyWithResult(ctx context.Context, st *store.Store, payload ImportPay
 		}
 		p = d.FindProvider(provName)
 		p.IsNew = true
-		if fav := fetchFaviconDataURL(ctx, baseURL); fav != "" {
+	}
+	if p != nil && p.Icon == nil {
+		var fav string
+		if strings.TrimSpace(payload.IconURL) != "" {
+			fav = fetchImageDataURL(ctx, payload.IconURL)
+		}
+		if fav == "" && strings.TrimSpace(payload.SiteURL) != "" && !strings.EqualFold(strings.TrimSpace(payload.SiteURL), baseURL) {
+			fav = fetchFaviconDataURL(ctx, payload.SiteURL)
+		}
+		if fav == "" {
+			fav = fetchFaviconDataURL(ctx, baseURL)
+		}
+		if fav != "" {
 			p.Icon = &store.ProviderIcon{DataURL: fav}
 		}
 	}

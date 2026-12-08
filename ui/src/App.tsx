@@ -1104,6 +1104,7 @@ export default function App() {
           <BackupPage
             agents={agents}
             homeDir={status?.home_dir}
+            isDesktop={Boolean(status?.is_desktop)}
             onRefreshAll={loadAll}
             onNotify={notify}
             onError={handleErr}
@@ -4246,12 +4247,14 @@ function SettingsPage({
 function BackupPage({
   agents,
   homeDir,
+  isDesktop,
   onRefreshAll,
   onNotify,
   onError,
 }: {
   agents: AgentItem[]
   homeDir?: string
+  isDesktop?: boolean
   onRefreshAll: () => void
   onNotify: (msg: string) => void
   onError: (e: unknown) => void
@@ -4303,6 +4306,13 @@ function BackupPage({
   const doExport = async () => {
     setBusy(true)
     try {
+      if (isDesktop) {
+        const res = await api.exportAppBackupToFile(includeKeys)
+        if (!res.cancelled) {
+          onNotify(t('backup.exported', { filename: res.path || res.filename || '0key-backup.json' }))
+        }
+        return
+      }
       const { filename, text } = await api.exportAppBackup(includeKeys)
       const blob = new Blob([text], { type: 'application/json;charset=utf-8' })
       const url = URL.createObjectURL(blob)

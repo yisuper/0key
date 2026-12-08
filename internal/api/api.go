@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -38,6 +39,7 @@ type Host interface {
 	HideToTray()
 	ConfirmQuit()
 	OnStateChanged()
+	SaveFileDialog(defaultFilename string) (string, error)
 }
 
 // HeadlessHost is the default Host for WebUI and background gateway processes.
@@ -48,6 +50,9 @@ func (HeadlessHost) Notify(string, string) {}
 func (HeadlessHost) HideToTray()           {}
 func (HeadlessHost) ConfirmQuit()          {}
 func (HeadlessHost) OnStateChanged()       {}
+func (HeadlessHost) SaveFileDialog(string) (string, error) {
+	return "", fmt.Errorf("save file dialog is only available in desktop mode")
+}
 
 // Options configures the management API handler.
 type Options struct {
@@ -158,6 +163,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /0key/api/backups/app/{id}/restore", s.handleRestoreAppBackup)
 	mux.HandleFunc("DELETE /0key/api/backups/app/{id}", s.handleDeleteAppBackup)
 	mux.HandleFunc("GET /0key/api/backups/app/export", s.handleExportAppBackup)
+	mux.HandleFunc("POST /0key/api/backups/app/export-file", s.handleExportAppBackupToFile)
 	mux.HandleFunc("POST /0key/api/backups/app/import", s.handleImportAppBackup)
 	mux.HandleFunc("POST /0key/api/backups/agents/snapshot", s.handleSnapshotAgentConfigs)
 
@@ -2607,6 +2613,45 @@ func (s *Server) handleExportAppBackup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(raw)
+}
+
+func (s *Server) handleExportAppBackupToFile(w http.ResponseWriter, r *http.Request) {
+	if !s.host.IsDesktop() {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("saving backup directly to disk requires desktop mode"))
+		return
+	}
+	includeKeys := r.URL.Query().Get("include_keys") != "0" && r.URL.Query().Get("include_keys") != "false"
+	if includeKeys && !s.allowKeyAccess {
+		writeErr(w, http.StatusForbidden, fmt.Errorf("exporting API keys is disabled in WebUI unless started with --allow-key-access"))
+		return
+	}
+	s.mu.Lock()
+	mgr := backup.NewAppManager(s.store.BackupBaseDir())
+	raw, err := mgr.Export(s.store, includeKeys)
+	s.mu.Unlock()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	defaultFilename := fmt.Sprintf("0key-backup-%s.json", time.Now().Format("20060102-150405"))
+	path, err := s.host.SaveFileDialog(defaultFilename)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if strings.TrimSpace(path) == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"cancelled": true})
+		return
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"cancelled": false,
+		"path":      path,
+		"filename":  filepath.Base(path),
+	})
 }
 
 func (s *Server) handleImportAppBackup(w http.ResponseWriter, r *http.Request) {

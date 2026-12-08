@@ -379,6 +379,11 @@ export const api = {
     const m = /filename="([^"]+)"/.exec(cd)
     return { filename: m?.[1] || '0key-backup.json', text }
   },
+  exportAppBackupToFile: (includeKeys = true) =>
+    req<{ cancelled: boolean; path?: string; filename?: string }>(
+      `/0key/api/backups/app/export-file?include_keys=${includeKeys ? '1' : '0'}`,
+      { method: 'POST' },
+    ),
   importAppBackup: (rawJSON: string, opts?: { scope?: RestoreScope; map_home_dir?: boolean }) => {
     const p = new URLSearchParams()
     if (opts?.scope && opts.scope !== 'all') p.set('scope', opts.scope)

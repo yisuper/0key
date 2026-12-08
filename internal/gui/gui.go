@@ -98,6 +98,29 @@ func (h *desktopHost) IsDesktop() bool       { return true }
 func (h *desktopHost) Notify(string, string) {}
 func (h *desktopHost) OnStateChanged()       { h.refreshTrayMenu() }
 
+func (h *desktopHost) SaveFileDialog(defaultFilename string) (string, error) {
+	if h.app == nil {
+		return "", fmt.Errorf("desktop app not initialized")
+	}
+	dlg := h.app.Dialog.SaveFile().
+		SetFilename(defaultFilename).
+		AddFilter("JSON Files", "*.json").
+		CanCreateDirectories(true)
+	if home, err := os.UserHomeDir(); err == nil {
+		downloads := filepath.Join(home, "Downloads")
+		if fi, err := os.Stat(downloads); err == nil && fi.IsDir() {
+			dlg.SetDirectory(downloads)
+		}
+	}
+	h.winMu.Lock()
+	w := h.win
+	h.winMu.Unlock()
+	if w != nil {
+		dlg.AttachToWindow(w)
+	}
+	return dlg.PromptForSingleSelection()
+}
+
 func (h *desktopHost) refreshTrayMenu() {
 	h.trayMu.Lock()
 	tray := h.tray

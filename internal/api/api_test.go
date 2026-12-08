@@ -268,4 +268,53 @@ func TestFetchImageAndFaviconDataURL(t *testing.T) {
 	}
 }
 
+type fakeDesktopHost struct {
+	HeadlessHost
+	savePath string
+}
+
+func (fakeDesktopHost) IsDesktop() bool { return true }
+func (f fakeDesktopHost) SaveFileDialog(string) (string, error) {
+	return f.savePath, nil
+}
+
+func TestExportAppBackupToFile(t *testing.T) {
+	st := &store.Store{Dir: t.TempDir()}
+	outPath := filepath.Join(t.TempDir(), "exported.json")
+
+	// Saved case.
+	srv := New(Options{Store: st, Host: fakeDesktopHost{savePath: outPath}, AllowKeyAccess: true})
+	req := httptest.NewRequest(http.MethodPost, "/0key/api/backups/app/export-file?include_keys=1", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Cancelled bool   `json:"cancelled"`
+		Path      string `json:"path"`
+		Filename  string `json:"filename"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Cancelled || resp.Path != outPath || resp.Filename != "exported.json" {
+		t.Fatalf("unexpected response: %+v", resp)
+	}
+	raw, err := os.ReadFile(outPath)
+	if err != nil || !strings.Contains(string(raw), `"format_version"`) {
+		t.Fatalf("expected exported backup JSON at %s, err=%v", outPath, err)
+	}
+
+	// Cancelled case.
+	srvCancel := New(Options{Store: st, Host: fakeDesktopHost{savePath: ""}, AllowKeyAccess: true})
+	req = httptest.NewRequest(http.MethodPost, "/0key/api/backups/app/export-file", nil)
+	rec = httptest.NewRecorder()
+	srvCancel.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"cancelled":true`) {
+		t.Fatalf("expected cancelled response, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+
 

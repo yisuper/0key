@@ -1,4 +1,4 @@
-// 0key Companion - Popup 面板（站点探测 + Native Messaging 一键导入）
+// 0key Companion - Popup 面板（Native Messaging 配对引导 + 一键导入）
 
 (function () {
   "use strict";
@@ -59,7 +59,7 @@
       return `
         <div class="host-bar">
           <div class="host-bar-row">
-            <span class="host-status"><span class="status-dot"></span>正在检测本机 0key 连接...</span>
+            <span class="host-status"><span class="status-dot"></span>正在连接本机 0key...</span>
           </div>
         </div>
       `;
@@ -69,8 +69,11 @@
       return `
         <div class="host-bar">
           <div class="host-bar-row">
-            <span class="host-status"><span class="status-dot connected"></span>已连接本机 0key${nativeStatus.version ? ` <span class="muted mono">(${escapeHtml(nativeStatus.version)})</span>` : ""}</span>
-            <span class="pill pill-green">Native Messaging</span>
+            <span class="host-status">
+              <span class="status-dot connected"></span>
+              已连接 0key${nativeStatus.version && nativeStatus.version !== "dev" ? ` <span class="muted mono">v${escapeHtml(nativeStatus.version)}</span>` : ""}
+            </span>
+            <span class="pill pill-green">已配对</span>
           </div>
         </div>
       `;
@@ -81,46 +84,53 @@
     return `
       <div class="host-bar">
         <div class="host-bar-row">
-          <span class="host-status"><span class="status-dot disconnected"></span>未连接本机 0key</span>
-          <button id="btn-copy-install-cmd" class="link-btn">复制注册命令</button>
+          <span class="host-status"><span class="status-dot disconnected"></span>尚未与本机 0key 配对</span>
+          <span class="pill pill-amber">需配对</span>
         </div>
-        <div class="muted">首次使用请在终端运行一次以下命令注册 Native Host：</div>
-        <div class="cmd-box">${escapeHtml(installCmd)}</div>
+        <div class="pair-guide">
+          复制下方扩展 ID，在 <strong>0key</strong> 的「供应商」或「设置」页点击 <strong>配对插件</strong> 并粘贴，完成后点右上角刷新即可一键导入。
+        </div>
+        <div class="pair-id-row">
+          <span class="pair-id-text" title="${escapeHtml(extId)}">${escapeHtml(extId)}</span>
+          <button id="btn-copy-ext-id" class="btn btn-primary">复制扩展 ID</button>
+        </div>
+        <details class="cli-details">
+          <summary>或使用命令行注册（高级）</summary>
+          <div class="cmd-box">${escapeHtml(installCmd)}</div>
+        </details>
       </div>
     `;
   }
 
   function bindHostBarInteractions() {
-    const copyCmdBtn = document.getElementById("btn-copy-install-cmd");
-    if (copyCmdBtn) {
+    const copyIdBtn = document.getElementById("btn-copy-ext-id");
+    if (copyIdBtn) {
       const extId = (nativeStatus && nativeStatus.extensionId) || chrome.runtime.id;
-      const installCmd = `0key extension install-host --id ${extId}`;
-      copyCmdBtn.addEventListener("click", async () => {
+      copyIdBtn.addEventListener("click", async () => {
         try {
-          await navigator.clipboard.writeText(installCmd);
-          copyCmdBtn.textContent = "已复制 ✓";
+          await navigator.clipboard.writeText(extId);
+          copyIdBtn.textContent = "已复制 ✓";
           setTimeout(() => {
-            copyCmdBtn.textContent = "复制注册命令";
-          }, 1500);
+            copyIdBtn.textContent = "复制扩展 ID";
+          }, 1600);
         } catch {
-          copyCmdBtn.textContent = "复制失败";
+          copyIdBtn.textContent = "复制失败";
         }
       });
     }
   }
 
-  function renderNotSupported(reason, url) {
+  function renderNotSupported(_reason, url) {
     contentEl.innerHTML =
       renderHostBar() +
       `
       <div class="card">
         <div class="card-title">
-          <span>站点探测结果</span>
-          <span class="pill pill-gray">未适配</span>
+          <span>当前页面</span>
+          <span class="pill pill-gray">暂未适配</span>
         </div>
-        <div class="empty-state" style="padding: 12px 4px;">
-          当前页面未识别为 <strong>New API</strong> 站点。<br/>
-          <span class="muted">原因：${escapeHtml(reason || "not_supported")}</span><br/>
+        <div class="empty-state" style="padding: 10px 4px;">
+          打开并登录 <strong>New API</strong> 站点后，即可在这里或令牌列表页一键导入 Key。<br/>
           <span class="muted mono">${escapeHtml(url || "")}</span>
         </div>
       </div>
@@ -133,9 +143,9 @@
       renderHostBar() +
       `
       <div class="alert-error">
-        <strong>无法扫描当前页面</strong><br/>
+        <strong>无法读取当前页面</strong><br/>
         ${escapeHtml(message)}<br/>
-        <span class="muted">提示：请打开一个 http/https 页面，刷新后重试（chrome:// 等内置页面不支持注入）。</span>
+        <span class="muted">请切换到已打开的供应商网页并刷新后重试。</span>
       </div>
     `;
     bindHostBarInteractions();
@@ -143,40 +153,27 @@
 
   function renderScanResult(scan) {
     const site = scan.siteInfo || {};
-    const diag = site.diagnostics || {};
     const userCtx = scan.userContext || {};
     const tokens = Array.isArray(scan.tokens) ? scan.tokens : [];
     const hostConnected = Boolean(nativeStatus && nativeStatus.connected && nativeStatus.ok);
 
+    const metaParts = [];
+    if (scan.adapterLabel) metaParts.push(scan.adapterLabel);
+    if (site.version) metaParts.push(site.version);
+    if (userCtx.username) metaParts.push(`@${userCtx.username}`);
+
     const siteCard = `
       <div class="card">
         <div class="card-title">
-          <span>站点信息（${escapeHtml(scan.adapterLabel || "New API")}）</span>
-          <span class="pill pill-green">已识别</span>
+          <div class="site-name">${escapeHtml(site.providerName || "New API")}</div>
+          <span class="pill pill-blue">已识别</span>
         </div>
-        <div class="kv-grid">
-          <div class="kv-label">供应商名称</div>
-          <div class="kv-value">${escapeHtml(site.providerName || "-")} <span class="muted">(${escapeHtml(diag.nameSource || "")})</span></div>
-
-          <div class="kv-label">Base URL</div>
-          <div class="kv-value mono">${escapeHtml(site.baseUrl || "-")} <span class="muted">(${escapeHtml(diag.urlSource || "")})</span></div>
-
-          <div class="kv-label">站点版本</div>
-          <div class="kv-value mono">${escapeHtml(site.version || "未返回")}</div>
-
-          <div class="kv-label">登录用户</div>
-          <div class="kv-value mono">${
-            userCtx.id
-              ? `ID=${escapeHtml(userCtx.id)}${userCtx.username ? ` (${escapeHtml(userCtx.username)})` : ""}${userCtx.group ? ` · 默认分组=${escapeHtml(userCtx.group)}` : ""} <span class="muted">(${escapeHtml(userCtx.source || "")})</span>`
-              : '<span class="pill pill-amber">未检测到用户上下文</span>'
-          }</div>
-
-          ${
-            userCtx.authMode
-              ? `<div class="kv-label">鉴权方式</div><div class="kv-value mono">${escapeHtml(userCtx.authMode)}</div>`
-              : ""
-          }
-        </div>
+        <div class="site-url mono">${escapeHtml(site.baseUrl || "-")}</div>
+        ${
+          metaParts.length > 0
+            ? `<div class="site-meta">${metaParts.map((m) => `<span class="pill pill-gray">${escapeHtml(m)}</span>`).join("")}</div>`
+            : ""
+        }
       </div>
     `;
 
@@ -184,11 +181,11 @@
     if (scan.tokenError) {
       tokenSection = `
         <div class="alert-error">
-          <strong>获取令牌列表失败</strong><br/>
+          <strong>无法获取令牌列表</strong><br/>
           ${escapeHtml(scan.tokenError)}
           ${
             scan.needsPageReload
-              ? `<div style="margin-top: 8px;"><button id="btn-reload-tab" class="btn btn-primary">刷新当前页面并捕获登录态</button></div>`
+              ? `<div style="margin-top: 8px;"><button id="btn-reload-tab" class="btn btn-primary">刷新页面以同步登录态</button></div>`
               : ""
           }
         </div>
@@ -196,8 +193,8 @@
     } else if (tokens.length === 0) {
       tokenSection = `
         <div class="card">
-          <div class="empty-state" style="padding: 14px 4px;">
-            已识别站点，但当前账号下没有查询到令牌（total=${escapeHtml(scan.total)}）。
+          <div class="empty-state" style="padding: 12px 4px;">
+            当前账号下还没有 API Key，请先在站点中创建一个令牌。
           </div>
         </div>
       `;
@@ -206,6 +203,7 @@
         .map((t) => {
           const st = tokenStates.get(t.id);
           const statusClass = t.status === 1 ? "pill-green" : "pill-gray";
+          const isImported = Boolean(st && st.ok && st.mode === "imported");
 
           let resultHtml = "";
           if (st) {
@@ -213,10 +211,10 @@
               resultHtml = `<div class="alert-error">${escapeHtml(st.error)}</div>`;
             } else if (st.mode === "imported" && st.importResult) {
               const r = st.importResult;
-              const verb = r.key_merged ? "已合并到 0key" : "已导入到 0key";
+              const verb = r.key_merged ? "已更新到 0key" : "已导入到 0key";
               resultHtml = `
                 <div class="alert-success">
-                  ✓ ${verb}：<strong>${escapeHtml(r.provider_name)} / ${escapeHtml(r.key_name)}</strong>（共 ${escapeHtml(r.models_total)} 个模型${r.models_added > 0 ? `，新增 ${escapeHtml(r.models_added)}` : ""}）
+                  ✓ ${verb} · 共 ${escapeHtml(r.models_total)} 个模型${r.models_added > 0 ? `（新增 ${escapeHtml(r.models_added)}）` : ""}
                 </div>
               `;
             } else {
@@ -228,8 +226,8 @@
                     <button class="link-btn" data-action="toggle-plain" data-id="${escapeHtml(t.id)}">${st.showPlain ? "隐藏" : "明文"}</button>
                   </div>
                   <div class="token-result-row">
-                    <span class="muted">提取方式：<span class="mono">${escapeHtml(st.method)}</span></span>
-                    <button class="link-btn" data-action="copy-json" data-id="${escapeHtml(t.id)}">复制 0key JSON</button>
+                    <span class="muted">可直接粘贴到 0key 剪贴板导入</span>
+                    <button class="link-btn" data-action="copy-json" data-id="${escapeHtml(t.id)}">复制 JSON</button>
                   </div>
                 </div>
               `;
@@ -241,8 +239,8 @@
               <div class="token-head">
                 <div class="token-name" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</div>
                 <div class="token-actions">
-                  <button class="btn btn-secondary" data-action="preview-one" data-id="${escapeHtml(t.id)}">预览</button>
-                  <button class="btn btn-primary" data-action="import-one" data-id="${escapeHtml(t.id)}" ${hostConnected ? "" : 'title="未连接本机 0key，点击将先提取并提示注册"'}>导入 0key</button>
+                  <button class="btn btn-secondary" data-action="preview-one" data-id="${escapeHtml(t.id)}">查看</button>
+                  <button class="btn ${isImported ? "btn-done" : "btn-primary"}" data-action="import-one" data-id="${escapeHtml(t.id)}" ${hostConnected ? "" : 'title="请先在 0key 中完成插件配对"'}>${isImported ? "已导入 ✓" : "导入 0key"}</button>
                 </div>
               </div>
               <div class="token-meta">
@@ -262,8 +260,8 @@
 
       tokenSection = `
         <div class="toolbar">
-          <div style="font-weight: 600; color: #334155;">令牌列表（${tokens.length} / ${escapeHtml(scan.total)}）</div>
-          <button id="btn-import-all" class="btn btn-primary" ${hostConnected ? "" : "disabled"}>全部导入 0key</button>
+          <div class="toolbar-title">可用令牌（${tokens.length}）</div>
+          <button id="btn-import-all" class="btn btn-primary" ${hostConnected ? "" : "disabled"}>全部导入</button>
         </div>
         ${batchBanner}
         <div class="token-list">${itemsHtml}</div>
@@ -294,7 +292,7 @@
         const targets = enabledTokens.length > 0 ? enabledTokens : lastScan.tokens;
 
         importAllBtn.disabled = true;
-        importAllBtn.textContent = "提取并导入中...";
+        importAllBtn.textContent = "导入中...";
         batchSummaryMsg = null;
 
         try {
@@ -303,7 +301,7 @@
             tokens: targets
           });
           if (!revealResp || !revealResp.ok || !Array.isArray(revealResp.results)) {
-            throw new Error((revealResp && revealResp.error) || "批量提取 Key 失败");
+            throw new Error((revealResp && revealResp.error) || "批量读取 Key 失败");
           }
 
           const payloads = [];
@@ -319,7 +317,7 @@
           }
 
           if (payloads.length === 0) {
-            throw new Error("未能成功提取任何可用 Key");
+            throw new Error("未能读取到可用的 Key");
           }
 
           const nativeResp = await sendRuntime({
@@ -328,7 +326,7 @@
           });
 
           if (!nativeResp || !nativeResp.connected) {
-            throw new Error((nativeResp && nativeResp.error) || "未连接本机 0key Native Host");
+            throw new Error((nativeResp && nativeResp.error) || "尚未与本机 0key 配对");
           }
 
           if (Array.isArray(nativeResp.results)) {
@@ -346,7 +344,7 @@
           const s = nativeResp.summary || {};
           batchSummaryMsg = {
             ok: (s.failed || 0) === 0,
-            text: `批量导入完成：新增 ${s.imported || 0}，合并 ${s.merged || 0}，失败 ${s.failed || 0}`
+            text: `批量导入完成：新增 ${s.imported || 0}，更新 ${s.merged || 0}${s.failed ? `，失败 ${s.failed}` : ""}`
           };
           renderScanResult(lastScan);
         } catch (err) {
@@ -370,7 +368,7 @@
             token
           });
           if (!revealResp || !revealResp.ok) {
-            throw new Error((revealResp && revealResp.error) || "提取 Key 失败");
+            throw new Error((revealResp && revealResp.error) || "读取 Key 失败");
           }
 
           const nativeResp = await sendRuntime({
@@ -385,7 +383,6 @@
               importResult: nativeResp.result
             });
           } else if (nativeResp && !nativeResp.connected) {
-            // 未注册 Native Host 时，展示预览信息方便核对或复制 JSON
             tokenStates.set(token.id, {
               mode: "preview",
               ok: true,
@@ -420,7 +417,7 @@
         if (!token) return;
 
         btn.disabled = true;
-        btn.textContent = "提取中...";
+        btn.textContent = "读取中...";
         try {
           const resp = await sendToTab(activeTabId, {
             type: "ZEROKEY_REVEAL_TOKEN",
@@ -439,7 +436,7 @@
             tokenStates.set(token.id, {
               mode: "preview",
               ok: false,
-              error: (resp && resp.error) || "提取失败"
+              error: (resp && resp.error) || "读取失败"
             });
           }
           renderScanResult(lastScan);
@@ -473,7 +470,7 @@
           await navigator.clipboard.writeText(JSON.stringify(entry.payload, null, 2));
           btn.textContent = "已复制 ✓";
           setTimeout(() => {
-            btn.textContent = "复制 0key JSON";
+            btn.textContent = "复制 JSON";
           }, 1500);
         } catch {
           btn.textContent = "复制失败";
@@ -483,7 +480,7 @@
   }
 
   async function scanCurrentTab() {
-    contentEl.innerHTML = '<div class="loading">正在检测本机 0key 并扫描当前页面...</div>';
+    contentEl.innerHTML = '<div class="loading">正在连接 0key 并识别当前站点...</div>';
     tokenStates.clear();
     batchSummaryMsg = null;
 

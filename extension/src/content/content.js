@@ -111,13 +111,14 @@
     } else {
       const masked = token && token.maskedKey ? token.maskedKey : "sk-****";
       const jsonText = JSON.stringify(payload, null, 2);
-      const installCmd = extensionId ? `0key extension install-host --id ${extensionId}` : "";
+      const extIdText = extensionId || "";
       const nativeNotice = nativeError
         ? `<div class="zerokey-note">
-            <strong>未连接到本机 0key（Native Host）</strong>：${escapeHtml(nativeError)}<br/>
+            <strong>尚未与本机 0key 配对</strong><br/>
+            请打开 0key App → 在「供应商」或「设置」页点击 <strong>配对插件</strong>，粘贴下方扩展 ID 即可开启一键直连导入：<br/>
             ${
-              installCmd
-                ? `请在终端运行一次以下命令完成注册：<br/><code class="zerokey-code-inline">${escapeHtml(installCmd)}</code> <button type="button" id="zerokey-copy-cmd" class="zerokey-link-btn">复制命令</button>`
+              extIdText
+                ? `<code class="zerokey-code-inline">${escapeHtml(extIdText)}</code> <button type="button" id="zerokey-copy-cmd" class="zerokey-link-btn">复制扩展 ID</button>`
                 : ""
             }
           </div>`
@@ -163,13 +164,13 @@
       }
 
       const copyCmdBtn = modal.querySelector("#zerokey-copy-cmd");
-      if (copyCmdBtn && installCmd) {
+      if (copyCmdBtn && extIdText) {
         copyCmdBtn.addEventListener("click", async () => {
           try {
-            await navigator.clipboard.writeText(installCmd);
+            await navigator.clipboard.writeText(extIdText);
             copyCmdBtn.textContent = "已复制 ✓";
             setTimeout(() => {
-              copyCmdBtn.textContent = "复制命令";
+              copyCmdBtn.textContent = "复制扩展 ID";
             }, 1500);
           } catch {
             copyCmdBtn.textContent = "复制失败";

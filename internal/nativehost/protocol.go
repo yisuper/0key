@@ -1,15 +1,17 @@
 package nativehost
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
+	"time"
 
-	"github.com/agent-0key/agent-0key/internal/api"
 	"github.com/agent-0key/agent-0key/internal/store"
 )
 
@@ -21,11 +23,22 @@ const (
 	MaxMessageSize = 1024 * 1024
 )
 
+// ImportPayload mirrors the provider/key fields imported from browser extensions.
+type ImportPayload struct {
+	Type    string `json:"_type,omitempty"`
+	Text    string `json:"text,omitempty"`
+	URL     string `json:"url"`
+	Key     string `json:"key"`
+	Name    string `json:"name,omitempty"`
+	KeyName string `json:"key_name,omitempty"`
+	Group   string `json:"group,omitempty"`
+}
+
 // Request is a Native Messaging command sent by the browser extension.
 type Request struct {
-	Action   string              `json:"action"`
-	Payload  *api.ImportPayload  `json:"payload,omitempty"`
-	Payloads []api.ImportPayload `json:"payloads,omitempty"`
+	Action   string          `json:"action"`
+	Payload  *ImportPayload  `json:"payload,omitempty"`
+	Payloads []ImportPayload `json:"payloads,omitempty"`
 }
 
 // ImportSummary is the sanitized import result returned to the browser extension.
@@ -72,14 +85,30 @@ type Response struct {
 	Error   string            `json:"error,omitempty"`
 }
 
-// ImportFunc abstracts key import for unit testing; defaults to api.ImportKeyWithResult.
-type ImportFunc func(ctx context.Context, st *store.Store, payload api.ImportPayload) (*api.ImportResult, error)
+// ImportNotice is sent to a running local 0key gateway/GUI after a successful import
+// so the UI refreshes immediately and displays a notification.
+type ImportNotice struct {
+	ProviderName string `json:"provider_name"`
+	KeyName      string `json:"key_name,omitempty"`
+	KeyGroup     string `json:"key_group,omitempty"`
+	KeyMerged    bool   `json:"key_merged,omitempty"`
+	ModelsAdded  int    `json:"models_added,omitempty"`
+	ModelsTotal  int    `json:"models_total,omitempty"`
+	BatchCount   int    `json:"batch_count,omitempty"`
+}
+
+// ImportFunc imports a single key and returns a sanitized ImportSummary.
+type ImportFunc func(ctx context.Context, st *store.Store, payload ImportPayload) (*ImportSummary, error)
+
+// NotifyFunc notifies a running local 0key instance after import; optional.
+type NotifyFunc func(ctx context.Context, port int, notice ImportNotice)
 
 // Options configures Serve.
 type Options struct {
 	Version  string
 	Store    *store.Store
 	ImportFn ImportFunc
+	NotifyFn NotifyFunc
 }
 
 // ReadMessage reads a single length-prefixed Native Messaging JSON frame.
@@ -119,11 +148,6 @@ func WriteMessage(w io.Writer, v any) error {
 
 // Serve processes Native Messaging requests from r and writes responses to w until EOF.
 func Serve(ctx context.Context, r io.Reader, w io.Writer, opts Options) error {
-	importFn := opts.ImportFn
-	if importFn == nil {
-		importFn = api.ImportKeyWithResult
-	}
-
 	st := opts.Store
 	if st == nil {
 		var err error
@@ -135,7 +159,15 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, opts Options) error {
 	}
 
 	// Preload store once so outbound proxy configuration is applied before upstream requests.
-	_, _ = st.Load()
+	gwPort := store.DefaultGatewayPort
+	if d, err := st.Load(); err == nil && d != nil && d.GatewayPort > 0 {
+		gwPort = d.GatewayPort
+	}
+
+	notifyFn := opts.NotifyFn
+	if notifyFn == nil {
+		notifyFn = defaultNotifyRunningGateway
+	}
 
 	for {
 		raw, err := ReadMessage(r)
@@ -155,14 +187,14 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, opts Options) error {
 			continue
 		}
 
-		resp := handleRequest(ctx, st, importFn, opts.Version, req)
+		resp := handleRequest(ctx, st, opts.ImportFn, notifyFn, gwPort, opts.Version, req)
 		if err := WriteMessage(w, resp); err != nil {
 			return err
 		}
 	}
 }
 
-func handleRequest(ctx context.Context, st *store.Store, importFn ImportFunc, version string, req Request) Response {
+func handleRequest(ctx context.Context, st *store.Store, importFn ImportFunc, notifyFn NotifyFunc, gwPort int, version string, req Request) Response {
 	action := strings.TrimSpace(req.Action)
 	switch action {
 	case "ping":
@@ -174,27 +206,44 @@ func handleRequest(ctx context.Context, st *store.Store, importFn ImportFunc, ve
 		}
 
 	case "import_key":
+		if importFn == nil {
+			return Response{OK: false, Action: "import_key", Error: "import handler not configured"}
+		}
 		if req.Payload == nil {
 			return Response{OK: false, Action: "import_key", Error: "missing payload"}
 		}
-		res, err := importFn(ctx, st, *req.Payload)
+		summary, err := importFn(ctx, st, *req.Payload)
 		if err != nil {
 			return Response{OK: false, Action: "import_key", Error: err.Error()}
+		}
+		if summary != nil && notifyFn != nil {
+			notifyFn(ctx, gwPort, ImportNotice{
+				ProviderName: summary.ProviderName,
+				KeyName:      summary.KeyName,
+				KeyGroup:     summary.KeyGroup,
+				KeyMerged:    summary.KeyMerged,
+				ModelsAdded:  summary.ModelsAdded,
+				ModelsTotal:  summary.ModelsTotal,
+			})
 		}
 		return Response{
 			OK:     true,
 			Action: "import_key",
-			Result: summarizeImport(res),
+			Result: summary,
 		}
 
 	case "import_batch":
+		if importFn == nil {
+			return Response{OK: false, Action: "import_batch", Error: "import handler not configured"}
+		}
 		if len(req.Payloads) == 0 {
 			return Response{OK: false, Action: "import_batch", Error: "payloads list is empty"}
 		}
 		results := make([]BatchItemResult, 0, len(req.Payloads))
 		summary := &BatchSummary{Total: len(req.Payloads)}
+		var lastSuccess *ImportSummary
 		for i, p := range req.Payloads {
-			res, err := importFn(ctx, st, p)
+			itemSummary, err := importFn(ctx, st, p)
 			if err != nil {
 				summary.Failed++
 				results = append(results, BatchItemResult{
@@ -205,17 +254,29 @@ func handleRequest(ctx context.Context, st *store.Store, importFn ImportFunc, ve
 				})
 				continue
 			}
-			itemSummary := summarizeImport(res)
-			if itemSummary.KeyMerged {
+			lastSuccess = itemSummary
+			if itemSummary != nil && itemSummary.KeyMerged {
 				summary.Merged++
 			} else {
 				summary.Imported++
 			}
+			keyName := p.KeyName
+			if itemSummary != nil && itemSummary.KeyName != "" {
+				keyName = itemSummary.KeyName
+			}
 			results = append(results, BatchItemResult{
 				Index:   i,
-				KeyName: itemSummary.KeyName,
+				KeyName: keyName,
 				OK:      true,
 				Result:  itemSummary,
+			})
+		}
+		if lastSuccess != nil && notifyFn != nil {
+			notifyFn(ctx, gwPort, ImportNotice{
+				ProviderName: lastSuccess.ProviderName,
+				KeyName:      lastSuccess.KeyName,
+				KeyGroup:     lastSuccess.KeyGroup,
+				BatchCount:   summary.Imported + summary.Merged,
 			})
 		}
 		return Response{
@@ -234,25 +295,25 @@ func handleRequest(ctx context.Context, st *store.Store, importFn ImportFunc, ve
 	}
 }
 
-func summarizeImport(res *api.ImportResult) *ImportSummary {
-	if res == nil {
-		return nil
+func defaultNotifyRunningGateway(ctx context.Context, port int, notice ImportNotice) {
+	if port <= 0 {
+		port = store.DefaultGatewayPort
 	}
-	s := &ImportSummary{
-		ProviderMerged: res.ProviderMerged,
-		KeyMerged:      res.KeyMerged,
-		ModelsAdded:    res.ModelsAdded,
-		ModelsTotal:    res.ModelsTotal,
+	body, err := json.Marshal(notice)
+	if err != nil {
+		return
 	}
-	if res.Provider != nil {
-		s.ProviderID = res.Provider.ID
-		s.ProviderName = res.Provider.Name
-		s.ProviderURL = res.Provider.URL
+	reqCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/0key/api/extension/notify", port), bytes.NewReader(body))
+	if err != nil {
+		return
 	}
-	if res.Key != nil {
-		s.KeyID = res.Key.ID
-		s.KeyName = res.Key.Name
-		s.KeyGroup = res.Key.Group
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	resp, err := client.Do(req)
+	if err != nil {
+		return
 	}
-	return s
+	_ = resp.Body.Close()
 }

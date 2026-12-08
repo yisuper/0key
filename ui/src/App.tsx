@@ -25,6 +25,8 @@ import {
   type BackupSettings,
   type DoctorIssue,
   type DoctorReport,
+  type ExtensionImportNotice,
+  type ExtensionStatus,
   type HistoryEntry,
   type ModelItem,
   type ModelRef,
@@ -640,6 +642,8 @@ export default function App() {
   const [agents, setAgents] = useState<AgentItem[]>([])
   const [providers, setProviders] = useState<ProviderItem[]>([])
   const [activity, setActivity] = useState<ActivityEntry[]>([])
+  const [extStatus, setExtStatus] = useState<ExtensionStatus | null>(null)
+  const [pairModalOpen, setPairModalOpen] = useState(false)
 
   // Drill-down selections
   const [selAgentId, setSelAgentId] = useState<string | null>(null)
@@ -728,10 +732,16 @@ export default function App() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [st, ag, pr] = await Promise.all([api.status(), api.agents(), api.providers()])
+      const [st, ag, pr, ext] = await Promise.all([
+        api.status(),
+        api.agents(),
+        api.providers(),
+        api.extensionStatus().catch(() => null),
+      ])
       setStatus(st)
       setAgents(ag.agents || [])
       setProviders(pr.providers || [])
+      if (ext) setExtStatus(ext)
       setNeedsAuth(false)
     } catch (err) {
       handleErr(err)
@@ -783,11 +793,23 @@ export default function App() {
         loadAll()
       } catch {}
     })
+    es.addEventListener('extension_imported', (ev) => {
+      try {
+        const d = JSON.parse((ev as MessageEvent).data) as ExtensionImportNotice
+        if (d.batch_count && d.batch_count > 1) {
+          notify(t('ext.importedBatchToast', { count: d.batch_count, provider: d.provider_name || '' }))
+        } else {
+          const target = d.key_name ? `${d.provider_name} / ${d.key_name}` : d.provider_name
+          notify(t('ext.importedToast', { target, models: d.models_total ?? 0 }))
+        }
+        loadAll()
+      } catch {}
+    })
     es.addEventListener('quit_requested', () => {
       setQuitStep(1)
     })
     return () => es.close()
-  }, [needsAuth, loadAll, notify])
+  }, [needsAuth, loadAll, notify, t])
 
   // Poll lightweight in-process desktop signals (quit_requested, tray state sync).
   // Bypasses SSE buffering in WebView2 and Wails ExecJS runtimeLoaded gating.
@@ -1021,6 +1043,8 @@ export default function App() {
           <ProvidersPage
             providers={providers}
             allowKeys={allowKeys}
+            extStatus={extStatus}
+            onOpenPairModal={() => setPairModalOpen(true)}
             onSelect={setSelProvId}
             onSelectKeyAndTest={(pid, kid) => {
               setSelProvId(pid)
@@ -1089,6 +1113,8 @@ export default function App() {
         {tab === 'settings' && status && (
           <SettingsPage
             status={status}
+            extStatus={extStatus}
+            onOpenPairModal={() => setPairModalOpen(true)}
             appearance={appearance}
             onChangeAppearance={(next) => {
               setAppearance(next)
@@ -1106,6 +1132,16 @@ export default function App() {
         )}
         </div>
       </main>
+
+      {pairModalOpen && (
+        <ExtensionPairModal
+          extStatus={extStatus}
+          onClose={() => setPairModalOpen(false)}
+          onUpdated={(next) => setExtStatus(next)}
+          onNotify={notify}
+          onError={handleErr}
+        />
+      )}
 
       {ctxMenu && (
         <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} onClick={(e) => e.stopPropagation()}>
@@ -2223,6 +2259,8 @@ function AgentDetailPage({
 function ProvidersPage({
   providers,
   allowKeys,
+  extStatus,
+  onOpenPairModal,
   onSelect,
   onSelectKeyAndTest,
   onOpenCtxMenu,
@@ -2234,6 +2272,8 @@ function ProvidersPage({
 }: {
   providers: ProviderItem[]
   allowKeys: boolean
+  extStatus: ExtensionStatus | null
+  onOpenPairModal: () => void
   onSelect: (id: string) => void
   onSelectKeyAndTest: (provId: string, keyId: string) => void
   onOpenCtxMenu: (m: CtxMenuState) => void
@@ -2413,6 +2453,10 @@ function ProvidersPage({
       <div className="header">
         <h1>{t('providers.title')}</h1>
         <div className="row-actions">
+          <button className="btn" onClick={onOpenPairModal}>
+            {extStatus && extStatus.paired_count > 0 && <span className="ext-dot" />}
+            {t('ext.pairBtn')}
+          </button>
           <button className="btn" disabled={importing} onClick={handleImportFromClipboard}>
             {importing ? t('common.importing') : t('providers.importClipboard')}
           </button>
@@ -2510,9 +2554,22 @@ function ProvidersPage({
           </form>
         </div>
       )}
-      <div className="row-list">
-        {enabledProviders.length === 0 && <div className="row"><span className="row-sub">{t('providers.noEnabled')}</span></div>}
-        {enabledProviders.map((p, idx) => {
+      {providers.length === 0 ? (
+        <div className="empty-guide-card">
+          <div className="empty-guide-title">{t('providers.emptyGuideTitle')}</div>
+          <p className="empty-guide-desc">{t('providers.emptyGuideDesc')}</p>
+          <div className="row-actions" style={{ marginTop: 12 }}>
+            <button className="btn primary" onClick={onOpenPairModal}>
+              {extStatus && extStatus.paired_count > 0 && <span className="ext-dot on-primary" />}
+              {t('ext.pairBtn')}
+            </button>
+            <button className="btn" onClick={() => setAdding(true)}>{t('common.addPlus')}</button>
+          </div>
+        </div>
+      ) : (
+        <div className="row-list">
+          {enabledProviders.length === 0 && <div className="row"><span className="row-sub">{t('providers.noEnabled')}</span></div>}
+          {enabledProviders.map((p, idx) => {
           const enabled = p.keys.reduce((acc, k) => acc + k.models.filter((m) => m.enabled).length, 0)
           return (
             <div
@@ -2568,6 +2625,7 @@ function ProvidersPage({
           )
         })}
       </div>
+      )}
 
       {disabledProviders.length > 0 && (
         <div className="section">
@@ -3814,6 +3872,8 @@ function GatewayPage({ status }: { status: StatusResponse }) {
 
 function SettingsPage({
   status,
+  extStatus,
+  onOpenPairModal,
   appearance,
   onChangeAppearance,
   language,
@@ -3823,6 +3883,8 @@ function SettingsPage({
   onError,
 }: {
   status: StatusResponse
+  extStatus: ExtensionStatus | null
+  onOpenPairModal: () => void
   appearance: 'auto' | 'light' | 'dark'
   onChangeAppearance: (next: 'auto' | 'light' | 'dark') => void
   language: LanguagePref
@@ -4011,6 +4073,26 @@ function SettingsPage({
               <span className="switch-thumb" />
             </button>
           </div>
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-title">
+              <span>{t('ext.settingsTitle')}</span>
+              {extStatus && (
+                <span className={`badge ${extStatus.paired_count > 0 ? 'ok' : ''}`} style={{ marginLeft: 8 }}>
+                  {extStatus.paired_count > 0 ? t('ext.pairedBadge') : t('ext.notPairedBadge')}
+                </span>
+              )}
+            </div>
+            <div className="row-sub">
+              {extStatus && extStatus.paired_count > 0
+                ? t('ext.settingsSubPaired', { count: extStatus.paired_count })
+                : t('ext.settingsSubUnpaired')}
+            </div>
+          </div>
+          <button type="button" className="btn" onClick={onOpenPairModal}>
+            {extStatus && extStatus.paired_count > 0 ? t('ext.manage') : t('ext.pairBtn')}
+          </button>
         </div>
         <div className="row">
           <div className="row-main">
@@ -4909,6 +4991,158 @@ function AgentHistoryModal({
           </div>
         )}
       </div>
+    </div>
+  )
+}
+
+
+function ExtensionPairModal({
+  extStatus,
+  onClose,
+  onUpdated,
+  onNotify,
+  onError,
+}: {
+  extStatus: ExtensionStatus | null
+  onClose: () => void
+  onUpdated: (next: ExtensionStatus) => void
+  onNotify: (msg: string) => void
+  onError: (e: unknown) => void
+}) {
+  const { t } = useI18n()
+  const [status, setStatus] = useState<ExtensionStatus | null>(extStatus)
+  const [extId, setExtId] = useState('')
+  const [browser, setBrowser] = useState('all')
+  const [busy, setBusy] = useState(false)
+  const [errMsg, setErrMsg] = useState('')
+
+  useEffect(() => {
+    api.extensionStatus().then((st) => {
+      setStatus(st)
+      onUpdated(st)
+    }).catch(() => {})
+  }, [onUpdated])
+
+  const pairedBrowsers = (status?.browsers || []).filter((b) => b.installed)
+
+  const handlePair = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const trimmed = extId.trim()
+    if (!trimmed) return
+    setBusy(true)
+    setErrMsg('')
+    try {
+      const res = await api.installExtensionHost({
+        browsers: [browser],
+        extension_id: trimmed,
+      })
+      setStatus(res.status)
+      onUpdated(res.status)
+      setExtId('')
+      onNotify(t('ext.pairedSuccess', { count: res.status.paired_count }))
+    } catch (err) {
+      const msg = err instanceof APIError ? err.message : String(err)
+      setErrMsg(msg)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleUnpairAll = async () => {
+    setBusy(true)
+    setErrMsg('')
+    try {
+      const res = await api.uninstallExtensionHost(['all'])
+      setStatus(res.status)
+      onUpdated(res.status)
+      onNotify(t('ext.unpairedSuccess'))
+    } catch (err) {
+      onError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={() => !busy && onClose()}>
+      <form className="modal" onSubmit={handlePair} onClick={(e) => e.stopPropagation()}>
+        <div className="header" style={{ marginBottom: 0 }}>
+          <h2 style={{ margin: 0 }}>{t('ext.modalTitle')}</h2>
+          {status && (
+            <span className={`badge ${status.paired_count > 0 ? 'ok' : ''}`}>
+              {status.paired_count > 0 ? t('ext.pairedBadge') : t('ext.notPairedBadge')}
+            </span>
+          )}
+        </div>
+
+        <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>
+          {t('ext.modalDesc')}
+        </p>
+
+        <div className="ext-steps">
+          <div className="ext-steps-title">{t('ext.stepsTitle')}</div>
+          <div>{t('ext.step1')}</div>
+          <div>{t('ext.step2')}</div>
+          <div>{t('ext.step3')}</div>
+        </div>
+
+        <div className="field-group">
+          <div className="field-label"><span>{t('ext.extensionIdLabel')}</span></div>
+          <input
+            {...NO_AUTO_CAP}
+            className="input mono"
+            placeholder={t('ext.extensionIdPlaceholder')}
+            value={extId}
+            onChange={(e) => {
+              setExtId(e.target.value)
+              if (errMsg) setErrMsg('')
+            }}
+            required
+            autoFocus
+          />
+        </div>
+
+        <div className="field-group">
+          <div className="field-label"><span>{t('ext.browsersLabel')}</span></div>
+          <select className="input" value={browser} onChange={(e) => setBrowser(e.target.value)}>
+            <option value="all">{t('ext.allBrowsers')}</option>
+            {(status?.supported_browsers || ['chrome', 'edge', 'chromium', 'brave']).map((b) => (
+              <option key={b} value={b}>{b}</option>
+            ))}
+          </select>
+        </div>
+
+        {errMsg && (
+          <p style={{ margin: 0, color: 'var(--danger)', fontSize: 13 }}>{errMsg}</p>
+        )}
+
+        {pairedBrowsers.length > 0 && (
+          <div className="ext-paired-list">
+            <div className="ext-steps-title">{t('ext.registeredSection')}</div>
+            {pairedBrowsers.map((b) => (
+              <div key={b.browser} className="ext-paired-item">
+                <span className="ext-dot" />
+                <strong>{b.browser}</strong>
+                <span className="row-sub mono" style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {(b.allowed_origins || []).map((o) => o.replace(/^chrome-extension:\/\//, '').replace(/\/$/, '')).join(', ')}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="modal-footer">
+          {pairedBrowsers.length > 0 && (
+            <button type="button" className="btn danger" style={{ marginRight: 'auto' }} disabled={busy} onClick={handleUnpairAll}>
+              {t('ext.unpairAll')}
+            </button>
+          )}
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>{t('common.close')}</button>
+          <button type="submit" className="btn primary" disabled={busy || !extId.trim()}>
+            {busy ? t('ext.pairing') : t('ext.pairSubmit')}
+          </button>
+        </div>
+      </form>
     </div>
   )
 }

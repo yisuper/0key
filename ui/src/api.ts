@@ -207,6 +207,32 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T
 }
 
+export interface ExtensionBrowserStatus {
+  browser: string
+  installed: boolean
+  manifest_path: string
+  launcher_path?: string
+  allowed_origins?: string[]
+  error?: string
+}
+
+export interface ExtensionStatus {
+  host_name: string
+  supported_browsers: string[]
+  browsers: ExtensionBrowserStatus[]
+  paired_count: number
+}
+
+export interface ExtensionImportNotice {
+  provider_name: string
+  key_name?: string
+  key_group?: string
+  key_merged?: boolean
+  models_added?: number
+  models_total?: number
+  batch_count?: number
+}
+
 export const api = {
   login: (key: string) => req<{ ok: boolean }>('/0key/auth/login', { method: 'POST', body: JSON.stringify({ key }) }),
   status: () => req<StatusResponse>('/0key/api/status'),
@@ -380,6 +406,17 @@ export const api = {
   },
 
   pollApp: () => req<{ quit_requested: boolean; state_version: number }>('/0key/api/app/poll'),
+  extensionStatus: () => req<ExtensionStatus>('/0key/api/extension/status'),
+  installExtensionHost: (body: { browsers?: string[]; extension_id: string; replace?: boolean }) =>
+    req<{ status: ExtensionStatus }>('/0key/api/extension/install-host', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  uninstallExtensionHost: (browsers?: string[]) =>
+    req<{ removed: string[]; status: ExtensionStatus }>('/0key/api/extension/uninstall-host', {
+      method: 'POST',
+      body: JSON.stringify({ browsers: browsers || ['all'] }),
+    }),
   hideApp: () => req<{ hidden: boolean }>('/0key/api/app/hide', { method: 'POST' }),
   quitApp: (restore: boolean) =>
     req<{ quitting: boolean; restored?: string[] }>('/0key/api/app/quit', {

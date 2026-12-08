@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -8,7 +9,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/agent-0key/agent-0key/internal/api"
 	"github.com/agent-0key/agent-0key/internal/nativehost"
+	"github.com/agent-0key/agent-0key/internal/store"
 )
 
 func nativeHostCmd(version string) *cobra.Command {
@@ -21,6 +24,37 @@ func nativeHostCmd(version string) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return nativehost.Serve(cmd.Context(), os.Stdin, os.Stdout, nativehost.Options{
 				Version: version,
+				ImportFn: func(ctx context.Context, st *store.Store, p nativehost.ImportPayload) (*nativehost.ImportSummary, error) {
+					res, err := api.ImportKeyWithResult(ctx, st, api.ImportPayload{
+						Type:    p.Type,
+						Text:    p.Text,
+						URL:     p.URL,
+						Key:     p.Key,
+						Name:    p.Name,
+						KeyName: p.KeyName,
+						Group:   p.Group,
+					})
+					if err != nil {
+						return nil, err
+					}
+					summary := &nativehost.ImportSummary{
+						ProviderMerged: res.ProviderMerged,
+						KeyMerged:      res.KeyMerged,
+						ModelsAdded:    res.ModelsAdded,
+						ModelsTotal:    res.ModelsTotal,
+					}
+					if res.Provider != nil {
+						summary.ProviderID = res.Provider.ID
+						summary.ProviderName = res.Provider.Name
+						summary.ProviderURL = res.Provider.URL
+					}
+					if res.Key != nil {
+						summary.KeyID = res.Key.ID
+						summary.KeyName = res.Key.Name
+						summary.KeyGroup = res.Key.Group
+					}
+					return summary, nil
+				},
 			})
 		},
 	}

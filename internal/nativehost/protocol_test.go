@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agent-0key/agent-0key/internal/api"
 	"github.com/agent-0key/agent-0key/internal/store"
 )
 
@@ -44,7 +43,7 @@ func TestServePingAndImport(t *testing.T) {
 	in.Write(encodeFrame(t, Request{Action: "ping"}))
 	in.Write(encodeFrame(t, Request{
 		Action: "import_key",
-		Payload: &api.ImportPayload{
+		Payload: &ImportPayload{
 			Name:    "Demo NewAPI",
 			URL:     "https://api.example.com",
 			KeyName: "prod",
@@ -54,20 +53,25 @@ func TestServePingAndImport(t *testing.T) {
 	}))
 	in.Write(encodeFrame(t, Request{
 		Action: "import_batch",
-		Payloads: []api.ImportPayload{
+		Payloads: []ImportPayload{
 			{Name: "Demo", URL: "https://api.example.com", KeyName: "k1", Group: "default", Key: "sk-111"},
 			{Name: "Demo", URL: "https://api.example.com", KeyName: "k2", Group: "vip", Key: "sk-222"},
 			{Name: "Demo", URL: "https://api.example.com", KeyName: "bad", Group: "default", Key: "sk-bad"},
 		},
 	}))
 
-	mockImport := func(_ context.Context, _ *store.Store, p api.ImportPayload) (*api.ImportResult, error) {
+	var notices []ImportNotice
+	mockImport := func(_ context.Context, _ *store.Store, p ImportPayload) (*ImportSummary, error) {
 		if p.Key == "sk-bad" {
 			return nil, errors.New("401 unauthorized")
 		}
-		return &api.ImportResult{
-			Provider:       &store.Provider{ID: "prv_1", Name: p.Name, URL: p.URL},
-			Key:            &store.Key{ID: "key_1", Name: p.KeyName, Group: p.Group},
+		return &ImportSummary{
+			ProviderID:     "prv_1",
+			ProviderName:   p.Name,
+			ProviderURL:    p.URL,
+			KeyID:          "key_1",
+			KeyName:        p.KeyName,
+			KeyGroup:       p.Group,
 			ProviderMerged: p.KeyName == "k2",
 			KeyMerged:      p.KeyName == "k2",
 			ModelsAdded:    5,
@@ -80,9 +84,15 @@ func TestServePingAndImport(t *testing.T) {
 		Version:  "0.9.0-test",
 		Store:    st,
 		ImportFn: mockImport,
+		NotifyFn: func(_ context.Context, _ int, n ImportNotice) {
+			notices = append(notices, n)
+		},
 	})
 	if err != nil {
 		t.Fatalf("Serve returned error: %v", err)
+	}
+	if len(notices) != 2 {
+		t.Fatalf("expected 2 import notices (single + batch), got %d", len(notices))
 	}
 
 	// Ensure plaintext secret is NEVER present anywhere in stdout response stream.

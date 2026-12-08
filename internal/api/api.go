@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/agent-0key/agent-0key/internal/agents"
@@ -62,10 +63,12 @@ type Server struct {
 	probeHTTPS     func(ctx context.Context, rawURL string) bool
 	verifyKey      func(ctx context.Context, baseURL, secret string, cat *catalog.Catalog) ([]store.Model, error)
 
-	mu     sync.Mutex // serializes store mutations
-	evMu   sync.Mutex
-	evSubs map[uint64]chan sseEvent
-	nextID uint64
+	mu           sync.Mutex // serializes store mutations
+	evMu         sync.Mutex
+	evSubs       map[uint64]chan sseEvent
+	nextID       uint64
+	pendingQuit  atomic.Bool
+	stateVersion atomic.Uint64
 }
 
 type sseEvent struct {
@@ -154,21 +157,32 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /0key/api/activity", s.handleListActivity)
 	mux.HandleFunc("GET /0key/api/events", s.handleEvents)
+	mux.HandleFunc("GET /0key/api/app/poll", s.handleAppPoll)
 	mux.HandleFunc("POST /0key/api/app/hide", s.handleAppHide)
 	mux.HandleFunc("POST /0key/api/app/quit", s.handleAppQuit)
 
 	return mux
 }
 
-// RequestQuit broadcasts a quit_requested event to connected desktop UI clients.
+// RequestQuit marks a pending quit prompt for desktop polling and broadcasts
+// a quit_requested SSE event to connected UI clients.
 func (s *Server) RequestQuit() {
+	s.pendingQuit.Store(true)
 	s.broadcast("quit_requested", map[string]bool{"ok": true})
 }
 
-// NotifyStateChanged broadcasts a state_changed event to connected UI clients
-// without re-triggering the desktop host's OnStateChanged hook.
+// NotifyStateChanged bumps the state version for desktop polling and broadcasts
+// a state_changed SSE event without re-triggering the desktop host's OnStateChanged hook.
 func (s *Server) NotifyStateChanged() {
+	s.stateVersion.Add(1)
 	s.broadcastOnly("state_changed", map[string]bool{"ok": true})
+}
+
+func (s *Server) handleAppPoll(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"quit_requested": s.pendingQuit.Swap(false),
+		"state_version":  s.stateVersion.Load(),
+	})
 }
 
 func (s *Server) handleAppHide(w http.ResponseWriter, _ *http.Request) {

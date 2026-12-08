@@ -787,26 +787,38 @@ export default function App() {
     return () => es.close()
   }, [needsAuth, loadAll, notify])
 
-  // Listen for direct desktop host events dispatched via Wails ExecJS
-  // (bypasses SSE buffering in WebView2's in-process asset handler).
+  // Poll lightweight in-process desktop signals (quit_requested, tray state sync).
+  // Bypasses SSE buffering in WebView2 and Wails ExecJS runtimeLoaded gating.
+  const stateVersionRef = useRef<number | null>(null)
   useEffect(() => {
-    const onQuit = () => {
-      delete (window as unknown as { __zerokeyPendingQuit?: boolean }).__zerokeyPendingQuit
-      setQuitStep(1)
+    if (!status?.capabilities.is_desktop) return
+    let active = true
+    const poll = () => {
+      api.pollApp().then((res) => {
+        if (!active) return
+        if (res.quit_requested) {
+          setQuitStep(1)
+        }
+        if (stateVersionRef.current !== null && res.state_version !== stateVersionRef.current) {
+          loadAll()
+        }
+        stateVersionRef.current = res.state_version
+      }).catch(() => {})
     }
-    const onStateChanged = () => {
-      loadAll()
+    poll()
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') poll()
     }
-    window.addEventListener('zerokey:quit_requested', onQuit)
-    window.addEventListener('zerokey:state_changed', onStateChanged)
-    if ((window as unknown as { __zerokeyPendingQuit?: boolean }).__zerokeyPendingQuit) {
-      onQuit()
-    }
+    window.addEventListener('focus', poll)
+    document.addEventListener('visibilitychange', onVisibility)
+    const timer = window.setInterval(poll, 1000)
     return () => {
-      window.removeEventListener('zerokey:quit_requested', onQuit)
-      window.removeEventListener('zerokey:state_changed', onStateChanged)
+      active = false
+      window.removeEventListener('focus', poll)
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.clearInterval(timer)
     }
-  }, [loadAll])
+  }, [status?.capabilities.is_desktop, loadAll])
 
   // Also intercept Alt+Q / Cmd+Q inside the desktop WebView.
   useEffect(() => {

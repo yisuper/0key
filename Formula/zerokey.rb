@@ -1,4 +1,4 @@
-class ZeroKey < Formula
+class Zerokey < Formula
   desc "Manage LLM API keys behind a local gateway and configure coding agents"
   homepage "https://github.com/yisuper/0key"
   license "MIT"

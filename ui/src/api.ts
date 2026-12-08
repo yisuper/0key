@@ -185,6 +185,12 @@ export interface StatusResponse {
     allow_key_access: boolean
     owns_gateway?: boolean
   }
+  vault?: {
+    initialized: boolean
+    unlocked: boolean
+    needs_setup: boolean
+    iterations?: number
+  }
 }
 
 export class APIError extends Error {
@@ -424,6 +430,25 @@ export const api = {
     req<{ status: ExtensionStatus }>('/0key/api/extension/install-host', {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+  vaultSetup: (password: string) =>
+    req<{ initialized: boolean; unlocked: boolean; needs_setup: boolean }>('/0key/api/vault/setup', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  vaultUnlock: (password: string) =>
+    req<{ initialized: boolean; unlocked: boolean; needs_setup: boolean }>('/0key/api/vault/unlock', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  vaultLock: () =>
+    req<{ initialized: boolean; unlocked: boolean; needs_setup: boolean }>('/0key/api/vault/lock', {
+      method: 'POST',
+    }),
+  vaultChangePassword: (current_password: string, new_password: string) =>
+    req<{ initialized: boolean; unlocked: boolean; needs_setup: boolean }>('/0key/api/vault/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ current_password, new_password }),
     }),
   uninstallExtensionHost: (browsers?: string[]) =>
     req<{ removed: string[]; status: ExtensionStatus }>('/0key/api/extension/uninstall-host', {

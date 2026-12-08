@@ -909,6 +909,18 @@ export default function App() {
 
   const showGateway = status?.settings.show_gateway_page ?? false
   const allowKeys = status?.capabilities.allow_key_access ?? false
+  const vault = status?.vault
+
+  if (allowKeys && vault && (vault.needs_setup || !vault.unlocked)) {
+    return (
+      <I18nProvider language={language}>
+        <VaultGate
+          needsSetup={vault.needs_setup}
+          onUnlocked={loadAll}
+        />
+      </I18nProvider>
+    )
+  }
 
   const undoBackup = async (id: string) => {
     try {
@@ -3925,6 +3937,48 @@ function SettingsPage({
   const [proxyImportNote, setProxyImportNote] = useState('')
   const [proxySaving, setProxySaving] = useState(false)
   const [syncingCatalog, setSyncingCatalog] = useState(false)
+  const [vaultModalOpen, setVaultModalOpen] = useState(false)
+  const [vaultCurPw, setVaultCurPw] = useState('')
+  const [vaultNewPw, setVaultNewPw] = useState('')
+  const [vaultConfirmPw, setVaultConfirmPw] = useState('')
+  const [vaultErr, setVaultErr] = useState('')
+  const [vaultSaving, setVaultSaving] = useState(false)
+
+  const submitChangeVaultPassword = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setVaultErr('')
+    if (vaultNewPw.length < 6) {
+      setVaultErr(t('vault.errTooShort'))
+      return
+    }
+    if (vaultNewPw !== vaultConfirmPw) {
+      setVaultErr(t('vault.errMismatch'))
+      return
+    }
+    setVaultSaving(true)
+    try {
+      await api.vaultChangePassword(vaultCurPw, vaultNewPw)
+      setVaultModalOpen(false)
+      setVaultCurPw('')
+      setVaultNewPw('')
+      setVaultConfirmPw('')
+      onNotify(t('vault.changed'))
+      onRefresh()
+    } catch (err) {
+      setVaultErr(err instanceof APIError ? err.message : String(err))
+    } finally {
+      setVaultSaving(false)
+    }
+  }
+
+  const lockVaultNow = async () => {
+    try {
+      await api.vaultLock()
+      onRefresh()
+    } catch (err) {
+      onError(err)
+    }
+  }
 
   const openProxyModal = () => {
     setProxyUrl(status.settings.proxy_url || '')
@@ -4041,6 +4095,33 @@ function SettingsPage({
             ))}
           </select>
         </div>
+
+        {status.capabilities.allow_key_access && status.vault?.initialized && (
+          <div className="row">
+            <div className="row-main">
+              <div className="row-title">{t('vault.settingsTitle')}</div>
+              <div className="row-sub">{t('vault.settingsSub')}</div>
+            </div>
+            <div className="row-actions">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setVaultCurPw('')
+                  setVaultNewPw('')
+                  setVaultConfirmPw('')
+                  setVaultErr('')
+                  setVaultModalOpen(true)
+                }}
+              >
+                {t('vault.changeBtn')}
+              </button>
+              <button type="button" className="btn ghost" onClick={lockVaultNow}>
+                {t('vault.lockNow')}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="row">
           <div className="row-main">
@@ -4241,6 +4322,58 @@ function SettingsPage({
               </button>
               <button type="submit" className="btn primary" disabled={proxySaving}>
                 {proxySaving ? t('common.saving') : t('common.save')}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {vaultModalOpen && (
+        <div className="modal-backdrop" onClick={() => !vaultSaving && setVaultModalOpen(false)}>
+          <form className="modal" onSubmit={submitChangeVaultPassword} onClick={(e) => e.stopPropagation()}>
+            <h2 style={{ margin: 0 }}>{t('vault.changeTitle')}</h2>
+            <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>{t('vault.changeSub')}</p>
+            <div className="field-group">
+              <div className="field-label"><span>{t('vault.currentPassword')}</span></div>
+              <input
+                {...NO_AUTO_CAP}
+                className="input"
+                type="password"
+                value={vaultCurPw}
+                onChange={(e) => setVaultCurPw(e.target.value)}
+                required
+                autoFocus
+              />
+            </div>
+            <div className="field-group">
+              <div className="field-label"><span>{t('vault.newPassword')}</span></div>
+              <input
+                {...NO_AUTO_CAP}
+                className="input"
+                type="password"
+                value={vaultNewPw}
+                onChange={(e) => setVaultNewPw(e.target.value)}
+                required
+              />
+            </div>
+            <div className="field-group">
+              <div className="field-label"><span>{t('vault.confirmPassword')}</span></div>
+              <input
+                {...NO_AUTO_CAP}
+                className="input"
+                type="password"
+                value={vaultConfirmPw}
+                onChange={(e) => setVaultConfirmPw(e.target.value)}
+                required
+              />
+            </div>
+            {vaultErr && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{vaultErr}</div>}
+            <div className="modal-footer">
+              <button type="button" className="btn" disabled={vaultSaving} onClick={() => setVaultModalOpen(false)}>
+                {t('common.cancel')}
+              </button>
+              <button type="submit" className="btn primary" disabled={vaultSaving}>
+                {vaultSaving ? t('common.saving') : t('common.save')}
               </button>
             </div>
           </form>
@@ -5266,6 +5399,91 @@ function AboutPage({
           </div>
         </div>
       </div>
+    </div>
+  )
+}
+
+function VaultGate({
+  needsSetup,
+  onUnlocked,
+}: {
+  needsSetup: boolean
+  onUnlocked: () => void
+}) {
+  const { t } = useI18n()
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setErr('')
+    if (needsSetup) {
+      if (password.length < 6) {
+        setErr(t('vault.errTooShort'))
+        return
+      }
+      if (password !== confirm) {
+        setErr(t('vault.errMismatch'))
+        return
+      }
+    }
+    setBusy(true)
+    try {
+      if (needsSetup) {
+        await api.vaultSetup(password)
+      } else {
+        await api.vaultUnlock(password)
+      }
+      setPassword('')
+      setConfirm('')
+      onUnlocked()
+    } catch (error) {
+      setErr(error instanceof APIError ? error.message : String(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="auth-screen">
+      <form className="auth-box" onSubmit={handleSubmit}>
+        <h2 style={{ margin: 0 }}><BrandLogo iconSize={24} fontSize={18} /></h2>
+        <div style={{ fontWeight: 600, fontSize: 15 }}>
+          {needsSetup ? t('vault.setupTitle') : t('vault.unlockTitle')}
+        </div>
+        <p className="row-sub" style={{ whiteSpace: 'normal', margin: 0 }}>
+          {needsSetup ? t('vault.setupDesc') : t('vault.unlockDesc')}
+        </p>
+        <input
+          {...NO_AUTO_CAP}
+          className="input"
+          type="password"
+          placeholder={t('vault.passwordPlaceholder')}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+          autoFocus
+        />
+        {needsSetup && (
+          <input
+            {...NO_AUTO_CAP}
+            className="input"
+            type="password"
+            placeholder={t('vault.confirmPlaceholder')}
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            required
+          />
+        )}
+        {err && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{err}</div>}
+        <button className="btn primary" type="submit" disabled={busy}>
+          {busy
+            ? (needsSetup ? t('vault.settingUp') : t('vault.unlocking'))
+            : (needsSetup ? t('vault.setupSubmit') : t('vault.unlockSubmit'))}
+        </button>
+      </form>
     </div>
   )
 }

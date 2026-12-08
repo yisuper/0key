@@ -316,5 +316,44 @@ func TestExportAppBackupToFile(t *testing.T) {
 	}
 }
 
+func TestVaultAPIEndpoints(t *testing.T) {
+	st := &store.Store{Dir: t.TempDir()}
+	srv := New(Options{Store: st, AllowKeyAccess: true})
+	h := srv.Handler()
+
+	// Setup vault
+	req := httptest.NewRequest(http.MethodPost, "/0key/api/vault/setup", strings.NewReader(`{"password":"master-pass-123"}`))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"unlocked":true`) {
+		t.Fatalf("vault setup failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Lock vault
+	req = httptest.NewRequest(http.MethodPost, "/0key/api/vault/lock", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"unlocked":false`) {
+		t.Fatalf("vault lock failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Wrong password -> 401
+	req = httptest.NewRequest(http.MethodPost, "/0key/api/vault/unlock", strings.NewReader(`{"password":"wrong-password"}`))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for wrong password, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Correct password -> 200 unlocked
+	req = httptest.NewRequest(http.MethodPost, "/0key/api/vault/unlock", strings.NewReader(`{"password":"master-pass-123"}`))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"unlocked":true`) {
+		t.Fatalf("vault unlock failed: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+
 
 

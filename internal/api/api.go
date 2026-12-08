@@ -173,6 +173,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /0key/api/activity", s.handleListActivity)
 	mux.HandleFunc("GET /0key/api/events", s.handleEvents)
 	mux.HandleFunc("GET /0key/api/app/poll", s.handleAppPoll)
+	mux.HandleFunc("GET /0key/api/vault/status", s.handleVaultStatus)
+	mux.HandleFunc("POST /0key/api/vault/setup", s.handleVaultSetup)
+	mux.HandleFunc("POST /0key/api/vault/unlock", s.handleVaultUnlock)
+	mux.HandleFunc("POST /0key/api/vault/lock", s.handleVaultLock)
+	mux.HandleFunc("POST /0key/api/vault/change-password", s.handleVaultChangePassword)
 	mux.HandleFunc("GET /0key/api/extension/status", s.handleExtensionStatus)
 	mux.HandleFunc("POST /0key/api/extension/install-host", s.handleExtensionInstallHost)
 	mux.HandleFunc("POST /0key/api/extension/uninstall-host", s.handleExtensionUninstallHost)
@@ -269,6 +274,97 @@ func (s *Server) requireKeyAccess(w http.ResponseWriter) bool {
 	return false
 }
 
+func (s *Server) handleVaultStatus(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.store.VaultStatus())
+}
+
+func (s *Server) handleVaultSetup(w http.ResponseWriter, r *http.Request) {
+	if !s.requireKeyAccess(w) {
+		return
+	}
+	var body struct {
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.store.SetupVault(body.Password); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, store.ErrVaultAlreadyInitialized) {
+			status = http.StatusConflict
+		}
+		writeErr(w, status, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "vault"})
+	writeJSON(w, http.StatusOK, s.store.VaultStatus())
+}
+
+func (s *Server) handleVaultUnlock(w http.ResponseWriter, r *http.Request) {
+	if !s.requireKeyAccess(w) {
+		return
+	}
+	var body struct {
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.store.UnlockVault(body.Password); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, store.ErrInvalidMasterPassword) {
+			status = http.StatusUnauthorized
+		}
+		writeErr(w, status, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "vault"})
+	writeJSON(w, http.StatusOK, s.store.VaultStatus())
+}
+
+func (s *Server) handleVaultLock(w http.ResponseWriter, _ *http.Request) {
+	if !s.requireKeyAccess(w) {
+		return
+	}
+	s.mu.Lock()
+	s.store.LockVault()
+	s.mu.Unlock()
+	s.broadcast("state_changed", map[string]string{"scope": "vault"})
+	writeJSON(w, http.StatusOK, s.store.VaultStatus())
+}
+
+func (s *Server) handleVaultChangePassword(w http.ResponseWriter, r *http.Request) {
+	if !s.requireKeyAccess(w) {
+		return
+	}
+	var body struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.store.ChangeMasterPassword(body.CurrentPassword, body.NewPassword); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, store.ErrInvalidMasterPassword) {
+			status = http.StatusUnauthorized
+		}
+		writeErr(w, status, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "vault"})
+	writeJSON(w, http.StatusOK, s.store.VaultStatus())
+}
+
 func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	d, err := s.store.Load()
 	if err != nil {
@@ -343,6 +439,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 			"allow_key_access": s.allowKeyAccess,
 			"owns_gateway":     s.gw != nil,
 		},
+		"vault": s.store.VaultStatus(),
 	})
 }
 

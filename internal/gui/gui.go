@@ -24,6 +24,7 @@ import (
 	"github.com/agent-0key/agent-0key/internal/api"
 	"github.com/agent-0key/agent-0key/internal/apply"
 	"github.com/agent-0key/agent-0key/internal/gateway"
+	"github.com/agent-0key/agent-0key/internal/nativehost"
 	"github.com/agent-0key/agent-0key/internal/store"
 	"github.com/agent-0key/agent-0key/internal/uiassets"
 )
@@ -277,11 +278,28 @@ func Run(s *store.Store) error {
 
 	// Single-gateway model: if no gateway is healthy on port (and not in direct mode),
 	// run one in-process. Secondary instances do not own the gateway or create a tray.
+	var allowQuit, closingForLite atomic.Bool
+	host := &desktopHost{
+		store:          s,
+		allowQuit:      &allowQuit,
+		closingForLite: &closingForLite,
+	}
+
 	var localGW *gateway.Gateway
+	var apiForGW *api.Server
 	if !d.GatewayDisabled {
 		if _, err := gateway.CheckHealth(port); err != nil {
 			localGW = gateway.New(s, gateway.Options{Port: port})
-			apiForGW := api.New(api.Options{Store: s, Gateway: localGW, AllowKeyAccess: false})
+			apiForGW = api.New(api.Options{
+				Store:          s,
+				Gateway:        localGW,
+				AllowKeyAccess: false,
+				OnExtensionImport: func(notice nativehost.ImportNotice) {
+					if host.api != nil {
+						host.api.BroadcastExtensionImport(notice)
+					}
+				},
+			})
 			localGW.SetAPIHandler(apiForGW.Handler())
 			go func() {
 				_ = gateway.ServeGateway(ctx, s, localGW)
@@ -289,14 +307,8 @@ func Run(s *store.Store) error {
 		}
 	}
 	ownsGateway := localGW != nil
-
-	var allowQuit, closingForLite atomic.Bool
-	host := &desktopHost{
-		store:          s,
-		ownsGateway:    ownsGateway,
-		allowQuit:      &allowQuit,
-		closingForLite: &closingForLite,
-	}
+	host.ownsGateway = ownsGateway
+	_ = apiForGW
 
 	// Desktop in-process handler: shares the exact same /0key/api and embedded SPA as WebUI,
 	// with desktop privileges (AllowKeyAccess=true) and no TCP auth overhead.

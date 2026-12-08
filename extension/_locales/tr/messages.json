@@ -1,0 +1,209 @@
+{
+  "extName": {
+    "message": "0key Companion"
+  },
+  "extDescription": {
+    "message": "New API ve diğer LLM sağlayıcı sitelerinden API anahtarlarını tek tıkla 0key uygulamasına aktarın."
+  },
+  "refresh": {
+    "message": "Yenile"
+  },
+  "refreshTitle": {
+    "message": "Rescan current page"
+  },
+  "connecting": {
+    "message": "Connecting to 0key and detecting site..."
+  },
+  "hostConnecting": {
+    "message": "Connecting to local 0key..."
+  },
+  "hostConnected": {
+    "message": "Connected to 0key"
+  },
+  "pairedBadge": {
+    "message": "Paired"
+  },
+  "hostUnpaired": {
+    "message": "Not paired with local 0key"
+  },
+  "unpairedBadge": {
+    "message": "Pair needed"
+  },
+  "pairGuideHtml": {
+    "message": "Copy the Extension ID below, open <strong>0key</strong> → Providers or Settings → click <strong>Pair Extension</strong> and paste it, then click Refresh."
+  },
+  "copyExtId": {
+    "message": "Copy Extension ID"
+  },
+  "copied": {
+    "message": "Copied ✓"
+  },
+  "copyFailed": {
+    "message": "Copy failed"
+  },
+  "cliAdvanced": {
+    "message": "Or register via CLI (advanced)"
+  },
+  "currentPage": {
+    "message": "Current Page"
+  },
+  "notSupportedBadge": {
+    "message": "Unsupported"
+  },
+  "notSupportedDesc": {
+    "message": "Open and sign in to a <strong>New API</strong> site to import API keys in one click."
+  },
+  "cannotReadPage": {
+    "message": "Unable to read current page"
+  },
+  "cannotReadHint": {
+    "message": "Please switch to an open provider webpage and refresh."
+  },
+  "detectedBadge": {
+    "message": "Detected"
+  },
+  "tokenListError": {
+    "message": "Failed to load tokens"
+  },
+  "reloadToSyncAuth": {
+    "message": "Refresh page to sync login state"
+  },
+  "reloading": {
+    "message": "Refreshing..."
+  },
+  "noTokens": {
+    "message": "No API keys found under this account. Create one on the site first."
+  },
+  "availableTokens": {
+    "message": "API Keys ($1)"
+  },
+  "importAll": {
+    "message": "Tümünü İçe Aktar"
+  },
+  "importing": {
+    "message": "Importing..."
+  },
+  "importBtn": {
+    "message": "0key ile İçe Aktar"
+  },
+  "importedBtn": {
+    "message": "Aktarıldı ✓"
+  },
+  "previewBtn": {
+    "message": "View"
+  },
+  "loading": {
+    "message": "Loading..."
+  },
+  "groupLabel": {
+    "message": "Group: $1"
+  },
+  "statusEnabled": {
+    "message": "Enabled"
+  },
+  "statusDisabled": {
+    "message": "Disabled"
+  },
+  "statusExpired": {
+    "message": "Expired"
+  },
+  "statusExhausted": {
+    "message": "Exhausted"
+  },
+  "statusUnknown": {
+    "message": "Unknown"
+  },
+  "unnamedToken": {
+    "message": "(Unnamed)"
+  },
+  "importedSuccess": {
+    "message": "✓ Imported to 0key · $1 models"
+  },
+  "importedSuccessAdded": {
+    "message": "✓ Imported to 0key · $1 models (+$2 new)"
+  },
+  "mergedSuccess": {
+    "message": "✓ Updated in 0key · $1 models"
+  },
+  "mergedSuccessAdded": {
+    "message": "✓ Updated in 0key · $1 models (+$2 new)"
+  },
+  "batchSummary": {
+    "message": "Batch import done: $1 new, $2 updated"
+  },
+  "batchSummaryFailed": {
+    "message": "Batch import done: $1 new, $2 updated, $3 failed"
+  },
+  "showPlain": {
+    "message": "Show"
+  },
+  "hidePlain": {
+    "message": "Hide"
+  },
+  "copyJsonHint": {
+    "message": "Paste into 0key clipboard import"
+  },
+  "copyJson": {
+    "message": "Copy JSON"
+  },
+  "copyImportJson": {
+    "message": "Copy 0key Import JSON"
+  },
+  "copiedJson": {
+    "message": "Copied JSON ✓"
+  },
+  "modalErrorTitle": {
+    "message": "0key Import Failed"
+  },
+  "modalPreviewTitle": {
+    "message": "0key Key Preview"
+  },
+  "providerNameLabel": {
+    "message": "Provider"
+  },
+  "baseUrlLabel": {
+    "message": "Base URL"
+  },
+  "keyNameLabel": {
+    "message": "Key Name"
+  },
+  "groupFieldLabel": {
+    "message": "Group"
+  },
+  "apiKeyLabel": {
+    "message": "API Key"
+  },
+  "methodLabel": {
+    "message": "Method"
+  },
+  "close": {
+    "message": "Close"
+  },
+  "unpairedModalNotice": {
+    "message": "<strong>Not paired with local 0key</strong><br/>Open 0key → Providers or Settings → click <strong>Pair Extension</strong> and paste this Extension ID for one-click import:"
+  },
+  "fallbackCopyNote": {
+    "message": "Click below to copy the standard 0key import JSON."
+  },
+  "toastImported": {
+    "message": "✓ Imported to 0key: $1 / $2 ($3 models)"
+  },
+  "toastMerged": {
+    "message": "✓ Updated in 0key: $1 / $2 ($3 models)"
+  },
+  "toastFailed": {
+    "message": "Import failed: $1"
+  },
+  "rowBtnTitle": {
+    "message": "Import this API key into 0key"
+  },
+  "errNoActiveTab": {
+    "message": "No active tab found"
+  },
+  "errScanFailed": {
+    "message": "Failed to scan page"
+  },
+  "errNeedsReload": {
+    "message": "Detected New API v1.0 in-memory JWT auth, but no Bearer token was captured yet. Refresh this page once and try again."
+  }
+}

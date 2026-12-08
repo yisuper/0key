@@ -157,3 +157,23 @@ func TestParseImportText(t *testing.T) {
 		t.Fatalf("expected error for non-JSON text")
 	}
 }
+
+
+func TestSanitizeImportName(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"Claude Code", "Claude_Code"},
+		{"  my   dev / key\t1 ", "my_dev_key_1"},
+		{"New API", "New_API"},
+		{"a\\b/c", "a_b_c"},
+		{"  /  ", ""},
+		{"normal-key_1", "normal-key_1"},
+	}
+	for _, tc := range cases {
+		if got := sanitizeImportName(tc.in); got != tc.want {
+			t.Errorf("sanitizeImportName(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

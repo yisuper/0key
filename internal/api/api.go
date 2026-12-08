@@ -25,6 +25,7 @@ import (
 	"github.com/agent-0key/agent-0key/internal/catalog"
 	"github.com/agent-0key/agent-0key/internal/doctor"
 	"github.com/agent-0key/agent-0key/internal/gateway"
+	"github.com/agent-0key/agent-0key/internal/nativehost"
 	"github.com/agent-0key/agent-0key/internal/netproxy"
 	"github.com/agent-0key/agent-0key/internal/provider"
 	"github.com/agent-0key/agent-0key/internal/store"
@@ -50,18 +51,20 @@ func (HeadlessHost) OnStateChanged()       {}
 
 // Options configures the management API handler.
 type Options struct {
-	Store          *store.Store
-	Gateway        *gateway.Gateway // optional; used for live activity/health
-	Host           Host
-	AllowKeyAccess bool // if false (WebUI default), reading/writing secrets returns 403
+	Store             *store.Store
+	Gateway           *gateway.Gateway // optional; used for live activity/health
+	Host              Host
+	AllowKeyAccess    bool // if false (WebUI default), reading/writing secrets returns 403
+	OnExtensionImport func(nativehost.ImportNotice)
 }
 
 // Server implements the /0key/api/... JSON & SSE endpoints.
 type Server struct {
-	store          *store.Store
-	gw             *gateway.Gateway
-	host           Host
-	allowKeyAccess bool
+	store             *store.Store
+	gw                *gateway.Gateway
+	host              Host
+	allowKeyAccess    bool
+	onExtensionImport func(nativehost.ImportNotice)
 	probeHTTPS     func(ctx context.Context, rawURL string) bool
 	verifyKey      func(ctx context.Context, baseURL, secret string, cat *catalog.Catalog) ([]store.Model, error)
 
@@ -86,10 +89,11 @@ func New(opts Options) *Server {
 	}
 	allowKeys := opts.AllowKeyAccess || host.IsDesktop()
 	srv := &Server{
-		store:          opts.Store,
-		gw:             opts.Gateway,
-		host:           host,
-		allowKeyAccess: allowKeys,
+		store:             opts.Store,
+		gw:                opts.Gateway,
+		host:              host,
+		allowKeyAccess:    allowKeys,
+		onExtensionImport: opts.OnExtensionImport,
 		probeHTTPS:     provider.ProbeHTTPS,
 		verifyKey:      provider.VerifyKeyAndFetchModels,
 		evSubs:         make(map[uint64]chan sseEvent),
@@ -160,6 +164,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /0key/api/activity", s.handleListActivity)
 	mux.HandleFunc("GET /0key/api/events", s.handleEvents)
 	mux.HandleFunc("GET /0key/api/app/poll", s.handleAppPoll)
+	mux.HandleFunc("GET /0key/api/extension/status", s.handleExtensionStatus)
+	mux.HandleFunc("POST /0key/api/extension/install-host", s.handleExtensionInstallHost)
+	mux.HandleFunc("POST /0key/api/extension/uninstall-host", s.handleExtensionUninstallHost)
+	mux.HandleFunc("POST /0key/api/extension/notify", s.handleExtensionNotify)
 	mux.HandleFunc("POST /0key/api/app/hide", s.handleAppHide)
 	mux.HandleFunc("POST /0key/api/app/quit", s.handleAppQuit)
 
@@ -1146,7 +1154,7 @@ func ImportKeyWithResult(ctx context.Context, st *store.Store, payload ImportPay
 		}
 	}
 	if p == nil {
-		provName := strings.TrimSpace(payload.Name)
+		provName := sanitizeImportName(payload.Name)
 		if provName == "" {
 			provName = deriveProviderName(baseURL)
 		}
@@ -1174,10 +1182,10 @@ func ImportKeyWithResult(ctx context.Context, st *store.Store, payload ImportPay
 		}
 	}
 	if k == nil {
-		keyName := strings.TrimSpace(payload.KeyName)
+		keyName := sanitizeImportName(payload.KeyName)
 		if keyName == "" {
-			if strings.TrimSpace(payload.Group) != "" {
-				keyName = strings.TrimSpace(payload.Group)
+			if g := sanitizeImportName(payload.Group); g != "" {
+				keyName = g
 			} else {
 				keyName = fmt.Sprintf("key-%d", len(p.Keys)+1)
 			}
@@ -1216,6 +1224,20 @@ func ImportKeyWithResult(ctx context.Context, st *store.Store, payload ImportPay
 		ModelsAdded:    addedModels,
 		ModelsTotal:    len(k.Models),
 	}, nil
+}
+
+var importNameBadCharsRe = regexp.MustCompile(`[\s/\\]+`)
+
+// sanitizeImportName normalizes an imported provider or key name so it satisfies
+// store.checkName (no spaces, tabs, newlines, or '/'), replacing invalid runs with '_'.
+func sanitizeImportName(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	s = importNameBadCharsRe.ReplaceAllString(s, "_")
+	s = strings.Trim(s, "_")
+	return s
 }
 
 func deriveProviderName(rawURL string) string {

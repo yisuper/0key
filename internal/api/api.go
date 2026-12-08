@@ -166,6 +166,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /0key/api/backups/app/{id}/restore", s.handleRestoreAppBackup)
 	mux.HandleFunc("DELETE /0key/api/backups/app/{id}", s.handleDeleteAppBackup)
 	mux.HandleFunc("GET /0key/api/backups/app/export", s.handleExportAppBackup)
+	mux.HandleFunc("POST /0key/api/backups/app/export", s.handleExportAppBackup)
 	mux.HandleFunc("POST /0key/api/backups/app/export-file", s.handleExportAppBackupToFile)
 	mux.HandleFunc("POST /0key/api/backups/app/import", s.handleImportAppBackup)
 	mux.HandleFunc("POST /0key/api/backups/agents/snapshot", s.handleSnapshotAgentConfigs)
@@ -2705,18 +2706,57 @@ func (s *Server) handleDeleteAppBackup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
-func (s *Server) handleExportAppBackup(w http.ResponseWriter, r *http.Request) {
+type exportBackupReq struct {
+	IncludeKeys    *bool  `json:"include_keys"`
+	Encrypt        bool   `json:"encrypt"`
+	MasterPassword string `json:"master_password"`
+	ExportPassword string `json:"export_password"`
+}
+
+func (s *Server) buildExportBackupBytes(r *http.Request) ([]byte, int, error) {
 	includeKeys := r.URL.Query().Get("include_keys") != "0" && r.URL.Query().Get("include_keys") != "false"
-	if includeKeys && !s.allowKeyAccess {
-		writeErr(w, http.StatusForbidden, fmt.Errorf("exporting API keys is disabled in WebUI unless started with --allow-key-access"))
-		return
+	var body exportBackupReq
+	if r.Method == http.MethodPost && r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.IncludeKeys != nil {
+			includeKeys = *body.IncludeKeys
+		}
 	}
+	if includeKeys && !s.allowKeyAccess {
+		return nil, http.StatusForbidden, fmt.Errorf("exporting API keys is disabled in WebUI unless started with --allow-key-access")
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if s.store.VaultStatus().Initialized && (body.Encrypt || includeKeys) {
+		if err := s.store.VerifyMasterPassword(body.MasterPassword); err != nil {
+			if errors.Is(err, store.ErrInvalidMasterPassword) {
+				return nil, http.StatusUnauthorized, err
+			}
+			return nil, http.StatusInternalServerError, err
+		}
+	}
+
 	mgr := backup.NewAppManager(s.store.BackupBaseDir())
+	if body.Encrypt {
+		raw, err := mgr.ExportEncrypted(s.store, includeKeys, body.ExportPassword)
+		if err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		return raw, http.StatusOK, nil
+	}
 	raw, err := mgr.Export(s.store, includeKeys)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		return nil, http.StatusInternalServerError, err
+	}
+	return raw, http.StatusOK, nil
+}
+
+func (s *Server) handleExportAppBackup(w http.ResponseWriter, r *http.Request) {
+	raw, code, err := s.buildExportBackupBytes(r)
+	if err != nil {
+		writeErr(w, code, err)
 		return
 	}
 	filename := fmt.Sprintf("0key-backup-%s.json", time.Now().Format("20060102-150405"))
@@ -2731,17 +2771,9 @@ func (s *Server) handleExportAppBackupToFile(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("saving backup directly to disk requires desktop mode"))
 		return
 	}
-	includeKeys := r.URL.Query().Get("include_keys") != "0" && r.URL.Query().Get("include_keys") != "false"
-	if includeKeys && !s.allowKeyAccess {
-		writeErr(w, http.StatusForbidden, fmt.Errorf("exporting API keys is disabled in WebUI unless started with --allow-key-access"))
-		return
-	}
-	s.mu.Lock()
-	mgr := backup.NewAppManager(s.store.BackupBaseDir())
-	raw, err := mgr.Export(s.store, includeKeys)
-	s.mu.Unlock()
+	raw, code, err := s.buildExportBackupBytes(r)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		writeErr(w, code, err)
 		return
 	}
 	defaultFilename := fmt.Sprintf("0key-backup-%s.json", time.Now().Format("20060102-150405"))
@@ -2773,6 +2805,7 @@ func (s *Server) handleImportAppBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	mapHomeParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("map_home_dir")))
 	mapHomeDir := mapHomeParam == "1" || mapHomeParam == "true"
+	decryptPassword := r.Header.Get("X-Backup-Password")
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 20<<20))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -2791,11 +2824,16 @@ func (s *Server) handleImportAppBackup(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	mgr := backup.NewAppManager(s.store.BackupBaseDir())
 	bundle, err := mgr.ImportWithOptions(s.store, raw, backup.RestoreOptions{
-		Scope:      scope,
-		MapHomeDir: mapHomeDir,
+		Scope:           scope,
+		MapHomeDir:      mapHomeDir,
+		DecryptPassword: decryptPassword,
 	})
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		code := http.StatusBadRequest
+		if errors.Is(err, store.ErrInvalidMasterPassword) || errors.Is(err, backup.ErrBackupPasswordRequired) {
+			code = http.StatusUnauthorized
+		}
+		writeErr(w, code, err)
 		return
 	}
 	s.broadcast("state_changed", map[string]string{"scope": "all"})

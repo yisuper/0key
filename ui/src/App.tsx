@@ -1120,6 +1120,7 @@ export default function App() {
             agents={agents}
             homeDir={status?.home_dir}
             isDesktop={Boolean(status?.capabilities?.is_desktop)}
+            vaultInitialized={Boolean(status?.vault?.initialized)}
             onRefreshAll={loadAll}
             onNotify={notify}
             onError={handleErr}
@@ -4387,6 +4388,7 @@ function BackupPage({
   agents,
   homeDir,
   isDesktop,
+  vaultInitialized,
   onRefreshAll,
   onNotify,
   onError,
@@ -4394,6 +4396,7 @@ function BackupPage({
   agents: AgentItem[]
   homeDir?: string
   isDesktop?: boolean
+  vaultInitialized?: boolean
   onRefreshAll: () => void
   onNotify: (msg: string) => void
   onError: (e: unknown) => void
@@ -4405,15 +4408,23 @@ function BackupPage({
   const [showBrowse, setShowBrowse] = useState(false)
   const [restoreScope, setRestoreScope] = useState<RestoreScope>('all')
   const [mapHomeDir, setMapHomeDir] = useState(false)
+  const [importPassword, setImportPassword] = useState('')
+  const [exportModalOpen, setExportModalOpen] = useState(false)
+  const [exportEncrypt, setExportEncrypt] = useState(true)
+  const [exportMasterPw, setExportMasterPw] = useState('')
+  const [exportPw, setExportPw] = useState('')
+  const [exportPwConfirm, setExportPwConfirm] = useState('')
+  const [exportErr, setExportErr] = useState('')
   const [confirmAction, setConfirmAction] = useState<{
     title: string
     message: string
     confirmLabel: string
     danger?: boolean
     showScope?: boolean
+    encrypted?: boolean
     sourceOS?: string
     sourceHomeDir?: string
-    run: (scope: RestoreScope, mapHome: boolean) => Promise<void>
+    run: (scope: RestoreScope, mapHome: boolean, decryptPassword: string) => Promise<void>
   } | null>(null)
   const importRef = useRef<HTMLInputElement | null>(null)
 
@@ -4442,17 +4453,51 @@ function BackupPage({
     }
   }
 
-  const doExport = async () => {
+  const doExport = () => {
+    setExportEncrypt(true)
+    setExportMasterPw('')
+    setExportPw('')
+    setExportPwConfirm('')
+    setExportErr('')
+    setExportModalOpen(true)
+  }
+
+  const submitExportModal = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setExportErr('')
+    if (exportEncrypt) {
+      if (exportPw.length < 6) {
+        setExportErr(t('vault.errTooShort'))
+        return
+      }
+      if (exportPw !== exportPwConfirm) {
+        setExportErr(t('vault.errMismatch'))
+        return
+      }
+    }
+    const needMasterVerify = Boolean(vaultInitialized && (exportEncrypt || includeKeys))
+    if (needMasterVerify && !exportMasterPw) {
+      setExportErr(t('backup.exportMasterRequired'))
+      return
+    }
     setBusy(true)
     try {
+      const payload = {
+        include_keys: includeKeys,
+        encrypt: exportEncrypt,
+        master_password: exportMasterPw,
+        export_password: exportEncrypt ? exportPw : undefined,
+      }
       if (isDesktop) {
-        const res = await api.exportAppBackupToFile(includeKeys)
+        const res = await api.exportAppBackupToFile(payload)
+        setExportModalOpen(false)
         if (!res.cancelled) {
           onNotify(t('backup.exported', { filename: res.path || res.filename || '0key-backup.json' }))
         }
         return
       }
-      const { filename, text } = await api.exportAppBackup(includeKeys)
+      const { filename, text } = await api.exportAppBackup(payload)
+      setExportModalOpen(false)
       const blob = new Blob([text], { type: 'application/json;charset=utf-8' })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -4463,8 +4508,8 @@ function BackupPage({
       a.remove()
       URL.revokeObjectURL(url)
       onNotify(t('backup.exported', { filename }))
-    } catch (e) {
-      onError(e)
+    } catch (err) {
+      setExportErr(err instanceof APIError ? err.message : String(err))
     } finally {
       setBusy(false)
     }
@@ -4474,11 +4519,13 @@ function BackupPage({
     let text = ''
     let sourceOS: string | undefined
     let sourceHomeDir: string | undefined
+    let encrypted = false
     try {
       text = await file.text()
-      const parsed = JSON.parse(text) as { os?: unknown; home_dir?: unknown }
+      const parsed = JSON.parse(text) as { os?: unknown; home_dir?: unknown; encrypted?: unknown }
       if (typeof parsed?.os === 'string' && parsed.os.trim()) sourceOS = parsed.os.trim()
       if (typeof parsed?.home_dir === 'string' && parsed.home_dir.trim()) sourceHomeDir = parsed.home_dir.trim()
+      if (parsed?.encrypted === true) encrypted = true
     } catch {
       // Let the backend validate and return a clear error if invalid JSON.
     }
@@ -4486,18 +4533,24 @@ function BackupPage({
     const crossOS = Boolean(sourceOS && currentOS && sourceOS !== currentOS)
     setRestoreScope('all')
     setMapHomeDir(crossOS)
+    setImportPassword('')
     setConfirmAction({
       title: t('backup.importTitle'),
       message: t('backup.importConfirm', { name: file.name }),
       confirmLabel: t('common.restore'),
       showScope: true,
+      encrypted,
       sourceOS,
       sourceHomeDir,
-      run: async (scope, mapHome) => {
+      run: async (scope, mapHome, decryptPassword) => {
         setBusy(true)
         try {
           const payload = text || (await file.text())
-          const res = await api.importAppBackup(payload, { scope, map_home_dir: mapHome })
+          const res = await api.importAppBackup(payload, {
+            scope,
+            map_home_dir: mapHome,
+            decrypt_password: decryptPassword || undefined,
+          })
           if (scope === 'providers') {
             onNotify(t('backup.importedProviders', { providers: res.providers }))
           } else if (scope === 'agents') {
@@ -4858,6 +4911,20 @@ function BackupPage({
                   </label>
                 </div>
               )}
+            {confirmAction.encrypted && (
+              <div className="field-group" style={{ marginTop: 4 }}>
+                <div className="field-label"><span>{t('backup.decryptPasswordLabel')}</span></div>
+                <input
+                  {...NO_AUTO_CAP}
+                  className="input"
+                  type="password"
+                  placeholder={t('backup.decryptPasswordPlaceholder')}
+                  value={importPassword}
+                  onChange={(e) => setImportPassword(e.target.value)}
+                  autoFocus
+                />
+              </div>
+            )}
             <div className="modal-footer">
               <button type="button" className="btn" disabled={busy} onClick={() => setConfirmAction(null)}>
                 {t('common.cancel')}
@@ -4865,10 +4932,11 @@ function BackupPage({
               <button
                 type="button"
                 className={`btn ${confirmAction.danger ? 'danger' : 'primary'}`}
-                disabled={busy}
+                disabled={busy || (Boolean(confirmAction.encrypted) && !importPassword)}
                 onClick={async () => {
                   const fn = confirmAction.run
                   const selectedScope = restoreScope
+                  const pw = importPassword
                   const shouldMapHome =
                     selectedScope !== 'providers' &&
                     Boolean(
@@ -4878,13 +4946,81 @@ function BackupPage({
                         mapHomeDir,
                     )
                   setConfirmAction(null)
-                  await fn(selectedScope, shouldMapHome)
+                  await fn(selectedScope, shouldMapHome, pw)
                 }}
               >
                 {confirmAction.confirmLabel}
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {exportModalOpen && (
+        <div className="modal-backdrop" onClick={() => !busy && setExportModalOpen(false)}>
+          <form className="modal" onSubmit={submitExportModal} onClick={(e) => e.stopPropagation()}>
+            <h2 style={{ margin: 0 }}>{t('backup.exportModalTitle')}</h2>
+            <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>{t('backup.exportModalDesc')}</p>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={exportEncrypt}
+                onChange={(e) => setExportEncrypt(e.target.checked)}
+              />
+              <span>{t('backup.exportEncryptLabel')}</span>
+            </label>
+            {vaultInitialized && (exportEncrypt || includeKeys) && (
+              <div className="field-group">
+                <div className="field-label"><span>{t('vault.currentPassword')}</span></div>
+                <input
+                  {...NO_AUTO_CAP}
+                  className="input"
+                  type="password"
+                  placeholder={t('backup.exportMasterPlaceholder')}
+                  value={exportMasterPw}
+                  onChange={(e) => setExportMasterPw(e.target.value)}
+                  required
+                  autoFocus
+                />
+              </div>
+            )}
+            {exportEncrypt && (
+              <>
+                <div className="field-group">
+                  <div className="field-label"><span>{t('backup.exportPasswordLabel')}</span></div>
+                  <input
+                    {...NO_AUTO_CAP}
+                    className="input"
+                    type="password"
+                    placeholder={t('backup.exportPasswordPlaceholder')}
+                    value={exportPw}
+                    onChange={(e) => setExportPw(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field-group">
+                  <div className="field-label"><span>{t('backup.exportPasswordConfirm')}</span></div>
+                  <input
+                    {...NO_AUTO_CAP}
+                    className="input"
+                    type="password"
+                    value={exportPwConfirm}
+                    onChange={(e) => setExportPwConfirm(e.target.value)}
+                    required
+                  />
+                </div>
+              </>
+            )}
+            {exportErr && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{exportErr}</div>}
+            <div className="modal-footer">
+              <button type="button" className="btn" disabled={busy} onClick={() => setExportModalOpen(false)}>
+                {t('common.cancel')}
+              </button>
+              <button type="submit" className="btn primary" disabled={busy}>
+                {busy ? t('common.saving') : t('common.export')}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

@@ -311,6 +311,8 @@ func Run(s *store.Store) error {
 	mux.Handle("/0key/api/", desktopAPI.Handler())
 	mux.Handle("/", uiassets.FileServer())
 
+	ensureLinuxDesktopEntry(appIcon)
+
 	var runtimeAppIcon []byte
 	if !hasMacBundleIcon() {
 		runtimeAppIcon = appIcon
@@ -328,7 +330,8 @@ func Run(s *store.Store) error {
 		},
 		Linux: application.LinuxOptions{
 			DisableQuitOnLastWindowClosed: ownsGateway,
-			ApplicationID:                 "dev.zerokey.app",
+			ApplicationID:                 linuxAppID,
+			ProgramName:                   linuxAppID,
 		},
 		Windows: application.WindowsOptions{
 			DisableQuitOnLastWindowClosed: ownsGateway,

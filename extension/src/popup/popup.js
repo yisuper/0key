@@ -1,16 +1,37 @@
-// 0key Companion - Popup 面板（Native Messaging 配对引导 + 一键导入）
+// 0key Companion / 0key助手 - Popup 面板（Native Messaging 配对引导 + 一键导入 + 多语言）
 
 (function () {
   "use strict";
 
   const contentEl = document.getElementById("content");
   const rescanBtn = document.getElementById("btn-rescan");
+  const brandTitleEl = document.getElementById("brand-title");
 
   let activeTabId = null;
   let lastScan = null;
   let nativeStatus = null; // { connected, version, extensionId, error }
   let batchSummaryMsg = null; // { ok, text }
   const tokenStates = new Map(); // tokenId -> { mode: 'preview'|'imported', ok, key, method, payload, importResult, error, showPlain }
+
+  function t(key, ...subs) {
+    try {
+      if (typeof chrome !== "undefined" && chrome.i18n && chrome.i18n.getMessage) {
+        const msg = chrome.i18n.getMessage(key, subs.map((s) => String(s ?? "")));
+        if (msg) return msg;
+      }
+    } catch {
+      // ignore
+    }
+    return key;
+  }
+
+  // 初始化标题与按钮多语言
+  document.title = t("extName");
+  if (brandTitleEl) brandTitleEl.textContent = t("extName");
+  if (rescanBtn) {
+    rescanBtn.textContent = t("refresh");
+    rescanBtn.title = t("refreshTitle");
+  }
 
   function escapeHtml(str) {
     return String(str ?? "")
@@ -59,7 +80,7 @@
       return `
         <div class="host-bar">
           <div class="host-bar-row">
-            <span class="host-status"><span class="status-dot"></span>正在连接本机 0key...</span>
+            <span class="host-status"><span class="status-dot"></span>${escapeHtml(t("hostConnecting"))}</span>
           </div>
         </div>
       `;
@@ -71,9 +92,9 @@
           <div class="host-bar-row">
             <span class="host-status">
               <span class="status-dot connected"></span>
-              已连接 0key${nativeStatus.version && nativeStatus.version !== "dev" ? ` <span class="muted mono">v${escapeHtml(nativeStatus.version)}</span>` : ""}
+              ${escapeHtml(t("hostConnected"))}${nativeStatus.version && nativeStatus.version !== "dev" ? ` <span class="muted mono">v${escapeHtml(nativeStatus.version)}</span>` : ""}
             </span>
-            <span class="pill pill-green">已配对</span>
+            <span class="pill pill-green">${escapeHtml(t("pairedBadge"))}</span>
           </div>
         </div>
       `;
@@ -84,18 +105,16 @@
     return `
       <div class="host-bar">
         <div class="host-bar-row">
-          <span class="host-status"><span class="status-dot disconnected"></span>尚未与本机 0key 配对</span>
-          <span class="pill pill-amber">需配对</span>
+          <span class="host-status"><span class="status-dot disconnected"></span>${escapeHtml(t("hostUnpaired"))}</span>
+          <span class="pill pill-amber">${escapeHtml(t("unpairedBadge"))}</span>
         </div>
-        <div class="pair-guide">
-          复制下方扩展 ID，在 <strong>0key</strong> 的「供应商」或「设置」页点击 <strong>配对插件</strong> 并粘贴，完成后点右上角刷新即可一键导入。
-        </div>
+        <div class="pair-guide">${t("pairGuideHtml")}</div>
         <div class="pair-id-row">
           <span class="pair-id-text" title="${escapeHtml(extId)}">${escapeHtml(extId)}</span>
-          <button id="btn-copy-ext-id" class="btn btn-primary">复制扩展 ID</button>
+          <button id="btn-copy-ext-id" class="btn btn-primary">${escapeHtml(t("copyExtId"))}</button>
         </div>
         <details class="cli-details">
-          <summary>或使用命令行注册（高级）</summary>
+          <summary>${escapeHtml(t("cliAdvanced"))}</summary>
           <div class="cmd-box">${escapeHtml(installCmd)}</div>
         </details>
       </div>
@@ -109,12 +128,12 @@
       copyIdBtn.addEventListener("click", async () => {
         try {
           await navigator.clipboard.writeText(extId);
-          copyIdBtn.textContent = "已复制 ✓";
+          copyIdBtn.textContent = t("copied");
           setTimeout(() => {
-            copyIdBtn.textContent = "复制扩展 ID";
+            copyIdBtn.textContent = t("copyExtId");
           }, 1600);
         } catch {
-          copyIdBtn.textContent = "复制失败";
+          copyIdBtn.textContent = t("copyFailed");
         }
       });
     }
@@ -126,11 +145,11 @@
       `
       <div class="card">
         <div class="card-title">
-          <span>当前页面</span>
-          <span class="pill pill-gray">暂未适配</span>
+          <span>${escapeHtml(t("currentPage"))}</span>
+          <span class="pill pill-gray">${escapeHtml(t("notSupportedBadge"))}</span>
         </div>
         <div class="empty-state" style="padding: 10px 4px;">
-          打开并登录 <strong>New API</strong> 站点后，即可在这里或令牌列表页一键导入 Key。<br/>
+          ${t("notSupportedDesc")}<br/>
           <span class="muted mono">${escapeHtml(url || "")}</span>
         </div>
       </div>
@@ -143,9 +162,9 @@
       renderHostBar() +
       `
       <div class="alert-error">
-        <strong>无法读取当前页面</strong><br/>
+        <strong>${escapeHtml(t("cannotReadPage"))}</strong><br/>
         ${escapeHtml(message)}<br/>
-        <span class="muted">请切换到已打开的供应商网页并刷新后重试。</span>
+        <span class="muted">${escapeHtml(t("cannotReadHint"))}</span>
       </div>
     `;
     bindHostBarInteractions();
@@ -166,7 +185,7 @@
       <div class="card">
         <div class="card-title">
           <div class="site-name">${escapeHtml(site.providerName || "New API")}</div>
-          <span class="pill pill-blue">已识别</span>
+          <span class="pill pill-blue">${escapeHtml(t("detectedBadge"))}</span>
         </div>
         <div class="site-url mono">${escapeHtml(site.baseUrl || "-")}</div>
         ${
@@ -181,11 +200,11 @@
     if (scan.tokenError) {
       tokenSection = `
         <div class="alert-error">
-          <strong>无法获取令牌列表</strong><br/>
+          <strong>${escapeHtml(t("tokenListError"))}</strong><br/>
           ${escapeHtml(scan.tokenError)}
           ${
             scan.needsPageReload
-              ? `<div style="margin-top: 8px;"><button id="btn-reload-tab" class="btn btn-primary">刷新页面以同步登录态</button></div>`
+              ? `<div style="margin-top: 8px;"><button id="btn-reload-tab" class="btn btn-primary">${escapeHtml(t("reloadToSyncAuth"))}</button></div>`
               : ""
           }
         </div>
@@ -194,15 +213,15 @@
       tokenSection = `
         <div class="card">
           <div class="empty-state" style="padding: 12px 4px;">
-            当前账号下还没有 API Key，请先在站点中创建一个令牌。
+            ${escapeHtml(t("noTokens"))}
           </div>
         </div>
       `;
     } else {
       const itemsHtml = tokens
-        .map((t) => {
-          const st = tokenStates.get(t.id);
-          const statusClass = t.status === 1 ? "pill-green" : "pill-gray";
+        .map((tok) => {
+          const st = tokenStates.get(tok.id);
+          const statusClass = tok.status === 1 ? "pill-green" : "pill-gray";
           const isImported = Boolean(st && st.ok && st.mode === "imported");
 
           let resultHtml = "";
@@ -211,23 +230,25 @@
               resultHtml = `<div class="alert-error">${escapeHtml(st.error)}</div>`;
             } else if (st.mode === "imported" && st.importResult) {
               const r = st.importResult;
-              const verb = r.key_merged ? "已更新到 0key" : "已导入到 0key";
-              resultHtml = `
-                <div class="alert-success">
-                  ✓ ${verb} · 共 ${escapeHtml(r.models_total)} 个模型${r.models_added > 0 ? `（新增 ${escapeHtml(r.models_added)}）` : ""}
-                </div>
-              `;
+              const msg = r.key_merged
+                ? r.models_added > 0
+                  ? t("mergedSuccessAdded", r.models_total, r.models_added)
+                  : t("mergedSuccess", r.models_total)
+                : r.models_added > 0
+                ? t("importedSuccessAdded", r.models_total, r.models_added)
+                : t("importedSuccess", r.models_total);
+              resultHtml = `<div class="alert-success">${escapeHtml(msg)}</div>`;
             } else {
-              const displayKey = st.showPlain ? st.key : t.maskedKey;
+              const displayKey = st.showPlain ? st.key : tok.maskedKey;
               resultHtml = `
                 <div class="token-result">
                   <div class="token-result-row">
                     <span class="mono" style="word-break: break-all;">${escapeHtml(displayKey)}</span>
-                    <button class="link-btn" data-action="toggle-plain" data-id="${escapeHtml(t.id)}">${st.showPlain ? "隐藏" : "明文"}</button>
+                    <button class="link-btn" data-action="toggle-plain" data-id="${escapeHtml(tok.id)}">${escapeHtml(st.showPlain ? t("hidePlain") : t("showPlain"))}</button>
                   </div>
                   <div class="token-result-row">
-                    <span class="muted">可直接粘贴到 0key 剪贴板导入</span>
-                    <button class="link-btn" data-action="copy-json" data-id="${escapeHtml(t.id)}">复制 JSON</button>
+                    <span class="muted">${escapeHtml(t("copyJsonHint"))}</span>
+                    <button class="link-btn" data-action="copy-json" data-id="${escapeHtml(tok.id)}">${escapeHtml(t("copyJson"))}</button>
                   </div>
                 </div>
               `;
@@ -237,16 +258,16 @@
           return `
             <div class="token-item">
               <div class="token-head">
-                <div class="token-name" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</div>
+                <div class="token-name" title="${escapeHtml(tok.name)}">${escapeHtml(tok.name)}</div>
                 <div class="token-actions">
-                  <button class="btn btn-secondary" data-action="preview-one" data-id="${escapeHtml(t.id)}">查看</button>
-                  <button class="btn ${isImported ? "btn-done" : "btn-primary"}" data-action="import-one" data-id="${escapeHtml(t.id)}" ${hostConnected ? "" : 'title="请先在 0key 中完成插件配对"'}>${isImported ? "已导入 ✓" : "导入 0key"}</button>
+                  <button class="btn btn-secondary" data-action="preview-one" data-id="${escapeHtml(tok.id)}">${escapeHtml(t("previewBtn"))}</button>
+                  <button class="btn ${isImported ? "btn-done" : "btn-primary"}" data-action="import-one" data-id="${escapeHtml(tok.id)}">${escapeHtml(isImported ? t("importedBtn") : t("importBtn"))}</button>
                 </div>
               </div>
               <div class="token-meta">
-                <span class="pill pill-blue">分组: ${escapeHtml(t.group)}</span>
-                <span class="pill ${statusClass}">${escapeHtml(t.statusLabel)}</span>
-                <span class="mono">${escapeHtml(t.maskedKey)}</span>
+                <span class="pill pill-blue">${escapeHtml(t("groupLabel", tok.group))}</span>
+                <span class="pill ${statusClass}">${escapeHtml(tok.statusLabel)}</span>
+                <span class="mono">${escapeHtml(tok.maskedKey)}</span>
               </div>
               ${resultHtml}
             </div>
@@ -260,8 +281,8 @@
 
       tokenSection = `
         <div class="toolbar">
-          <div class="toolbar-title">可用令牌（${tokens.length}）</div>
-          <button id="btn-import-all" class="btn btn-primary" ${hostConnected ? "" : "disabled"}>全部导入</button>
+          <div class="toolbar-title">${escapeHtml(t("availableTokens", tokens.length))}</div>
+          <button id="btn-import-all" class="btn btn-primary" ${hostConnected ? "" : "disabled"}>${escapeHtml(t("importAll"))}</button>
         </div>
         ${batchBanner}
         <div class="token-list">${itemsHtml}</div>
@@ -278,7 +299,7 @@
     if (reloadTabBtn && activeTabId != null) {
       reloadTabBtn.addEventListener("click", () => {
         reloadTabBtn.disabled = true;
-        reloadTabBtn.textContent = "正在刷新页面...";
+        reloadTabBtn.textContent = t("reloading");
         chrome.tabs.reload(activeTabId, {}, () => {
           setTimeout(scanCurrentTab, 1800);
         });
@@ -288,11 +309,11 @@
     const importAllBtn = document.getElementById("btn-import-all");
     if (importAllBtn && lastScan && Array.isArray(lastScan.tokens)) {
       importAllBtn.addEventListener("click", async () => {
-        const enabledTokens = lastScan.tokens.filter((t) => t.status === 1);
+        const enabledTokens = lastScan.tokens.filter((tok) => tok.status === 1);
         const targets = enabledTokens.length > 0 ? enabledTokens : lastScan.tokens;
 
         importAllBtn.disabled = true;
-        importAllBtn.textContent = "导入中...";
+        importAllBtn.textContent = t("importing");
         batchSummaryMsg = null;
 
         try {
@@ -301,7 +322,7 @@
             tokens: targets
           });
           if (!revealResp || !revealResp.ok || !Array.isArray(revealResp.results)) {
-            throw new Error((revealResp && revealResp.error) || "批量读取 Key 失败");
+            throw new Error((revealResp && revealResp.error) || t("errScanFailed"));
           }
 
           const payloads = [];
@@ -312,12 +333,12 @@
               payloads.push(r.payload);
               tokenByPayloadIdx.push(r.id);
             } else {
-              tokenStates.set(r.id, { mode: "imported", ok: false, error: r.error || "提取失败" });
+              tokenStates.set(r.id, { mode: "imported", ok: false, error: r.error || t("errScanFailed") });
             }
           }
 
           if (payloads.length === 0) {
-            throw new Error("未能读取到可用的 Key");
+            throw new Error(t("noTokens"));
           }
 
           const nativeResp = await sendRuntime({
@@ -326,7 +347,7 @@
           });
 
           if (!nativeResp || !nativeResp.connected) {
-            throw new Error((nativeResp && nativeResp.error) || "尚未与本机 0key 配对");
+            throw new Error((nativeResp && nativeResp.error) || t("hostUnpaired"));
           }
 
           if (Array.isArray(nativeResp.results)) {
@@ -336,7 +357,7 @@
               if (item.ok && item.result) {
                 tokenStates.set(tid, { mode: "imported", ok: true, importResult: item.result });
               } else {
-                tokenStates.set(tid, { mode: "imported", ok: false, error: item.error || "导入失败" });
+                tokenStates.set(tid, { mode: "imported", ok: false, error: item.error || t("modalErrorTitle") });
               }
             }
           }
@@ -344,7 +365,9 @@
           const s = nativeResp.summary || {};
           batchSummaryMsg = {
             ok: (s.failed || 0) === 0,
-            text: `批量导入完成：新增 ${s.imported || 0}，更新 ${s.merged || 0}${s.failed ? `，失败 ${s.failed}` : ""}`
+            text: s.failed
+              ? t("batchSummaryFailed", s.imported || 0, s.merged || 0, s.failed)
+              : t("batchSummary", s.imported || 0, s.merged || 0)
           };
           renderScanResult(lastScan);
         } catch (err) {
@@ -357,18 +380,18 @@
     contentEl.querySelectorAll("[data-action='import-one']").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const idStr = btn.getAttribute("data-id");
-        const token = lastScan.tokens.find((t) => String(t.id) === String(idStr));
+        const token = lastScan.tokens.find((tok) => String(tok.id) === String(idStr));
         if (!token) return;
 
         btn.disabled = true;
-        btn.textContent = "导入中...";
+        btn.textContent = t("importing");
         try {
           const revealResp = await sendToTab(activeTabId, {
             type: "ZEROKEY_REVEAL_TOKEN",
             token
           });
           if (!revealResp || !revealResp.ok) {
-            throw new Error((revealResp && revealResp.error) || "读取 Key 失败");
+            throw new Error((revealResp && revealResp.error) || t("errScanFailed"));
           }
 
           const nativeResp = await sendRuntime({
@@ -395,7 +418,7 @@
             tokenStates.set(token.id, {
               mode: "imported",
               ok: false,
-              error: (nativeResp && nativeResp.error) || "导入失败"
+              error: (nativeResp && nativeResp.error) || t("modalErrorTitle")
             });
           }
           renderScanResult(lastScan);
@@ -413,11 +436,11 @@
     contentEl.querySelectorAll("[data-action='preview-one']").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const idStr = btn.getAttribute("data-id");
-        const token = lastScan.tokens.find((t) => String(t.id) === String(idStr));
+        const token = lastScan.tokens.find((tok) => String(tok.id) === String(idStr));
         if (!token) return;
 
         btn.disabled = true;
-        btn.textContent = "读取中...";
+        btn.textContent = t("loading");
         try {
           const resp = await sendToTab(activeTabId, {
             type: "ZEROKEY_REVEAL_TOKEN",
@@ -436,7 +459,7 @@
             tokenStates.set(token.id, {
               mode: "preview",
               ok: false,
-              error: (resp && resp.error) || "读取失败"
+              error: (resp && resp.error) || t("errScanFailed")
             });
           }
           renderScanResult(lastScan);
@@ -450,7 +473,7 @@
     contentEl.querySelectorAll("[data-action='toggle-plain']").forEach((btn) => {
       btn.addEventListener("click", () => {
         const idStr = btn.getAttribute("data-id");
-        const token = lastScan.tokens.find((t) => String(t.id) === String(idStr));
+        const token = lastScan.tokens.find((tok) => String(tok.id) === String(idStr));
         if (!token) return;
         const entry = tokenStates.get(token.id);
         if (!entry) return;
@@ -462,25 +485,25 @@
     contentEl.querySelectorAll("[data-action='copy-json']").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const idStr = btn.getAttribute("data-id");
-        const token = lastScan.tokens.find((t) => String(t.id) === String(idStr));
+        const token = lastScan.tokens.find((tok) => String(tok.id) === String(idStr));
         if (!token) return;
         const entry = tokenStates.get(token.id);
         if (!entry || !entry.payload) return;
         try {
           await navigator.clipboard.writeText(JSON.stringify(entry.payload, null, 2));
-          btn.textContent = "已复制 ✓";
+          btn.textContent = t("copied");
           setTimeout(() => {
-            btn.textContent = "复制 JSON";
+            btn.textContent = t("copyJson");
           }, 1500);
         } catch {
-          btn.textContent = "复制失败";
+          btn.textContent = t("copyFailed");
         }
       });
     });
   }
 
   async function scanCurrentTab() {
-    contentEl.innerHTML = '<div class="loading">正在连接 0key 并识别当前站点...</div>';
+    contentEl.innerHTML = `<div class="loading">${escapeHtml(t("connecting"))}</div>`;
     tokenStates.clear();
     batchSummaryMsg = null;
 
@@ -492,13 +515,13 @@
       nativeStatus = pingResp;
 
       if (!tab || tab.id == null) {
-        renderError("未找到活动标签页");
+        renderError(t("errNoActiveTab"));
         return;
       }
       activeTabId = tab.id;
       const resp = await sendToTab(activeTabId, { type: "ZEROKEY_SCAN_SITE" });
       if (!resp || !resp.ok) {
-        renderError((resp && resp.error) || "扫描返回异常");
+        renderError((resp && resp.error) || t("errScanFailed"));
         return;
       }
       if (!resp.matched) {

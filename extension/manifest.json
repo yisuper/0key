@@ -1,15 +1,16 @@
 {
   "manifest_version": 3,
-  "name": "0key Companion",
+  "default_locale": "en",
+  "name": "__MSG_extName__",
   "version": "0.1.0",
-  "description": "从 New API 等 LLM 供应商站点一键提取并导入 API Key 到 0key。",
+  "description": "__MSG_extDescription__",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "0key Companion",
+    "default_title": "__MSG_extName__",
     "default_popup": "src/popup/popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

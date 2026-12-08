@@ -10,6 +10,18 @@
   const Registry = window.__ZEROKEY_REGISTRY__;
   if (!Registry) return;
 
+  function t(key, ...subs) {
+    try {
+      if (typeof chrome !== "undefined" && chrome.i18n && chrome.i18n.getMessage) {
+        const msg = chrome.i18n.getMessage(key, subs.map((s) => String(s ?? "")));
+        if (msg) return msg;
+      }
+    } catch {
+      // ignore
+    }
+    return key;
+  }
+
   let activeAdapter = null;
   let activeDetection = null;
   let cachedTokens = null;
@@ -98,14 +110,14 @@
     if (error) {
       modal.innerHTML = `
         <div class="zerokey-modal-header">
-          <div class="zerokey-modal-title">0key 导入失败</div>
-          <button type="button" class="zerokey-modal-close" aria-label="关闭">×</button>
+          <div class="zerokey-modal-title">${escapeHtml(t("modalErrorTitle"))}</div>
+          <button type="button" class="zerokey-modal-close" aria-label="${escapeHtml(t("close"))}">×</button>
         </div>
         <div class="zerokey-modal-body">
           <div class="zerokey-alert zerokey-alert-error">${escapeHtml(error)}</div>
         </div>
         <div class="zerokey-modal-footer">
-          <button type="button" class="zerokey-btn zerokey-btn-secondary zerokey-modal-close">关闭</button>
+          <button type="button" class="zerokey-btn zerokey-btn-secondary zerokey-modal-close">${escapeHtml(t("close"))}</button>
         </div>
       `;
     } else {
@@ -114,41 +126,40 @@
       const extIdText = extensionId || "";
       const nativeNotice = nativeError
         ? `<div class="zerokey-note">
-            <strong>尚未与本机 0key 配对</strong><br/>
-            请打开 0key App → 在「供应商」或「设置」页点击 <strong>配对插件</strong>，粘贴下方扩展 ID 即可开启一键直连导入：<br/>
+            ${t("unpairedModalNotice")}<br/>
             ${
               extIdText
-                ? `<code class="zerokey-code-inline">${escapeHtml(extIdText)}</code> <button type="button" id="zerokey-copy-cmd" class="zerokey-link-btn">复制扩展 ID</button>`
+                ? `<code class="zerokey-code-inline">${escapeHtml(extIdText)}</code> <button type="button" id="zerokey-copy-cmd" class="zerokey-link-btn">${escapeHtml(t("copyExtId"))}</button>`
                 : ""
             }
           </div>`
-        : `<div class="zerokey-note">可点击下方按钮复制 0key 标准导入 JSON。</div>`;
+        : `<div class="zerokey-note">${escapeHtml(t("fallbackCopyNote"))}</div>`;
 
       modal.innerHTML = `
         <div class="zerokey-modal-header">
-          <div class="zerokey-modal-title">0key 信息提取预览</div>
-          <button type="button" class="zerokey-modal-close" aria-label="关闭">×</button>
+          <div class="zerokey-modal-title">${escapeHtml(t("modalPreviewTitle"))}</div>
+          <button type="button" class="zerokey-modal-close" aria-label="${escapeHtml(t("close"))}">×</button>
         </div>
         <div class="zerokey-modal-body">
           <div class="zerokey-kv-list">
-            <div class="zerokey-kv"><span class="zerokey-k">供应商名称</span><span class="zerokey-v">${escapeHtml(payload.name)}</span></div>
-            <div class="zerokey-kv"><span class="zerokey-k">Base URL</span><span class="zerokey-v zerokey-mono">${escapeHtml(payload.url)}</span></div>
-            <div class="zerokey-kv"><span class="zerokey-k">Key 名称</span><span class="zerokey-v">${escapeHtml(payload.key_name)}</span></div>
-            <div class="zerokey-kv"><span class="zerokey-k">分组</span><span class="zerokey-v"><span class="zerokey-badge">${escapeHtml(payload.group)}</span> <span class="zerokey-muted">(${escapeHtml(token.groupSource || "")})</span></span></div>
+            <div class="zerokey-kv"><span class="zerokey-k">${escapeHtml(t("providerNameLabel"))}</span><span class="zerokey-v">${escapeHtml(payload.name)}</span></div>
+            <div class="zerokey-kv"><span class="zerokey-k">${escapeHtml(t("baseUrlLabel"))}</span><span class="zerokey-v zerokey-mono">${escapeHtml(payload.url)}</span></div>
+            <div class="zerokey-kv"><span class="zerokey-k">${escapeHtml(t("keyNameLabel"))}</span><span class="zerokey-v">${escapeHtml(payload.key_name)}</span></div>
+            <div class="zerokey-kv"><span class="zerokey-k">${escapeHtml(t("groupFieldLabel"))}</span><span class="zerokey-v"><span class="zerokey-badge">${escapeHtml(payload.group)}</span></span></div>
             <div class="zerokey-kv">
-              <span class="zerokey-k">API Key</span>
+              <span class="zerokey-k">${escapeHtml(t("apiKeyLabel"))}</span>
               <span class="zerokey-v zerokey-mono">
                 <span id="zerokey-secret-display">${escapeHtml(masked)}</span>
-                <button type="button" id="zerokey-toggle-secret" class="zerokey-link-btn">显示明文</button>
+                <button type="button" id="zerokey-toggle-secret" class="zerokey-link-btn">${escapeHtml(t("showPlain"))}</button>
               </span>
             </div>
-            <div class="zerokey-kv"><span class="zerokey-k">提取方式</span><span class="zerokey-v zerokey-mono">${escapeHtml(method)}</span></div>
+            <div class="zerokey-kv"><span class="zerokey-k">${escapeHtml(t("methodLabel"))}</span><span class="zerokey-v zerokey-mono">${escapeHtml(method)}</span></div>
           </div>
           ${nativeNotice}
         </div>
         <div class="zerokey-modal-footer">
-          <button type="button" id="zerokey-copy-json" class="zerokey-btn zerokey-btn-primary">复制 0key 导入 JSON</button>
-          <button type="button" class="zerokey-btn zerokey-btn-secondary zerokey-modal-close">关闭</button>
+          <button type="button" id="zerokey-copy-json" class="zerokey-btn zerokey-btn-primary">${escapeHtml(t("copyImportJson"))}</button>
+          <button type="button" class="zerokey-btn zerokey-btn-secondary zerokey-modal-close">${escapeHtml(t("close"))}</button>
         </div>
       `;
 
@@ -159,7 +170,7 @@
         toggleBtn.addEventListener("click", () => {
           revealed = !revealed;
           secretEl.textContent = revealed ? payload.key : masked;
-          toggleBtn.textContent = revealed ? "隐藏明文" : "显示明文";
+          toggleBtn.textContent = revealed ? t("hidePlain") : t("showPlain");
         });
       }
 
@@ -168,12 +179,12 @@
         copyCmdBtn.addEventListener("click", async () => {
           try {
             await navigator.clipboard.writeText(extIdText);
-            copyCmdBtn.textContent = "已复制 ✓";
+            copyCmdBtn.textContent = t("copied");
             setTimeout(() => {
-              copyCmdBtn.textContent = "复制扩展 ID";
+              copyCmdBtn.textContent = t("copyExtId");
             }, 1500);
           } catch {
-            copyCmdBtn.textContent = "复制失败";
+            copyCmdBtn.textContent = t("copyFailed");
           }
         });
       }
@@ -183,12 +194,12 @@
         copyBtn.addEventListener("click", async () => {
           try {
             await navigator.clipboard.writeText(jsonText);
-            copyBtn.textContent = "已复制 JSON ✓";
+            copyBtn.textContent = t("copiedJson");
             setTimeout(() => {
-              copyBtn.textContent = "复制 0key 导入 JSON";
+              copyBtn.textContent = t("copyImportJson");
             }, 1800);
           } catch {
-            copyBtn.textContent = "复制失败（请检查剪贴板权限）";
+            copyBtn.textContent = t("copyFailed");
           }
         });
       }
@@ -227,8 +238,8 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "zerokey-row-btn";
-      btn.textContent = "导入 0key";
-      btn.title = "测试提取该 Key 的完整信息并预览";
+      btn.textContent = t("importBtn");
+      btn.title = t("rowBtnTitle");
 
       btn.addEventListener("click", async (e) => {
         e.preventDefault();
@@ -236,7 +247,7 @@
 
         const origText = btn.textContent;
         btn.disabled = true;
-        btn.textContent = "导入中...";
+        btn.textContent = t("importing");
 
         try {
           const [siteInfo, tokenList] = await Promise.all([
@@ -245,7 +256,7 @@
           ]);
           const matchedToken = activeAdapter.matchRowToToken(row, rowIndex, tokenList.tokens);
           if (!matchedToken) {
-            throw new Error("未能将该表格行匹配到 /api/token/ 中的记录");
+            throw new Error(t("errScanFailed"));
           }
           const revealed = await activeAdapter.revealTokenKey(matchedToken);
           const payload = activeAdapter.buildImportPayload(siteInfo, matchedToken, revealed.key);
@@ -258,9 +269,12 @@
 
           if (nativeResp && nativeResp.ok && nativeResp.result) {
             const r = nativeResp.result;
-            const actionText = r.key_merged ? "已合并到 0key" : "已导入到 0key";
-            showToast(`✓ ${actionText}：${r.provider_name} / ${r.key_name}（共 ${r.models_total} 个模型）`);
-            btn.textContent = "已导入 ✓";
+            showToast(
+              r.key_merged
+                ? t("toastMerged", r.provider_name, r.key_name, r.models_total)
+                : t("toastImported", r.provider_name, r.key_name, r.models_total)
+            );
+            btn.textContent = t("importedBtn");
             setTimeout(() => {
               btn.disabled = false;
               btn.textContent = origText;
@@ -269,23 +283,21 @@
           }
 
           if (nativeResp && nativeResp.connected) {
-            // Native Host 已连接，但上游验证或导入失败
-            throw new Error(nativeResp.error || "导入失败");
+            throw new Error(nativeResp.error || t("modalErrorTitle"));
           }
 
-          // 未注册 Native Host 时回退到预览弹窗并给出注册命令
           showExtractPreviewModal({
             payload,
             method: revealed.method,
             token: matchedToken,
             siteInfo,
-            nativeError: (nativeResp && nativeResp.error) || "未检测到本机 0key Native Host",
+            nativeError: (nativeResp && nativeResp.error) || t("hostUnpaired"),
             extensionId: nativeResp && nativeResp.extensionId
           });
           btn.disabled = false;
           btn.textContent = origText;
         } catch (err) {
-          showToast(`导入失败：${err && err.message ? err.message : String(err)}`, true);
+          showToast(t("toastFailed", err && err.message ? err.message : String(err)), true);
           btn.disabled = false;
           btn.textContent = origText;
         }

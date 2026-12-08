@@ -394,7 +394,7 @@ export const zhTW: Messages = {
   "ext.modalTitle": "配對瀏覽器擴充功能",
   "ext.modalDesc": "透過 Native Messaging 將 0key 瀏覽器擴充功能與本機應用程式安全配對，即可在 New API 等站點一鍵匯入 API Key。",
   "ext.stepsTitle": "配對步驟",
-  "ext.step1": "1. 安裝並開啟 0key Companion 瀏覽器擴充功能，點擊工具列圖示。",
+  "ext.step1": "1. 安裝並開啟 0key助手 瀏覽器擴充功能，點擊工具列圖示。",
   "ext.step2": "2. 在彈出視窗中點擊「複製擴充功能 ID」，並貼上至下方輸入框。",
   "ext.step3": "3. 點擊「完成配對」，再重新整理擴充功能彈窗即可一鍵匯入。",
   "ext.extensionIdLabel": "擴充功能 ID",

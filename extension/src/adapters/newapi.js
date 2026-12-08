@@ -4,12 +4,32 @@
 (function (root) {
   "use strict";
 
-  const TOKEN_STATUS_LABELS = {
-    1: "启用",
-    2: "禁用",
-    3: "已过期",
-    4: "已耗尽"
-  };
+  function msg(key, fallback) {
+    try {
+      if (typeof chrome !== "undefined" && chrome.i18n && chrome.i18n.getMessage) {
+        const v = chrome.i18n.getMessage(key);
+        if (v) return v;
+      }
+    } catch {
+      // ignore
+    }
+    return fallback;
+  }
+
+  function tokenStatusLabel(status) {
+    switch (status) {
+      case 1:
+        return msg("statusEnabled", "Enabled");
+      case 2:
+        return msg("statusDisabled", "Disabled");
+      case 3:
+        return msg("statusExpired", "Expired");
+      case 4:
+        return msg("statusExhausted", "Exhausted");
+      default:
+        return String(status ?? msg("statusUnknown", "Unknown"));
+    }
+  }
 
   function safeJsonParse(raw) {
     if (!raw || typeof raw !== "string") return null;
@@ -387,12 +407,12 @@
 
     return {
       id: item.id,
-      name: (item.name && String(item.name).trim()) || "(未命名)",
+      name: (item.name && String(item.name).trim()) || msg("unnamedToken", "(Unnamed)"),
       group,
       rawGroup,
       groupSource,
       status: item.status,
-      statusLabel: TOKEN_STATUS_LABELS[item.status] || String(item.status ?? "未知"),
+      statusLabel: tokenStatusLabel(item.status),
       rawKey,
       keyIsComplete: complete,
       maskedKey: maskSecretKey(rawKey),
@@ -523,8 +543,10 @@
         const err = new Error(`拉取 /api/token/ 失败（${msg}），请确认已登录该站点`);
         if (res.status === 401 && !userCtx.hasBearer && (userCtx.hasSessionHint || !userCtx.hookActive)) {
           err.needsPageReload = true;
-          err.message =
-            "检测到 New API v1.0 内存 JWT 鉴权模式，但尚未捕获到页面内的 Bearer Token（通常是因为刚安装/重载插件后还未刷新该标签页）。请刷新当前页面一次后重试。";
+          err.message = msg(
+            "errNeedsReload",
+            "Detected New API v1.0 in-memory JWT auth, but no Bearer token was captured yet. Refresh this page once and try again."
+          );
         }
         throw err;
       }

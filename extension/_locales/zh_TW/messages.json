@@ -1,0 +1,209 @@
+{
+  "extName": {
+    "message": "0key助手"
+  },
+  "extDescription": {
+    "message": "從 New API 等 LLM 供應商站點一鍵擷取並匯入 API Key 到 0key。"
+  },
+  "refresh": {
+    "message": "重新整理"
+  },
+  "refreshTitle": {
+    "message": "重新掃描目前頁面"
+  },
+  "connecting": {
+    "message": "正在連線 0key 並辨識目前站點..."
+  },
+  "hostConnecting": {
+    "message": "正在連線本機 0key..."
+  },
+  "hostConnected": {
+    "message": "已連線 0key"
+  },
+  "pairedBadge": {
+    "message": "已配對"
+  },
+  "hostUnpaired": {
+    "message": "尚未與本機 0key 配對"
+  },
+  "unpairedBadge": {
+    "message": "需配對"
+  },
+  "pairGuideHtml": {
+    "message": "複製下方擴充功能 ID，在 <strong>0key</strong> 的「供應商」或「設定」頁點擊 <strong>配對擴充功能</strong> 並貼上，完成後點右上角重新整理即可一鍵匯入。"
+  },
+  "copyExtId": {
+    "message": "複製擴充功能 ID"
+  },
+  "copied": {
+    "message": "已複製 ✓"
+  },
+  "copyFailed": {
+    "message": "複製失敗"
+  },
+  "cliAdvanced": {
+    "message": "或使用命令列註冊（進階）"
+  },
+  "currentPage": {
+    "message": "目前頁面"
+  },
+  "notSupportedBadge": {
+    "message": "暫未適配"
+  },
+  "notSupportedDesc": {
+    "message": "開啟並登入 <strong>New API</strong> 站點後，即可在此或金鑰列表頁一鍵匯入 Key。"
+  },
+  "cannotReadPage": {
+    "message": "無法讀取目前頁面"
+  },
+  "cannotReadHint": {
+    "message": "請切換至已開啟的供應商網頁並重新整理後重試。"
+  },
+  "detectedBadge": {
+    "message": "已辨識"
+  },
+  "tokenListError": {
+    "message": "無法取得金鑰列表"
+  },
+  "reloadToSyncAuth": {
+    "message": "重新整理頁面以同步登入狀態"
+  },
+  "reloading": {
+    "message": "正在重新整理..."
+  },
+  "noTokens": {
+    "message": "目前帳號下尚無 API Key，請先在站點建立金鑰。"
+  },
+  "availableTokens": {
+    "message": "可用金鑰（$1）"
+  },
+  "importAll": {
+    "message": "全部匯入"
+  },
+  "importing": {
+    "message": "匯入中..."
+  },
+  "importBtn": {
+    "message": "匯入 0key"
+  },
+  "importedBtn": {
+    "message": "已匯入 ✓"
+  },
+  "previewBtn": {
+    "message": "檢視"
+  },
+  "loading": {
+    "message": "讀取中..."
+  },
+  "groupLabel": {
+    "message": "分組: $1"
+  },
+  "statusEnabled": {
+    "message": "啟用"
+  },
+  "statusDisabled": {
+    "message": "停用"
+  },
+  "statusExpired": {
+    "message": "已過期"
+  },
+  "statusExhausted": {
+    "message": "已耗盡"
+  },
+  "statusUnknown": {
+    "message": "未知"
+  },
+  "unnamedToken": {
+    "message": "(未命名)"
+  },
+  "importedSuccess": {
+    "message": "✓ 已匯入到 0key · 共 $1 個模型"
+  },
+  "importedSuccessAdded": {
+    "message": "✓ 已匯入到 0key · 共 $1 個模型（新增 $2）"
+  },
+  "mergedSuccess": {
+    "message": "✓ 已更新到 0key · 共 $1 個模型"
+  },
+  "mergedSuccessAdded": {
+    "message": "✓ 已更新到 0key · 共 $1 個模型（新增 $2）"
+  },
+  "batchSummary": {
+    "message": "批次匯入完成：新增 $1，更新 $2"
+  },
+  "batchSummaryFailed": {
+    "message": "批次匯入完成：新增 $1，更新 $2，失敗 $3"
+  },
+  "showPlain": {
+    "message": "明文"
+  },
+  "hidePlain": {
+    "message": "隱藏"
+  },
+  "copyJsonHint": {
+    "message": "可直接貼上至 0key 剪貼簿匯入"
+  },
+  "copyJson": {
+    "message": "複製 JSON"
+  },
+  "copyImportJson": {
+    "message": "複製 0key 匯入 JSON"
+  },
+  "copiedJson": {
+    "message": "已複製 JSON ✓"
+  },
+  "modalErrorTitle": {
+    "message": "0key 匯入失敗"
+  },
+  "modalPreviewTitle": {
+    "message": "0key 資訊預覽"
+  },
+  "providerNameLabel": {
+    "message": "供應商名稱"
+  },
+  "baseUrlLabel": {
+    "message": "Base URL"
+  },
+  "keyNameLabel": {
+    "message": "Key 名稱"
+  },
+  "groupFieldLabel": {
+    "message": "分組"
+  },
+  "apiKeyLabel": {
+    "message": "API Key"
+  },
+  "methodLabel": {
+    "message": "擷取方式"
+  },
+  "close": {
+    "message": "關閉"
+  },
+  "unpairedModalNotice": {
+    "message": "<strong>尚未與本機 0key 配對</strong><br/>請開啟 0key App → 在「供應商」或「設定」頁點擊 <strong>配對擴充功能</strong>，貼上下方擴充功能 ID 即可開啟一鍵直連匯入："
+  },
+  "fallbackCopyNote": {
+    "message": "可點擊下方按鈕複製 0key 標準匯入 JSON。"
+  },
+  "toastImported": {
+    "message": "✓ 已匯入到 0key：$1 / $2（共 $3 個模型）"
+  },
+  "toastMerged": {
+    "message": "✓ 已更新到 0key：$1 / $2（共 $3 個模型）"
+  },
+  "toastFailed": {
+    "message": "匯入失敗：$1"
+  },
+  "rowBtnTitle": {
+    "message": "一鍵匯入此 API Key 到 0key"
+  },
+  "errNoActiveTab": {
+    "message": "找不到使用中的分頁"
+  },
+  "errScanFailed": {
+    "message": "掃描頁面失敗"
+  },
+  "errNeedsReload": {
+    "message": "偵測到 New API v1.0 記憶體 JWT 驗證模式，尚未擷取登入狀態。請重新整理頁面一次後重試。"
+  }
+}

@@ -1,0 +1,209 @@
+{
+  "extName": {
+    "message": "0key助手"
+  },
+  "extDescription": {
+    "message": "从 New API 等 LLM 供应商站点一键提取并导入 API Key 到 0key。"
+  },
+  "refresh": {
+    "message": "刷新"
+  },
+  "refreshTitle": {
+    "message": "重新扫描当前页面"
+  },
+  "connecting": {
+    "message": "正在连接 0key 并识别当前站点..."
+  },
+  "hostConnecting": {
+    "message": "正在连接本机 0key..."
+  },
+  "hostConnected": {
+    "message": "已连接 0key"
+  },
+  "pairedBadge": {
+    "message": "已配对"
+  },
+  "hostUnpaired": {
+    "message": "尚未与本机 0key 配对"
+  },
+  "unpairedBadge": {
+    "message": "需配对"
+  },
+  "pairGuideHtml": {
+    "message": "复制下方扩展 ID，在 <strong>0key</strong> 的「供应商」或「设置」页点击 <strong>配对插件</strong> 并粘贴，完成后点右上角刷新即可一键导入。"
+  },
+  "copyExtId": {
+    "message": "复制扩展 ID"
+  },
+  "copied": {
+    "message": "已复制 ✓"
+  },
+  "copyFailed": {
+    "message": "复制失败"
+  },
+  "cliAdvanced": {
+    "message": "或使用命令行注册（高级）"
+  },
+  "currentPage": {
+    "message": "当前页面"
+  },
+  "notSupportedBadge": {
+    "message": "暂未适配"
+  },
+  "notSupportedDesc": {
+    "message": "打开并登录 <strong>New API</strong> 站点后，即可在这里或令牌列表页一键导入 Key。"
+  },
+  "cannotReadPage": {
+    "message": "无法读取当前页面"
+  },
+  "cannotReadHint": {
+    "message": "请切换到已打开的供应商网页并刷新后重试。"
+  },
+  "detectedBadge": {
+    "message": "已识别"
+  },
+  "tokenListError": {
+    "message": "无法获取令牌列表"
+  },
+  "reloadToSyncAuth": {
+    "message": "刷新页面以同步登录态"
+  },
+  "reloading": {
+    "message": "正在刷新..."
+  },
+  "noTokens": {
+    "message": "当前账号下还没有 API Key，请先在站点中创建一个令牌。"
+  },
+  "availableTokens": {
+    "message": "可用令牌（$1）"
+  },
+  "importAll": {
+    "message": "全部导入"
+  },
+  "importing": {
+    "message": "导入中..."
+  },
+  "importBtn": {
+    "message": "导入 0key"
+  },
+  "importedBtn": {
+    "message": "已导入 ✓"
+  },
+  "previewBtn": {
+    "message": "查看"
+  },
+  "loading": {
+    "message": "读取中..."
+  },
+  "groupLabel": {
+    "message": "分组: $1"
+  },
+  "statusEnabled": {
+    "message": "启用"
+  },
+  "statusDisabled": {
+    "message": "禁用"
+  },
+  "statusExpired": {
+    "message": "已过期"
+  },
+  "statusExhausted": {
+    "message": "已耗尽"
+  },
+  "statusUnknown": {
+    "message": "未知"
+  },
+  "unnamedToken": {
+    "message": "(未命名)"
+  },
+  "importedSuccess": {
+    "message": "✓ 已导入到 0key · 共 $1 个模型"
+  },
+  "importedSuccessAdded": {
+    "message": "✓ 已导入到 0key · 共 $1 个模型（新增 $2）"
+  },
+  "mergedSuccess": {
+    "message": "✓ 已更新到 0key · 共 $1 个模型"
+  },
+  "mergedSuccessAdded": {
+    "message": "✓ 已更新到 0key · 共 $1 个模型（新增 $2）"
+  },
+  "batchSummary": {
+    "message": "批量导入完成：新增 $1，更新 $2"
+  },
+  "batchSummaryFailed": {
+    "message": "批量导入完成：新增 $1，更新 $2，失败 $3"
+  },
+  "showPlain": {
+    "message": "明文"
+  },
+  "hidePlain": {
+    "message": "隐藏"
+  },
+  "copyJsonHint": {
+    "message": "可直接粘贴到 0key 剪贴板导入"
+  },
+  "copyJson": {
+    "message": "复制 JSON"
+  },
+  "copyImportJson": {
+    "message": "复制 0key 导入 JSON"
+  },
+  "copiedJson": {
+    "message": "已复制 JSON ✓"
+  },
+  "modalErrorTitle": {
+    "message": "0key 导入失败"
+  },
+  "modalPreviewTitle": {
+    "message": "0key 信息预览"
+  },
+  "providerNameLabel": {
+    "message": "供应商名称"
+  },
+  "baseUrlLabel": {
+    "message": "Base URL"
+  },
+  "keyNameLabel": {
+    "message": "Key 名称"
+  },
+  "groupFieldLabel": {
+    "message": "分组"
+  },
+  "apiKeyLabel": {
+    "message": "API Key"
+  },
+  "methodLabel": {
+    "message": "提取方式"
+  },
+  "close": {
+    "message": "关闭"
+  },
+  "unpairedModalNotice": {
+    "message": "<strong>尚未与本机 0key 配对</strong><br/>请打开 0key App → 在「供应商」或「设置」页点击 <strong>配对插件</strong>，粘贴下方扩展 ID 即可开启一键直连导入："
+  },
+  "fallbackCopyNote": {
+    "message": "可点击下方按钮复制 0key 标准导入 JSON。"
+  },
+  "toastImported": {
+    "message": "✓ 已导入到 0key：$1 / $2（共 $3 个模型）"
+  },
+  "toastMerged": {
+    "message": "✓ 已更新到 0key：$1 / $2（共 $3 个模型）"
+  },
+  "toastFailed": {
+    "message": "导入失败：$1"
+  },
+  "rowBtnTitle": {
+    "message": "一键导入该 API Key 到 0key"
+  },
+  "errNoActiveTab": {
+    "message": "未找到活动标签页"
+  },
+  "errScanFailed": {
+    "message": "扫描页面失败"
+  },
+  "errNeedsReload": {
+    "message": "检测到 New API v1.0 内存 JWT 鉴权模式，尚未捕获登录态。请刷新当前页面一次后重试。"
+  }
+}

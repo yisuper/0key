@@ -394,7 +394,7 @@ export const zhCN: Messages = {
   "ext.modalTitle": "配对浏览器插件",
   "ext.modalDesc": "通过 Native Messaging 将 0key 浏览器插件与本机应用安全配对，即可在 New API 等站点一键导入 API Key，无需手动复制密钥。",
   "ext.stepsTitle": "配对步骤",
-  "ext.step1": "1. 安装并打开 0key Companion 浏览器插件，点击浏览器工具栏上的插件图标。",
+  "ext.step1": "1. 安装并打开 0key助手 浏览器插件，点击浏览器工具栏上的插件图标。",
   "ext.step2": "2. 在插件弹窗中点击「复制扩展 ID」，然后粘贴到下方输入框。",
   "ext.step3": "3. 点击「完成配对」，回到插件弹窗点一次刷新即可一键导入。",
   "ext.extensionIdLabel": "扩展 ID",

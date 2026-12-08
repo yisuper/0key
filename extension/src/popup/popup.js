@@ -102,6 +102,9 @@
 
     const extId = nativeStatus.extensionId || chrome.runtime.id;
     const installCmd = `0key extension install-host --id ${extId}`;
+    const errDetail = nativeStatus.error
+      ? `<div class="muted mono" style="margin-top: 6px; font-size: 11px; word-break: break-all;">${escapeHtml(nativeStatus.error)}</div>`
+      : "";
     return `
       <div class="host-bar">
         <div class="host-bar-row">
@@ -113,6 +116,7 @@
           <span class="pair-id-text" title="${escapeHtml(extId)}">${escapeHtml(extId)}</span>
           <button id="btn-copy-ext-id" class="btn btn-primary">${escapeHtml(t("copyExtId"))}</button>
         </div>
+        ${errDetail}
         <details class="cli-details">
           <summary>${escapeHtml(t("cliAdvanced"))}</summary>
           <div class="cmd-box">${escapeHtml(installCmd)}</div>

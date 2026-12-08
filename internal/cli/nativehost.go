@@ -19,8 +19,10 @@ func nativeHostCmd(version string) *cobra.Command {
 		Use:    "native-host",
 		Short:  "Run the browser Native Messaging host over stdio",
 		Hidden: true,
-		// Browsers pass chrome-extension://<id>/ as argv[1] when spawning the host.
-		Args: cobra.ArbitraryArgs,
+		// Browsers pass chrome-extension://<id>/ and (on Windows) --parent-window=<hwnd>
+		// when spawning the host. Disable flag parsing so Cobra never rejects them.
+		DisableFlagParsing: true,
+		Args:               cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return nativehost.Serve(cmd.Context(), os.Stdin, os.Stdout, nativehost.Options{
 				Version: version,

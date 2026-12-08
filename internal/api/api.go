@@ -1689,6 +1689,7 @@ func (s *Server) handleListAgents(w http.ResponseWriter, _ *http.Request) {
 		AllowedProtocols    []store.Protocol `json:"allowed_protocols"`
 		GatewayKeyMasked    string           `json:"gateway_key_masked,omitempty"`
 		IssuesCount         int              `json:"issues_count"`
+		CanDelete           bool             `json:"can_delete"`
 	}
 	homeDir, _ := os.UserHomeDir()
 	gwOnline := s.gw != nil
@@ -1742,6 +1743,7 @@ func (s *Server) handleListAgents(w http.ResponseWriter, _ *http.Request) {
 			AllowedProtocols:    a.EffectiveProtocols(),
 			GatewayKeyMasked:    masked,
 			IssuesCount:         issues,
+			CanDelete:           a.CanDelete(),
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"agents": views})
@@ -2077,8 +2079,8 @@ func (s *Server) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, fmt.Errorf("agent %q not found", id))
 		return
 	}
-	if !a.IsManual() {
-		writeErr(w, http.StatusBadRequest, fmt.Errorf("auto-scanned agent cannot be deleted; hide it instead"))
+	if !a.CanDelete() {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("auto-scanned agent with an existing config path cannot be deleted; hide it instead"))
 		return
 	}
 	ref, err := d.RemoveAgent(a.ID)

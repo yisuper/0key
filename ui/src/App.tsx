@@ -1519,7 +1519,7 @@ function AgentsPage({
         onClick: () => toggleHidden(a),
       },
     ]
-    if (a.source === 'manual') {
+    if (a.can_delete ?? a.source === 'manual') {
       items.push({
         label: t('agents.deleteAgent'),
         onClick: async () => {
@@ -1702,7 +1702,22 @@ function AgentsPage({
                       <div className="row-title">{formatAgentDisplayName(a)}</div>
                     </div>
                   </div>
-                  <button className="btn" onClick={() => toggleHidden(a)}>{t('common.restore')}</button>
+                  <div className="row-actions">
+                    {(a.can_delete ?? a.source === 'manual') && (
+                      <button
+                        className="btn ghost"
+                        onClick={async () => {
+                          try {
+                            await api.deleteAgent(a.id)
+                            onRefresh()
+                          } catch (err) { onError(err) }
+                        }}
+                      >
+                        {t('common.delete')}
+                      </button>
+                    )}
+                    <button className="btn" onClick={() => toggleHidden(a)}>{t('common.restore')}</button>
+                  </div>
                 </div>
               ))}
             </div>

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -177,3 +179,59 @@ func TestSanitizeImportName(t *testing.T) {
 		}
 	}
 }
+
+func TestDeleteAgentWithMissingOrEmptyConfigPath(t *testing.T) {
+	st := &store.Store{Dir: t.TempDir()}
+	existingFile := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(existingFile, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missingFile := filepath.Join(t.TempDir(), "nonexistent.json")
+
+	d, err := st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	aExisting, err := d.AddAgent("claude-existing", store.AgentClaudeCode, existingFile, "", store.AgentSourceScanned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aMissing, err := d.AddAgent("claude-missing", store.AgentClaudeCode, missingFile, "", store.AgentSourceScanned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aEmpty, err := d.AddAgent("claude-empty", store.AgentClaudeCode, "", "", store.AgentSourceScanned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Save(d); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := New(Options{Store: st, AllowKeyAccess: true})
+
+	// Scanned agent with existing config path cannot be deleted.
+	req := httptest.NewRequest(http.MethodDelete, "/0key/api/agents/"+aExisting.ID, nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for existing scanned agent, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Scanned agent with missing config path CAN be deleted.
+	req = httptest.NewRequest(http.MethodDelete, "/0key/api/agents/"+aMissing.ID, nil)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for missing-path scanned agent, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Scanned agent with empty config path CAN be deleted.
+	req = httptest.NewRequest(http.MethodDelete, "/0key/api/agents/"+aEmpty.ID, nil)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for empty-path scanned agent, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+

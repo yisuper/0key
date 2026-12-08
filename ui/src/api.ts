@@ -62,6 +62,7 @@ export interface AgentItem {
   allowed_protocols: string[]
   gateway_key_masked?: string
   issues_count: number
+  can_delete?: boolean
 }
 
 export interface DoctorIssue {

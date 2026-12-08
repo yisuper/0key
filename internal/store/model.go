@@ -1,6 +1,11 @@
 package store
 
-import "time"
+import (
+	"errors"
+	"os"
+	"strings"
+	"time"
+)
 
 type Protocol string
 
@@ -220,6 +225,21 @@ func (a AgentConfig) SupportsModel(m Model) bool {
 // IsManual reports whether the agent instance was added manually by the user.
 func (a AgentConfig) IsManual() bool {
 	return a.Source == AgentSourceManual
+}
+
+// CanDelete reports whether the agent entry may be permanently deleted.
+// Manually added agents can always be deleted; auto-scanned agents can be
+// deleted when their ConfigPath is empty or no longer exists on disk.
+func (a AgentConfig) CanDelete() bool {
+	if a.IsManual() {
+		return true
+	}
+	p := strings.TrimSpace(a.ConfigPath)
+	if p == "" {
+		return true
+	}
+	_, err := os.Stat(p)
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // Ref returns "name/profile" when Profile is set, or "name" otherwise.

@@ -522,8 +522,8 @@ func agentRmCmd() *cobra.Command {
 				if a == nil {
 					return fmt.Errorf("agent %q not found", args[0])
 				}
-				if !a.IsManual() {
-					return fmt.Errorf("cannot remove auto-scanned agent %q; use `agent hide %s` instead", a.Ref(), a.Ref())
+				if !a.CanDelete() {
+					return fmt.Errorf("cannot remove auto-scanned agent %q while its config path exists; use `agent hide %s` instead", a.Ref(), a.Ref())
 				}
 				refName := a.Ref()
 				id := a.ID

@@ -378,4 +378,11 @@ export const ru: Messages = {
   'history.act.mergedModels': 'Объединены модели из {name}',
   'history.act.switchedModel': 'Модель по умолчанию переключена на {model}',
   'history.act.enabledManagement': 'Управление включено',
+  'backup.scopeLabel': 'Область восстановления',
+  'backup.scopeAll': 'Вся конфигурация',
+  'backup.scopeProviders': 'Только провайдеры',
+  'backup.scopeAgents': 'Только агенты',
+  'backup.scopeAgentsHint': 'Ссылки на отсутствующих в текущей конфигурации провайдеров, ключи или модели будут удалены.',
+  'backup.importedProviders': 'Восстановлены провайдеры ({providers})',
+  'backup.importedAgents': 'Восстановлены агенты ({agents})',
 }

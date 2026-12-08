@@ -92,6 +92,185 @@ func TestAppBackupRoundTripAndAutoBackup(t *testing.T) {
 	}
 }
 
+func TestAppBackupSelectiveRestoreProvidersAndAgents(t *testing.T) {
+	dir := t.TempDir()
+	s := &store.Store{Dir: dir}
+	mgr := NewAppManager(dir)
+
+	// Set up initial state (backup snapshot will capture this):
+	// Provider prv_1 (key_1: m1, m2) + prv_2 (key_2: m3)
+	// Agent agt_1 referencing valid (key_1/m1) and to-be-deleted (key_1/m2, key_2/m3) models
+	initial := &store.Data{
+		Version:     1,
+		GatewayPort: 4100,
+		Providers: []store.Provider{
+			{
+				ID: "prv_1", Name: "Alpha", URL: "https://alpha.example",
+				Keys: []store.Key{{
+					ID: "key_1", Name: "default", SecretRef: "key:key_1",
+					Models: []store.Model{{ID: "m1", Enabled: true}, {ID: "m2", Enabled: true}},
+				}},
+			},
+			{
+				ID: "prv_2", Name: "Beta", URL: "https://beta.example",
+				Keys: []store.Key{{
+					ID: "key_2", Name: "default", SecretRef: "key:key_2",
+					Models: []store.Model{{ID: "m3", Enabled: true}},
+				}},
+			},
+		},
+		Agents: []store.AgentConfig{{
+			ID: "agt_1", Name: "claude-code", Type: store.AgentClaudeCode, ConfigPath: "/tmp/claude/settings.json",
+			GatewayKeyRef: "gateway:agt_1",
+			DefaultModel:  &store.ModelRef{KeyID: "key_2", ModelID: "m3"},
+			Models: []store.ModelRef{
+				{KeyID: "key_1", ModelID: "m1"},
+				{KeyID: "key_1", ModelID: "m2"},
+				{KeyID: "key_2", ModelID: "m3"},
+			},
+			ModelOrder: []store.ModelRef{
+				{KeyID: "key_2", ModelID: "m3"},
+				{KeyID: "key_1", ModelID: "m1"},
+			},
+			HiddenModels: []store.ModelRef{
+				{KeyID: "key_1", ModelID: "m2"},
+				{KeyID: "key_1", ModelID: "m1"},
+			},
+			TierMap: map[string]store.ModelRef{
+				"opus":   {KeyID: "key_2", ModelID: "m3"},
+				"sonnet": {KeyID: "key_1", ModelID: "m1"},
+			},
+		}},
+	}
+	if err := s.SaveWithoutHook(initial); err != nil {
+		t.Fatalf("save initial: %v", err)
+	}
+	if err := s.ReplaceSecrets(map[string]string{
+		"key:key_1":     "sk-alpha-1111",
+		"key:key_2":     "sk-beta-2222",
+		"gateway:agt_1": "0key-gw-1111",
+		"proxy:pass":    "keep-proxy-pass",
+	}); err != nil {
+		t.Fatalf("secrets: %v", err)
+	}
+
+	rawBundle, err := mgr.Export(s, true)
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+
+	// Mutate current state: only prv_1 with key_1/m1 remains (prv_2/key_2 and model m2 removed);
+	// agent is replaced with agt_cur; GatewayPort changed to 4200.
+	current := &store.Data{
+		Version:     1,
+		GatewayPort: 4200,
+		Providers: []store.Provider{{
+			ID: "prv_1", Name: "Alpha", URL: "https://alpha.example",
+			Keys: []store.Key{{
+				ID: "key_1", Name: "default", SecretRef: "key:key_1",
+				Models: []store.Model{{ID: "m1", Enabled: true}},
+			}},
+		}},
+		Agents: []store.AgentConfig{{
+			ID: "agt_cur", Name: "codex", Type: store.AgentCodex, GatewayKeyRef: "gateway:agt_cur",
+		}},
+	}
+	if err := s.SaveWithoutHook(current); err != nil {
+		t.Fatalf("save current: %v", err)
+	}
+	if err := s.ReplaceSecrets(map[string]string{
+		"key:key_1":       "sk-alpha-current",
+		"gateway:agt_cur": "0key-gw-cur",
+		"proxy:pass":      "keep-proxy-pass",
+	}); err != nil {
+		t.Fatalf("secrets current: %v", err)
+	}
+
+	// 1) Restore AGENTS ONLY: providers & settings stay current, dangling refs pruned.
+	if _, err := mgr.ImportWithOptions(s, rawBundle, RestoreOptions{Scope: RestoreScopeAgents}); err != nil {
+		t.Fatalf("import agents only: %v", err)
+	}
+	got, err := s.Load()
+	if err != nil {
+		t.Fatalf("load after agents restore: %v", err)
+	}
+	if got.GatewayPort != 4200 {
+		t.Fatalf("expected gateway port 4200 preserved, got %d", got.GatewayPort)
+	}
+	if len(got.Providers) != 1 || len(got.Providers[0].Keys[0].Models) != 1 {
+		t.Fatalf("expected current providers preserved, got %+v", got.Providers)
+	}
+	if len(got.Agents) != 1 || got.Agents[0].ID != "agt_1" {
+		t.Fatalf("expected restored agt_1, got %+v", got.Agents)
+	}
+	a := got.Agents[0]
+	if a.DefaultModel != nil {
+		t.Fatalf("expected dangling DefaultModel cleared, got %+v", a.DefaultModel)
+	}
+	if len(a.Models) != 1 || a.Models[0] != (store.ModelRef{KeyID: "key_1", ModelID: "m1"}) {
+		t.Fatalf("expected only valid model ref kept in Models, got %+v", a.Models)
+	}
+	if len(a.ModelOrder) != 1 || a.ModelOrder[0] != (store.ModelRef{KeyID: "key_1", ModelID: "m1"}) {
+		t.Fatalf("expected only valid model ref kept in ModelOrder, got %+v", a.ModelOrder)
+	}
+	if len(a.HiddenModels) != 1 || a.HiddenModels[0] != (store.ModelRef{KeyID: "key_1", ModelID: "m1"}) {
+		t.Fatalf("expected only valid model ref kept in HiddenModels, got %+v", a.HiddenModels)
+	}
+	if len(a.TierMap) != 1 || a.TierMap["sonnet"] != (store.ModelRef{KeyID: "key_1", ModelID: "m1"}) {
+		t.Fatalf("expected only valid sonnet tier kept, got %+v", a.TierMap)
+	}
+	// Provider secret and proxy secret must remain untouched; agent gateway secret restored.
+	if v, _ := s.GetSecret("key:key_1"); v != "sk-alpha-current" {
+		t.Fatalf("expected provider secret preserved, got %q", v)
+	}
+	if v, _ := s.GetSecret("gateway:agt_1"); v != "0key-gw-1111" {
+		t.Fatalf("expected restored agent gateway secret, got %q", v)
+	}
+	if v, _ := s.GetSecret("proxy:pass"); v != "keep-proxy-pass" {
+		t.Fatalf("expected proxy secret preserved, got %q", v)
+	}
+
+	// 2) Restore PROVIDERS ONLY: current agents & settings stay, providers & key secrets restored.
+	if err := s.SaveWithoutHook(current); err != nil {
+		t.Fatalf("reset current: %v", err)
+	}
+	if err := s.ReplaceSecrets(map[string]string{
+		"key:key_1":       "sk-alpha-current",
+		"gateway:agt_cur": "0key-gw-cur",
+		"proxy:pass":      "keep-proxy-pass",
+	}); err != nil {
+		t.Fatalf("reset secrets: %v", err)
+	}
+	if _, err := mgr.ImportWithOptions(s, rawBundle, RestoreOptions{Scope: RestoreScopeProviders}); err != nil {
+		t.Fatalf("import providers only: %v", err)
+	}
+	got2, err := s.Load()
+	if err != nil {
+		t.Fatalf("load after providers restore: %v", err)
+	}
+	if got2.GatewayPort != 4200 {
+		t.Fatalf("expected gateway port 4200 preserved, got %d", got2.GatewayPort)
+	}
+	if len(got2.Agents) != 1 || got2.Agents[0].ID != "agt_cur" {
+		t.Fatalf("expected current agt_cur preserved, got %+v", got2.Agents)
+	}
+	if len(got2.Providers) != 2 {
+		t.Fatalf("expected 2 restored providers, got %+v", got2.Providers)
+	}
+	if v, _ := s.GetSecret("key:key_1"); v != "sk-alpha-1111" {
+		t.Fatalf("expected restored key_1 secret, got %q", v)
+	}
+	if v, _ := s.GetSecret("key:key_2"); v != "sk-beta-2222" {
+		t.Fatalf("expected restored key_2 secret, got %q", v)
+	}
+	if v, _ := s.GetSecret("gateway:agt_cur"); v != "0key-gw-cur" {
+		t.Fatalf("expected current agent gateway secret preserved, got %q", v)
+	}
+	if v, _ := s.GetSecret("proxy:pass"); v != "keep-proxy-pass" {
+		t.Fatalf("expected proxy secret preserved, got %q", v)
+	}
+}
+
 func TestAgentBackupDeleteAndPrunePreservesOldest(t *testing.T) {
 	dir := t.TempDir()
 	mgr := NewManager(dir)

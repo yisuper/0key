@@ -391,6 +391,13 @@ export const en = {
   'history.act.mergedModels': 'Merged models from {name}',
   'history.act.switchedModel': 'Switched default model to {model}',
   'history.act.enabledManagement': 'Enabled management',
+  'backup.scopeLabel': 'Restore scope',
+  'backup.scopeAll': 'All configuration',
+  'backup.scopeProviders': 'Providers only',
+  'backup.scopeAgents': 'Agents only',
+  'backup.scopeAgentsHint': 'References to providers, keys, or models missing from your current configuration will be removed.',
+  'backup.importedProviders': 'Restored providers ({providers})',
+  'backup.importedAgents': 'Restored agents ({agents})',
 } as const
 
 export type MessageKey = keyof typeof en

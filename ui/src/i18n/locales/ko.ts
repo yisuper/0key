@@ -378,4 +378,11 @@ export const ko: Messages = {
   'history.act.mergedModels': '{name}에서 모델 병합됨',
   'history.act.switchedModel': '기본 모델을 {model}(으)로 전환',
   'history.act.enabledManagement': '관리 활성화됨',
+  'backup.scopeLabel': '복원 범위',
+  'backup.scopeAll': '전체 구성',
+  'backup.scopeProviders': '공급자만 복원',
+  'backup.scopeAgents': '에이전트만 복원',
+  'backup.scopeAgentsHint': '현재 구성에 존재하지 않는 공급자, 키 또는 모델 참조는 자동으로 제거됩니다.',
+  'backup.importedProviders': '공급자 구성 복원됨 ({providers}개)',
+  'backup.importedAgents': '에이전트 구성 복원됨 ({agents}개)',
 }

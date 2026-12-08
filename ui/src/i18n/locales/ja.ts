@@ -378,4 +378,11 @@ export const ja: Messages = {
   'history.act.mergedModels': '{name} からモデルを統合',
   'history.act.switchedModel': 'デフォルトモデルを {model} に切り替え',
   'history.act.enabledManagement': '管理を有効化',
+  'backup.scopeLabel': '復元範囲',
+  'backup.scopeAll': 'すべての設定',
+  'backup.scopeProviders': 'プロバイダーのみ',
+  'backup.scopeAgents': 'エージェントのみ',
+  'backup.scopeAgentsHint': '現在の設定に存在しないプロバイダー・キー・モデルへの参照は削除されます。',
+  'backup.importedProviders': 'プロバイダー設定を復元しました（{providers} 件）',
+  'backup.importedAgents': 'エージェント設定を復元しました（{agents} 件）',
 }

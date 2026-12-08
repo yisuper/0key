@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -2475,10 +2476,22 @@ func (s *Server) handleRestoreAppBackup(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusForbidden, fmt.Errorf("restoring app backups is disabled in WebUI unless started with --allow-key-access"))
 		return
 	}
+	var body struct {
+		Scope string `json:"scope"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	scope, err := backup.ParseRestoreScope(body.Scope)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	mgr := backup.NewAppManager(s.store.BackupBaseDir())
-	entry, err := mgr.Restore(s.store, id)
+	entry, err := mgr.RestoreWithOptions(s.store, id, backup.RestoreOptions{Scope: scope})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -2522,6 +2535,11 @@ func (s *Server) handleExportAppBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleImportAppBackup(w http.ResponseWriter, r *http.Request) {
+	scope, err := backup.ParseRestoreScope(r.URL.Query().Get("scope"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 20<<20))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -2539,7 +2557,7 @@ func (s *Server) handleImportAppBackup(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	mgr := backup.NewAppManager(s.store.BackupBaseDir())
-	bundle, err := mgr.Import(s.store, raw)
+	bundle, err := mgr.ImportWithOptions(s.store, raw, backup.RestoreOptions{Scope: scope})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -2547,6 +2565,7 @@ func (s *Server) handleImportAppBackup(w http.ResponseWriter, r *http.Request) {
 	s.broadcast("state_changed", map[string]string{"scope": "all"})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"restored":     true,
+		"scope":        scope,
 		"providers":    len(bundle.Data.Providers),
 		"agents":       len(bundle.Data.Agents),
 		"include_keys": bundle.IncludeKeys,

@@ -112,6 +112,8 @@ export interface BackupSettings {
   agent_backup_retain_count: number
 }
 
+export type RestoreScope = 'all' | 'providers' | 'agents'
+
 export interface AppBackupEntry {
   id: string
   timestamp: string
@@ -319,8 +321,11 @@ export const api = {
     req<{ settings: BackupSettings }>('/0key/api/backups/settings', { method: 'PATCH', body: JSON.stringify(body) }),
   createAppBackup: (includeKeys = true) =>
     req<AppBackupEntry>('/0key/api/backups/app', { method: 'POST', body: JSON.stringify({ include_keys: includeKeys }) }),
-  restoreAppBackup: (id: string) =>
-    req<AppBackupEntry>(`/0key/api/backups/app/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
+  restoreAppBackup: (id: string, opts?: { scope?: RestoreScope }) =>
+    req<AppBackupEntry>(`/0key/api/backups/app/${encodeURIComponent(id)}/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ scope: opts?.scope || 'all' }),
+    }),
   deleteAppBackup: (id: string) =>
     req<{ deleted: boolean }>(`/0key/api/backups/app/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   exportAppBackup: async (includeKeys = true): Promise<{ filename: string; text: string }> => {
@@ -340,11 +345,18 @@ export const api = {
     const m = /filename="([^"]+)"/.exec(cd)
     return { filename: m?.[1] || '0key-backup.json', text }
   },
-  importAppBackup: (rawJSON: string) =>
-    req<{ restored: boolean; providers: number; agents: number; include_keys: boolean }>('/0key/api/backups/app/import', {
-      method: 'POST',
-      body: rawJSON,
-    }),
+  importAppBackup: (rawJSON: string, opts?: { scope?: RestoreScope }) => {
+    const p = new URLSearchParams()
+    if (opts?.scope && opts.scope !== 'all') p.set('scope', opts.scope)
+    const qs = p.toString()
+    return req<{ restored: boolean; scope?: RestoreScope; providers: number; agents: number; include_keys: boolean }>(
+      `/0key/api/backups/app/import${qs ? `?${qs}` : ''}`,
+      {
+        method: 'POST',
+        body: rawJSON,
+      },
+    )
+  },
   snapshotAgentConfigs: (agentId?: string) =>
     req<{ created: HistoryEntry[] }>('/0key/api/backups/agents/snapshot', {
       method: 'POST',

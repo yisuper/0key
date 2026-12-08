@@ -378,4 +378,11 @@ export const zhCN: Messages = {
   'history.act.mergedModels': '从 {name} 合并了模型',
   'history.act.switchedModel': '将默认模型切换为 {model}',
   'history.act.enabledManagement': '启用了接管',
+  'backup.scopeLabel': '恢复范围',
+  'backup.scopeAll': '全部配置',
+  'backup.scopeProviders': '仅恢复供应商配置',
+  'backup.scopeAgents': '仅恢复 Agent 配置',
+  'backup.scopeAgentsHint': 'Agent 配置中引用的不存在的供应商、Key 或模型将被自动移除。',
+  'backup.importedProviders': '已恢复供应商配置（{providers} 个供应商）',
+  'backup.importedAgents': '已恢复 Agent 配置（{agents} 个 Agent）',
 }

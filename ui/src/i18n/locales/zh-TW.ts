@@ -378,4 +378,11 @@ export const zhTW: Messages = {
   'history.act.mergedModels': '從 {name} 合併了模型',
   'history.act.switchedModel': '將預設模型切換為 {model}',
   'history.act.enabledManagement': '啟用了接管',
+  'backup.scopeLabel': '還原範圍',
+  'backup.scopeAll': '全部設定',
+  'backup.scopeProviders': '僅還原供應商設定',
+  'backup.scopeAgents': '僅還原 Agent 設定',
+  'backup.scopeAgentsHint': 'Agent 設定中參照的不存在的供應商、Key 或模型將會被自動移除。',
+  'backup.importedProviders': '已還原供應商設定（{providers} 個供應商）',
+  'backup.importedAgents': '已還原 Agent 設定（{agents} 個 Agent）',
 }

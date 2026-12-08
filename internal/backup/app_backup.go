@@ -18,6 +18,34 @@ import (
 
 const AppBundleFormatVersion = 1
 
+// RestoreScope controls which parts of an AppBundle are restored.
+type RestoreScope string
+
+const (
+	RestoreScopeAll       RestoreScope = "all"
+	RestoreScopeProviders RestoreScope = "providers"
+	RestoreScopeAgents    RestoreScope = "agents"
+)
+
+// ParseRestoreScope normalizes a scope string, defaulting empty to RestoreScopeAll.
+func ParseRestoreScope(raw string) (RestoreScope, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", string(RestoreScopeAll):
+		return RestoreScopeAll, nil
+	case string(RestoreScopeProviders):
+		return RestoreScopeProviders, nil
+	case string(RestoreScopeAgents):
+		return RestoreScopeAgents, nil
+	default:
+		return "", fmt.Errorf("invalid restore scope %q (expected all, providers, or agents)", raw)
+	}
+}
+
+// RestoreOptions configures how a backup is restored or imported.
+type RestoreOptions struct {
+	Scope RestoreScope
+}
+
 // AppBundle is a portable snapshot of 0key's own configuration (data.json
 // and optionally secrets.json).
 type AppBundle struct {
@@ -242,6 +270,12 @@ func (m *AppManager) List() ([]AppBackupEntry, error) {
 
 // Restore restores a local app backup by ID, taking a pre-restore safety backup first.
 func (m *AppManager) Restore(s *store.Store, id string) (*AppBackupEntry, error) {
+	return m.RestoreWithOptions(s, id, RestoreOptions{Scope: RestoreScopeAll})
+}
+
+// RestoreWithOptions restores a local app backup by ID using opts, taking a
+// pre-restore safety backup first.
+func (m *AppManager) RestoreWithOptions(s *store.Store, id string, opts RestoreOptions) (*AppBackupEntry, error) {
 	if !isSafeID(id) {
 		return nil, fmt.Errorf("invalid backup id %q", id)
 	}
@@ -253,7 +287,7 @@ func (m *AppManager) Restore(s *store.Store, id string) (*AppBackupEntry, error)
 		}
 		return nil, err
 	}
-	bundle, err := m.Import(s, b)
+	bundle, err := m.ImportWithOptions(s, b, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -277,6 +311,16 @@ func (m *AppManager) Restore(s *store.Store, id string) (*AppBackupEntry, error)
 // Import validates raw JSON bytes as an AppBundle, takes a pre-restore safety
 // snapshot, and restores data.json (and secrets.json when included).
 func (m *AppManager) Import(s *store.Store, raw []byte) (*AppBundle, error) {
+	return m.ImportWithOptions(s, raw, RestoreOptions{Scope: RestoreScopeAll})
+}
+
+// ImportWithOptions validates raw JSON bytes as an AppBundle, takes a
+// pre-restore safety snapshot, and applies it according to opts.
+func (m *AppManager) ImportWithOptions(s *store.Store, raw []byte, opts RestoreOptions) (*AppBundle, error) {
+	scope, err := ParseRestoreScope(string(opts.Scope))
+	if err != nil {
+		return nil, err
+	}
 	var bundle AppBundle
 	if err := json.Unmarshal(raw, &bundle); err != nil {
 		return nil, fmt.Errorf("invalid backup file: %w", err)
@@ -293,15 +337,175 @@ func (m *AppManager) Import(s *store.Store, raw []byte) (*AppBundle, error) {
 	// Take a safety snapshot before overwriting current state.
 	_, _ = m.CreateWithSummary(s, "pre-restore", "Before restore", true, 0)
 
-	if err := s.SaveWithoutHook(&bundle.Data); err != nil {
-		return nil, fmt.Errorf("restore data.json: %w", err)
-	}
-	if bundle.IncludeKeys && bundle.Secrets != nil {
-		if err := s.ReplaceSecrets(bundle.Secrets); err != nil {
-			return nil, fmt.Errorf("restore secrets.json: %w", err)
+	switch scope {
+	case RestoreScopeProviders:
+		cur, err := s.Load()
+		if err != nil {
+			return nil, fmt.Errorf("load current data.json: %w", err)
+		}
+		oldKeyRefs := collectProviderSecretRefs(cur.Providers)
+		cur.Providers = bundle.Data.Providers
+		if err := s.SaveWithoutHook(cur); err != nil {
+			return nil, fmt.Errorf("restore providers to data.json: %w", err)
+		}
+		if bundle.IncludeKeys && bundle.Secrets != nil {
+			curSecrets, err := s.ExportSecrets()
+			if err != nil {
+				return nil, fmt.Errorf("load current secrets.json: %w", err)
+			}
+			for ref := range oldKeyRefs {
+				delete(curSecrets, ref)
+			}
+			for ref := range curSecrets {
+				if strings.HasPrefix(ref, "key:") {
+					delete(curSecrets, ref)
+				}
+			}
+			newKeyRefs := collectProviderSecretRefs(bundle.Data.Providers)
+			for ref, val := range bundle.Secrets {
+				if newKeyRefs[ref] || strings.HasPrefix(ref, "key:") {
+					curSecrets[ref] = val
+				}
+			}
+			if err := s.ReplaceSecrets(curSecrets); err != nil {
+				return nil, fmt.Errorf("restore provider secrets: %w", err)
+			}
+		}
+	case RestoreScopeAgents:
+		cur, err := s.Load()
+		if err != nil {
+			return nil, fmt.Errorf("load current data.json: %w", err)
+		}
+		oldAgentRefs := collectAgentSecretRefs(cur.Agents)
+		restoredAgents := pruneAgentsModelRefs(bundle.Data.Agents, cur.Providers)
+		cur.Agents = restoredAgents
+		cur.PendingRetakeover = filterAgentIDs(cur.PendingRetakeover, restoredAgents)
+		bundle.Data.Agents = restoredAgents
+		if err := s.SaveWithoutHook(cur); err != nil {
+			return nil, fmt.Errorf("restore agents to data.json: %w", err)
+		}
+		if bundle.IncludeKeys && bundle.Secrets != nil {
+			curSecrets, err := s.ExportSecrets()
+			if err != nil {
+				return nil, fmt.Errorf("load current secrets.json: %w", err)
+			}
+			for ref := range oldAgentRefs {
+				delete(curSecrets, ref)
+			}
+			newAgentRefs := collectAgentSecretRefs(restoredAgents)
+			for ref, val := range bundle.Secrets {
+				if newAgentRefs[ref] {
+					curSecrets[ref] = val
+				}
+			}
+			if err := s.ReplaceSecrets(curSecrets); err != nil {
+				return nil, fmt.Errorf("restore agent secrets: %w", err)
+			}
+		}
+	default:
+		if err := s.SaveWithoutHook(&bundle.Data); err != nil {
+			return nil, fmt.Errorf("restore data.json: %w", err)
+		}
+		if bundle.IncludeKeys && bundle.Secrets != nil {
+			if err := s.ReplaceSecrets(bundle.Secrets); err != nil {
+				return nil, fmt.Errorf("restore secrets.json: %w", err)
+			}
 		}
 	}
 	return &bundle, nil
+}
+
+func collectProviderSecretRefs(providers []store.Provider) map[string]bool {
+	refs := map[string]bool{}
+	for _, p := range providers {
+		for _, k := range p.Keys {
+			if k.SecretRef != "" {
+				refs[k.SecretRef] = true
+			}
+		}
+	}
+	return refs
+}
+
+func collectAgentSecretRefs(agents []store.AgentConfig) map[string]bool {
+	refs := map[string]bool{}
+	for _, a := range agents {
+		if a.GatewayKeyRef != "" {
+			refs[a.GatewayKeyRef] = true
+		}
+	}
+	return refs
+}
+
+func filterAgentIDs(ids []string, agents []store.AgentConfig) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	valid := make(map[string]bool, len(agents))
+	for _, a := range agents {
+		valid[a.ID] = true
+	}
+	var out []string
+	for _, id := range ids {
+		if valid[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// pruneAgentsModelRefs removes references to providers, keys, or models that
+// do not exist in providers from each agent configuration.
+func pruneAgentsModelRefs(agents []store.AgentConfig, providers []store.Provider) []store.AgentConfig {
+	validModels := map[store.ModelRef]bool{}
+	for _, p := range providers {
+		for _, k := range p.Keys {
+			for _, m := range k.Models {
+				validModels[store.ModelRef{KeyID: k.ID, ModelID: m.ID}] = true
+			}
+		}
+	}
+	filterRefs := func(refs []store.ModelRef) []store.ModelRef {
+		if len(refs) == 0 {
+			return nil
+		}
+		var out []store.ModelRef
+		for _, ref := range refs {
+			if validModels[ref] {
+				out = append(out, ref)
+			}
+		}
+		return out
+	}
+	out := make([]store.AgentConfig, len(agents))
+	for i, a := range agents {
+		if a.DefaultModel != nil {
+			if validModels[*a.DefaultModel] {
+				refCopy := *a.DefaultModel
+				a.DefaultModel = &refCopy
+			} else {
+				a.DefaultModel = nil
+			}
+		}
+		a.Models = filterRefs(a.Models)
+		a.ModelOrder = filterRefs(a.ModelOrder)
+		a.HiddenModels = filterRefs(a.HiddenModels)
+		if len(a.TierMap) > 0 {
+			nextTier := map[string]store.ModelRef{}
+			for tier, ref := range a.TierMap {
+				if validModels[ref] {
+					nextTier[tier] = ref
+				}
+			}
+			if len(nextTier) > 0 {
+				a.TierMap = nextTier
+			} else {
+				a.TierMap = nil
+			}
+		}
+		out[i] = a
+	}
+	return out
 }
 
 // Delete removes one local app backup by ID.

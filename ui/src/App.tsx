@@ -28,6 +28,7 @@ import {
   type ModelItem,
   type ModelRef,
   type ProviderIcon,
+  type RestoreScope,
   type ProviderItem,
   type StatusResponse,
 } from './api'
@@ -4162,12 +4163,14 @@ function BackupPage({
   const [includeKeys, setIncludeKeys] = useState(true)
   const [busy, setBusy] = useState(false)
   const [showBrowse, setShowBrowse] = useState(false)
+  const [restoreScope, setRestoreScope] = useState<RestoreScope>('all')
   const [confirmAction, setConfirmAction] = useState<{
     title: string
     message: string
     confirmLabel: string
     danger?: boolean
-    run: () => Promise<void>
+    showScope?: boolean
+    run: (scope: RestoreScope) => Promise<void>
   } | null>(null)
   const importRef = useRef<HTMLInputElement | null>(null)
 
@@ -4218,16 +4221,24 @@ function BackupPage({
   }
 
   const doImportFile = (file: File) => {
+    setRestoreScope('all')
     setConfirmAction({
       title: t('backup.importTitle'),
       message: t('backup.importConfirm', { name: file.name }),
       confirmLabel: t('common.restore'),
-      run: async () => {
+      showScope: true,
+      run: async (scope) => {
         setBusy(true)
         try {
           const text = await file.text()
-          const res = await api.importAppBackup(text)
-          onNotify(t('backup.imported', { providers: res.providers, agents: res.agents }))
+          const res = await api.importAppBackup(text, { scope })
+          if (scope === 'providers') {
+            onNotify(t('backup.importedProviders', { providers: res.providers }))
+          } else if (scope === 'agents') {
+            onNotify(t('backup.importedAgents', { agents: res.agents }))
+          } else {
+            onNotify(t('backup.imported', { providers: res.providers, agents: res.agents }))
+          }
           await load()
           onRefreshAll()
         } catch (e) {
@@ -4252,14 +4263,16 @@ function BackupPage({
   }
 
   const doRestoreAppBackup = (id: string) => {
+    setRestoreScope('all')
     setConfirmAction({
       title: t('backup.restoreTitle'),
       message: t('backup.restoreConfirm'),
       confirmLabel: t('common.restore'),
-      run: async () => {
+      showScope: true,
+      run: async (scope) => {
         setBusy(true)
         try {
-          await api.restoreAppBackup(id)
+          await api.restoreAppBackup(id, { scope })
           onNotify(t('backup.restored', { id }))
           await load()
           onRefreshAll()
@@ -4500,6 +4513,40 @@ function BackupPage({
             <p className="row-sub" style={{ whiteSpace: 'normal', fontSize: 13, margin: 0 }}>
               {confirmAction.message}
             </p>
+            {confirmAction.showScope && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>
+                  {t('backup.scopeLabel')}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {(['all', 'providers', 'agents'] as const).map((sc) => (
+                    <label
+                      key={sc}
+                      style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}
+                    >
+                      <input
+                        type="radio"
+                        name="restore-scope"
+                        checked={restoreScope === sc}
+                        onChange={() => setRestoreScope(sc)}
+                      />
+                      <span>
+                        {sc === 'all'
+                          ? t('backup.scopeAll')
+                          : sc === 'providers'
+                            ? t('backup.scopeProviders')
+                            : t('backup.scopeAgents')}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                {restoreScope === 'agents' && (
+                  <div className="row-sub" style={{ whiteSpace: 'normal', fontSize: 12 }}>
+                    {t('backup.scopeAgentsHint')}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="modal-footer">
               <button type="button" className="btn" disabled={busy} onClick={() => setConfirmAction(null)}>
                 {t('common.cancel')}
@@ -4510,8 +4557,9 @@ function BackupPage({
                 disabled={busy}
                 onClick={async () => {
                   const fn = confirmAction.run
+                  const selectedScope = restoreScope
                   setConfirmAction(null)
-                  await fn()
+                  await fn(selectedScope)
                 }}
               >
                 {confirmAction.confirmLabel}

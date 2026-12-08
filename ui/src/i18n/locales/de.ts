@@ -378,4 +378,11 @@ export const de: Messages = {
   'history.act.mergedModels': 'Modelle von {name} zusammengeführt',
   'history.act.switchedModel': 'Standardmodell auf {model} umgestellt',
   'history.act.enabledManagement': 'Verwaltung aktiviert',
+  'backup.scopeLabel': 'Wiederherstellungsbereich',
+  'backup.scopeAll': 'Gesamte Konfiguration',
+  'backup.scopeProviders': 'Nur Anbieter',
+  'backup.scopeAgents': 'Nur Agents',
+  'backup.scopeAgentsHint': 'Verweise auf Anbieter, Schlüssel oder Modelle, die in der aktuellen Konfiguration fehlen, werden entfernt.',
+  'backup.importedProviders': 'Anbieter wiederhergestellt ({providers})',
+  'backup.importedAgents': 'Agents wiederhergestellt ({agents})',
 }

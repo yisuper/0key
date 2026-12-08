@@ -378,4 +378,11 @@ export const tr: Messages = {
   'history.act.mergedModels': '{name} üzerinden modeller birleştirildi',
   'history.act.switchedModel': 'Varsayılan model {model} olarak değiştirildi',
   'history.act.enabledManagement': 'Yönetim etkinleştirildi',
+  'backup.scopeLabel': 'Geri yükleme kapsamı',
+  'backup.scopeAll': 'Tüm yapılandırma',
+  'backup.scopeProviders': 'Yalnızca sağlayıcılar',
+  'backup.scopeAgents': 'Yalnızca ajanlar',
+  'backup.scopeAgentsHint': 'Mevcut yapılandırmanızda bulunmayan sağlayıcı, anahtar veya model referansları kaldırılacaktır.',
+  'backup.importedProviders': 'Sağlayıcılar geri yüklendi ({providers})',
+  'backup.importedAgents': 'Ajanlar geri yüklendi ({agents})',
 }

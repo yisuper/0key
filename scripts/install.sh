@@ -13,6 +13,11 @@ set -eu
 
 REPO="${ZEROKEY_REPO:-yisuper/0key}"
 INSTALL_DIR="${ZEROKEY_INSTALL_DIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}"
+# Normalize trailing slashes (keep "/" intact).
+case "$INSTALL_DIR" in
+  /) ;;
+  *) INSTALL_DIR="${INSTALL_DIR%/}" ;;
+esac
 
 need_cmd() {
   if ! command -v "$1" >/dev/null 2>&1; then
@@ -123,7 +128,12 @@ detect_shell_rc() {
   shell_name="$(basename "${SHELL:-sh}")"
   case "$shell_name" in
     zsh)
-      echo "${ZDOTDIR:-$HOME}/.zshrc"
+      zdot="${ZDOTDIR:-}"
+      if [ -z "$zdot" ] && command -v zsh >/dev/null 2>&1; then
+        # Respect ZDOTDIR defined in /etc/zshenv or ~/.zshenv even when not exported.
+        zdot="$(zsh -c 'printf %s "${ZDOTDIR:-}"' 2>/dev/null || true)"
+      fi
+      echo "${zdot:-$HOME}/.zshrc"
       ;;
     bash)
       if [ "$OS" = "darwin" ] && [ ! -f "$HOME/.bashrc" ]; then
@@ -141,9 +151,25 @@ detect_shell_rc() {
   esac
 }
 
-case ":${PATH:-}:" in
-  *":${INSTALL_DIR}:"*) ;;
-  *)
+in_path() {
+  target="$1"
+  old_ifs="$IFS"
+  IFS=":"
+  for entry in ${PATH:-}; do
+    case "$entry" in
+      /) norm="/" ;;
+      *) norm="${entry%/}" ;;
+    esac
+    if [ "$norm" = "$target" ]; then
+      IFS="$old_ifs"
+      return 0
+    fi
+  done
+  IFS="$old_ifs"
+  return 1
+}
+
+if ! in_path "$INSTALL_DIR"; then
     SHELL_NAME="$(basename "${SHELL:-sh}")"
     RC_FILE="$(detect_shell_rc)"
     if [ "$SHELL_NAME" = "fish" ]; then
@@ -188,5 +214,4 @@ case ":${PATH:-}:" in
         echo "  ${PATH_LINE}"
       fi
     fi
-    ;;
-esac
+fi

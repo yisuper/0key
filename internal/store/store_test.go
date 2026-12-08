@@ -164,7 +164,7 @@ func TestResolveDir(t *testing.T) {
 		t.Fatalf("ResolveDir() = %q, want %q", got, wantXDG)
 	}
 
-	// 3. Falls back to platform default config directory when all are empty.
+	// 3. Falls back to ~/.config/0key (XDG default) when all env vars are empty.
 	t.Setenv("ZEROKEY_HOME", "")
 	t.Setenv("AGENT_0KEY_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
@@ -172,13 +172,57 @@ func TestResolveDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base, err := os.UserConfigDir()
+	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantDefault := filepath.Join(base, "0key")
+	wantDefault := filepath.Join(home, ".config", "0key")
 	if got != wantDefault {
 		t.Fatalf("ResolveDir() = %q, want %q", got, wantDefault)
+	}
+}
+
+func TestResolveDataDir(t *testing.T) {
+	customHome := t.TempDir()
+	xdgData := t.TempDir()
+
+	// 1. ZEROKEY_HOME takes precedence over XDG_DATA_HOME.
+	t.Setenv("ZEROKEY_HOME", customHome)
+	t.Setenv("AGENT_0KEY_HOME", "")
+	t.Setenv("XDG_DATA_HOME", xdgData)
+	got, err := ResolveDataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != customHome {
+		t.Fatalf("ResolveDataDir() = %q, want %q", got, customHome)
+	}
+
+	// 2. XDG_DATA_HOME takes precedence over default ~/.local/share/0key.
+	t.Setenv("ZEROKEY_HOME", "")
+	t.Setenv("XDG_DATA_HOME", xdgData)
+	got, err = ResolveDataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantXDG := filepath.Join(xdgData, "0key")
+	if got != wantXDG {
+		t.Fatalf("ResolveDataDir() = %q, want %q", got, wantXDG)
+	}
+
+	// 3. Falls back to ~/.local/share/0key (XDG default) when all env vars are empty.
+	t.Setenv("XDG_DATA_HOME", "")
+	got, err = ResolveDataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDefault := filepath.Join(home, ".local", "share", "0key")
+	if got != wantDefault {
+		t.Fatalf("ResolveDataDir() = %q, want %q", got, wantDefault)
 	}
 }
 

@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,10 +18,12 @@ import (
 	"github.com/agent-0key/agent-0key/internal/agents"
 	"github.com/agent-0key/agent-0key/internal/api"
 	"github.com/agent-0key/agent-0key/internal/apply"
+	"github.com/agent-0key/agent-0key/internal/autostart"
 	"github.com/agent-0key/agent-0key/internal/backup"
 	"github.com/agent-0key/agent-0key/internal/catalog"
 	"github.com/agent-0key/agent-0key/internal/doctor"
 	"github.com/agent-0key/agent-0key/internal/gateway"
+	"github.com/agent-0key/agent-0key/internal/nativehost"
 	"github.com/agent-0key/agent-0key/internal/provider"
 	"github.com/agent-0key/agent-0key/internal/store"
 )
@@ -37,6 +42,7 @@ const (
 	tabGateway
 	tabBackup
 	tabSettings
+	tabAbout
 )
 
 type viewMode int
@@ -61,6 +67,16 @@ const (
 	promptProviderImport
 	promptKeyName
 	promptKeyGroup
+	promptGatewayPort
+	promptLiteModeMins
+	promptProxyURL
+	promptProxyUser
+	promptProxyPass
+	promptAppBackupRetain
+	promptAgentBackupRetain
+	promptBackupExportPath
+	promptBackupImportPath
+	promptExtPairID
 )
 
 type modelTestResult struct {
@@ -180,7 +196,7 @@ func (m Model) visibleTabs() []tabKind {
 	if m.data.ShowGatewayPage {
 		tabs = append(tabs, tabGateway)
 	}
-	tabs = append(tabs, tabBackup, tabSettings)
+	tabs = append(tabs, tabBackup, tabSettings, tabAbout)
 	return tabs
 }
 
@@ -333,7 +349,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				}
 			}
 			return m, nil
-		case "1", "2", "3", "4", "5", "6":
+		case "1", "2", "3", "4", "5", "6", "7":
 			idx := int(k[0] - '1')
 			tabs := m.visibleTabs()
 			if idx < len(tabs) {
@@ -367,6 +383,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.handleBackupKey(k), nil
 		case tabSettings:
 			return m.handleSettingsKey(k), nil
+		case tabAbout:
+			return m, nil
 		}
 	case modeAgentDetail:
 		return m.handleAgentDetailKey(k)
@@ -501,6 +519,134 @@ func (m *Model) commitPrompt() {
 		}
 		_ = m.store.Save(m.data)
 		m.statusMsg = ""
+	case promptGatewayPort:
+		port, err := strconv.Atoi(val)
+		if err != nil || port < 1024 || port > 65535 {
+			m.statusMsg = "Invalid port (expected 1024-65535)"
+			return
+		}
+		m.data.GatewayPort = port
+		_ = m.store.Save(m.data)
+		m.refreshHealth()
+		m.statusMsg = fmt.Sprintf("Gateway port set to %d", port)
+	case promptLiteModeMins:
+		mins, err := strconv.Atoi(val)
+		if err != nil || mins < 0 || mins > 1440 {
+			m.statusMsg = "Invalid minutes (expected 0-1440; 0 disables auto Lite Mode)"
+			return
+		}
+		m.data.LiteModeIdleMins = mins
+		_ = m.store.Save(m.data)
+		m.statusMsg = fmt.Sprintf("Lite Mode idle timeout set to %d min", mins)
+	case promptProxyURL:
+		m.data.ProxyURL = val
+		_ = m.store.Save(m.data)
+		m.statusMsg = "Updated proxy URL"
+	case promptProxyUser:
+		m.data.ProxyUsername = val
+		_ = m.store.Save(m.data)
+		m.statusMsg = "Updated proxy username"
+	case promptProxyPass:
+		if val == "" {
+			if m.data.ProxyPasswordRef != "" {
+				_ = m.store.DeleteSecret(m.data.ProxyPasswordRef)
+				m.data.ProxyPasswordRef = ""
+			}
+			_ = m.store.Save(m.data)
+			m.statusMsg = "Cleared proxy password"
+			return
+		}
+		if m.data.ProxyPasswordRef == "" {
+			m.data.ProxyPasswordRef = "proxy:password"
+		}
+		if err := m.store.SetSecret(m.data.ProxyPasswordRef, val); err != nil {
+			m.statusMsg = "Save proxy password failed: " + err.Error()
+			return
+		}
+		_ = m.store.Save(m.data)
+		m.statusMsg = "Updated proxy password"
+	case promptAppBackupRetain:
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 1 || n > 500 {
+			m.statusMsg = "Invalid retain count (expected 1-500)"
+			return
+		}
+		cfg := m.data.EffectiveBackupSettings()
+		cfg.AppBackupRetainCount = n
+		m.data.Backup = &cfg
+		_ = m.store.Save(m.data)
+		m.statusMsg = fmt.Sprintf("App backup retain count set to %d", n)
+	case promptAgentBackupRetain:
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 1 || n > 500 {
+			m.statusMsg = "Invalid retain count (expected 1-500)"
+			return
+		}
+		cfg := m.data.EffectiveBackupSettings()
+		cfg.AgentBackupRetainCount = n
+		m.data.Backup = &cfg
+		_ = m.store.Save(m.data)
+		m.statusMsg = fmt.Sprintf("Agent backup retain count set to %d", n)
+	case promptBackupExportPath:
+		if val == "" {
+			return
+		}
+		home, _ := os.UserHomeDir()
+		outPath, err := agents.ExpandPath(val, home)
+		if err != nil {
+			m.statusMsg = "Invalid export path: " + err.Error()
+			return
+		}
+		appMgr := backup.NewAppManager(m.store.BackupBaseDir())
+		raw, err := appMgr.Export(m.store, true)
+		if err != nil {
+			m.statusMsg = "Export failed: " + err.Error()
+			return
+		}
+		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+			m.statusMsg = "Export failed: " + err.Error()
+			return
+		}
+		if err := os.WriteFile(outPath, raw, 0o600); err != nil {
+			m.statusMsg = "Export failed: " + err.Error()
+			return
+		}
+		m.statusMsg = "Exported backup to " + shortenHome(outPath)
+	case promptBackupImportPath:
+		if val == "" {
+			return
+		}
+		home, _ := os.UserHomeDir()
+		inPath, err := agents.ExpandPath(val, home)
+		if err != nil {
+			m.statusMsg = "Invalid import path: " + err.Error()
+			return
+		}
+		raw, err := os.ReadFile(inPath)
+		if err != nil {
+			m.statusMsg = "Read failed: " + err.Error()
+			return
+		}
+		appMgr := backup.NewAppManager(m.store.BackupBaseDir())
+		if _, err := appMgr.ImportWithOptions(m.store, raw, backup.RestoreOptions{
+			Scope:      backup.RestoreScopeAll,
+			MapHomeDir: true,
+		}); err != nil {
+			m.statusMsg = "Import failed: " + err.Error()
+			return
+		}
+		m.reload()
+		m.statusMsg = "Imported backup from " + shortenHome(inPath)
+	case promptExtPairID:
+		if val == "" {
+			return
+		}
+		res, err := nativehost.Install([]string{"all"}, []string{val}, "", false)
+		if err != nil {
+			m.statusMsg = "Pairing failed: " + err.Error()
+			return
+		}
+		m.statusMsg = fmt.Sprintf("Paired browser extension for %d browser(s)", len(res))
 	}
 }
 
@@ -597,6 +743,10 @@ func (m Model) handleAgentsListKey(k string) Model {
 	case "x":
 		if m.cursor < len(list) {
 			a := list[m.cursor]
+			if !a.CanDelete() {
+				m.statusMsg = "Auto-scanned agent with existing config cannot be deleted (press h to hide)"
+				return m
+			}
 			if secRef, err := m.data.RemoveAgent(a.ID); err != nil {
 				m.statusMsg = err.Error()
 			} else {
@@ -1310,6 +1460,11 @@ func (m Model) handleBackupKey(k string) Model {
 		m.data.Backup = &cfg
 		_ = m.store.Save(m.data)
 		m.statusMsg = ""
+	case "e":
+		defaultName := fmt.Sprintf("~/0key-backup-%s.json", time.Now().Format("20060102-150405"))
+		m.startPrompt(promptBackupExportPath, "", "Export Backup To Path", defaultName)
+	case "i":
+		m.startPrompt(promptBackupImportPath, "", "Import Backup File Path", "")
 	case "enter":
 		if m.cursor < len(baks) {
 			if _, err := appMgr.Restore(m.store, baks[m.cursor].ID); err != nil {
@@ -1334,8 +1489,18 @@ func (m Model) handleBackupKey(k string) Model {
 	return m
 }
 
+func cycleOption(cur string, opts []string) string {
+	for i, o := range opts {
+		if o == cur {
+			return opts[(i+1)%len(opts)]
+		}
+	}
+	return opts[0]
+}
+
 func (m Model) handleSettingsKey(k string) Model {
-	const total = 3
+	const total = 14
+	cfg := m.data.EffectiveBackupSettings()
 	switch k {
 	case "up", "k":
 		if m.cursor > 0 {
@@ -1366,13 +1531,69 @@ func (m Model) handleSettingsKey(k string) Model {
 			_ = m.store.Save(m.data)
 			m.statusMsg = fmt.Sprintf("Synced models.dev (%d models, updated %d)", cat.Size(), updated)
 		case 1:
+			port := m.data.GatewayPort
+			if port <= 0 {
+				port = store.DefaultGatewayPort
+			}
+			m.startPrompt(promptGatewayPort, "", "Gateway Port (1024-65535)", strconv.Itoa(port))
+		case 2:
 			m.data.ShowGatewayPage = !m.data.ShowGatewayPage
 			_ = m.store.Save(m.data)
 			m.statusMsg = ""
-		case 2:
+		case 3:
 			m.data.GatewayDisabled = !m.data.GatewayDisabled
 			_ = m.store.Save(m.data)
 			m.statusMsg = ""
+		case 4:
+			next := !(m.data.LaunchAtLogin || autostart.IsEnabled())
+			if err := autostart.SetEnabled(next); err != nil {
+				m.statusMsg = "Autostart failed: " + err.Error()
+				return m
+			}
+			m.data.LaunchAtLogin = next
+			_ = m.store.Save(m.data)
+			m.statusMsg = ""
+		case 5:
+			m.startPrompt(promptLiteModeMins, "", "Lite Mode Idle Minutes (0 = off)", strconv.Itoa(m.data.LiteModeIdleMins))
+		case 6:
+			cur := m.data.Appearance
+			if cur == "" {
+				cur = "auto"
+			}
+			m.data.Appearance = cycleOption(cur, []string{"auto", "light", "dark"})
+			_ = m.store.Save(m.data)
+			m.statusMsg = "Appearance set to " + m.data.Appearance
+		case 7:
+			cur := m.data.Language
+			if cur == "" {
+				cur = "auto"
+			}
+			m.data.Language = cycleOption(cur, []string{"auto", "en", "zh-CN", "zh-TW", "de", "ja", "ko", "ru", "tr"})
+			_ = m.store.Save(m.data)
+			m.statusMsg = "Language set to " + m.data.Language
+		case 8:
+			m.data.ProxyEnabled = !m.data.ProxyEnabled
+			_ = m.store.Save(m.data)
+			m.statusMsg = ""
+		case 9:
+			m.startPrompt(promptProxyURL, "", "Outbound Proxy URL (e.g. http://127.0.0.1:7890)", m.data.ProxyURL)
+		case 10:
+			m.startPrompt(promptProxyUser, "", "Proxy Username (optional)", m.data.ProxyUsername)
+		case 11:
+			m.startPrompt(promptProxyPass, "", "Proxy Password (empty to clear)", "")
+		case 12:
+			m.startPrompt(promptAppBackupRetain, "", "App Backup Retain Count (1-500)", strconv.Itoa(cfg.AppBackupRetainCount))
+		case 13:
+			m.startPrompt(promptExtPairID, "", "Pair Browser Extension ID (32 chars a-p)", "")
+		}
+	case "x":
+		if m.cursor == 13 {
+			removed, err := nativehost.Uninstall([]string{"all"})
+			if err != nil {
+				m.statusMsg = "Unpair failed: " + err.Error()
+			} else {
+				m.statusMsg = fmt.Sprintf("Unpaired extension (%d manifest(s) removed)", len(removed))
+			}
 		}
 	}
 	return m
@@ -1452,6 +1673,8 @@ func (m Model) View() string {
 			b.WriteString(m.viewBackup())
 		case tabSettings:
 			b.WriteString(m.viewSettings())
+		case tabAbout:
+			b.WriteString(m.viewAbout())
 		}
 	case modeAgentDetail:
 		b.WriteString(m.viewAgentDetail())
@@ -1830,10 +2053,61 @@ func (m Model) viewBackup() string {
 
 func (m Model) viewSettings() string {
 	var b strings.Builder
+	cfg := m.data.EffectiveBackupSettings()
+	port := m.data.GatewayPort
+	if port <= 0 {
+		port = store.DefaultGatewayPort
+	}
+	appearance := m.data.Appearance
+	if appearance == "" {
+		appearance = "auto"
+	}
+	lang := m.data.Language
+	if lang == "" {
+		lang = "auto"
+	}
+	proxyURL := m.data.ProxyURL
+	if proxyURL == "" {
+		proxyURL = "(not set)"
+	}
+	proxyUser := m.data.ProxyUsername
+	if proxyUser == "" {
+		proxyUser = "(none)"
+	}
+	proxyPass := "(not set)"
+	if m.data.ProxyPasswordRef != "" {
+		proxyPass = "••••••••"
+	}
+	liteLabel := "off"
+	if m.data.LiteModeIdleMins > 0 {
+		liteLabel = fmt.Sprintf("%d min", m.data.LiteModeIdleMins)
+	}
+	pairedCount := 0
+	for _, st := range nativehost.Status() {
+		if st.Installed {
+			pairedCount++
+		}
+	}
+	extLabel := "not paired"
+	if pairedCount > 0 {
+		extLabel = fmt.Sprintf("paired (%d browser(s); press x to unpair)", pairedCount)
+	}
+
 	items := []string{
 		"Sync Model Metadata Catalog (models.dev)",
+		fmt.Sprintf("Gateway Port: %d", port),
 		fmt.Sprintf("[%s] Show Gateway Page (advanced)", boolMark(m.data.ShowGatewayPage)),
-		fmt.Sprintf("[%s] Direct Config Mode (disable gateway; writes real keys to agent configs)", boolMark(m.data.GatewayDisabled)),
+		fmt.Sprintf("[%s] Direct Config Mode (disable gateway; writes real keys)", boolMark(m.data.GatewayDisabled)),
+		fmt.Sprintf("[%s] Launch at Login (autostart)", boolMark(m.data.LaunchAtLogin || autostart.IsEnabled())),
+		fmt.Sprintf("Lite Mode Idle Timeout: %s", liteLabel),
+		fmt.Sprintf("Appearance: %s", appearance),
+		fmt.Sprintf("Language: %s", lang),
+		fmt.Sprintf("[%s] Outbound Proxy Enabled", boolMark(m.data.ProxyEnabled)),
+		fmt.Sprintf("Outbound Proxy URL: %s", proxyURL),
+		fmt.Sprintf("Outbound Proxy Username: %s", proxyUser),
+		fmt.Sprintf("Outbound Proxy Password: %s", proxyPass),
+		fmt.Sprintf("App Backup Retain Count: %d", cfg.AppBackupRetainCount),
+		fmt.Sprintf("Browser Extension: %s", extLabel),
 	}
 	for i, label := range items {
 		prefix := "  "
@@ -1846,6 +2120,18 @@ func (m Model) viewSettings() string {
 		}
 		b.WriteString(line + "\n")
 	}
+	return b.String()
+}
+
+func (m Model) viewAbout() string {
+	var b strings.Builder
+	b.WriteString(titleStyle.Render("About 0key") + "\n\n")
+	fmt.Fprintf(&b, "  Version:     %s\n", api.AppVersion)
+	fmt.Fprintf(&b, "  Platform:    %s/%s\n", runtime.GOOS, runtime.GOARCH)
+	fmt.Fprintf(&b, "  Config Dir:  %s\n", shortenHome(m.store.Dir))
+	fmt.Fprintf(&b, "  Backup Dir:  %s\n", shortenHome(m.store.BackupBaseDir()))
+	b.WriteString("  Agents:      Claude Code · Codex · OpenCode · pi · dsh\n")
+	b.WriteString("  Repository:  https://github.com/agent-0key/agent-0key\n")
 	return b.String()
 }
 
@@ -1890,13 +2176,13 @@ func (m Model) footerHints() []string {
 			}
 		case tabBackup:
 			return []string{
-				"↑↓ move  n backup now  Enter restore  d delete",
-				"g agent-backup  Tab/1-6 tabs  q quit",
+				"↑↓ move  n backup now  Enter restore  e export  i import  d delete",
+				"g agent-backup  Tab/1-7 tabs  q quit",
 			}
 		default:
 			return []string{
-				"↑↓ move  Space/Enter toggle/run",
-				"Tab/1-6 tabs  q quit",
+				"↑↓ move  Space/Enter toggle/edit",
+				"Tab/1-7 tabs  q quit",
 			}
 		}
 	}
@@ -1916,6 +2202,8 @@ func tabLabel(t tabKind) string {
 		return "Backup"
 	case tabSettings:
 		return "Settings"
+	case tabAbout:
+		return "About"
 	default:
 		return ""
 	}

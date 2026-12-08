@@ -204,3 +204,36 @@ func TestTUIEditPrompts(t *testing.T) {
 		t.Fatalf("expected key prod / claude-group, got %q / %q", k.Name, k.Group)
 	}
 }
+
+func TestTUISettingsAndAbout(t *testing.T) {
+	dir := t.TempDir()
+	s := &store.Store{Dir: dir}
+	if err := s.Save(&store.Data{Version: 1, GatewayPort: 4100}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Tab 5 is Settings (when ShowGatewayPage is false: 1 Agents, 2 Providers, 3 Activity, 4 Backup, 5 Settings, 6 About).
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'5'}})
+	m = nm.(Model)
+	if m.tab != tabSettings {
+		t.Fatalf("expected tabSettings, got %v", m.tab)
+	}
+	v := m.View()
+	for _, want := range []string{"Gateway Port", "Lite Mode Idle Timeout", "Appearance", "Language", "Outbound Proxy", "Browser Extension"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("expected %q in settings view:\n%s", want, v)
+		}
+	}
+
+	// Tab 6 is About.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'6'}})
+	m = nm.(Model)
+	if m.tab != tabAbout || !strings.Contains(m.View(), "About 0key") {
+		t.Fatalf("expected About view, got tab=%v:\n%s", m.tab, m.View())
+	}
+}
+

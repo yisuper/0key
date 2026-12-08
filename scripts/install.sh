@@ -11,7 +11,7 @@
 
 set -eu
 
-REPO="${ZEROKEY_REPO:yisuper/0key}"
+REPO="${ZEROKEY_REPO:-yisuper/0key}"
 INSTALL_DIR="${ZEROKEY_INSTALL_DIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}"
 
 need_cmd() {

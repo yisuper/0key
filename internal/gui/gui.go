@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -259,7 +260,16 @@ func (h *desktopHost) enterLiteMode() {
 		if allowClose != nil {
 			allowClose.Store(true)
 		}
+		// Navigate to about:blank before closing so WebKit/WebKitGTK immediately
+		// tears down the SPA DOM, JS heap, and SSE stream even if the engine keeps
+		// a warm standby WebContent process alive.
+		w.SetURL("about:blank")
 		w.Close()
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			debug.FreeOSMemory()
+			trimOSMemory()
+		}()
 	}
 }
 

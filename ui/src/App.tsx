@@ -36,7 +36,7 @@ import {
   type StatusResponse,
 } from './api'
 
-type NavTab = 'agents' | 'providers' | 'activity' | 'backup' | 'gateway' | 'settings'
+type NavTab = 'agents' | 'providers' | 'activity' | 'backup' | 'gateway' | 'settings' | 'about'
 
 const AGENT_TYPES = ['claude-code', 'codex', 'opencode', 'pi', 'dsh', 'other']
 const ALL_PROTOCOLS = ['anthropic', 'responses', 'chat']
@@ -996,6 +996,9 @@ export default function App() {
         <button className={`nav-item ${tab === 'settings' ? 'active' : ''}`} onClick={() => switchTab('settings')}>
           {t('nav.settings')}
         </button>
+        <button className={`nav-item ${tab === 'about' ? 'active' : ''}`} onClick={() => switchTab('about')}>
+          {t('nav.about')}
+        </button>
         <div className="status-pill">
           <span className={`dot ${status?.gateway.running ? 'ok' : 'err'}`} />
           <span>
@@ -1130,6 +1133,9 @@ export default function App() {
             onNotify={notify}
             onError={handleErr}
           />
+        )}
+        {tab === 'about' && (
+          <AboutPage status={status} onNotify={notify} />
         )}
         </div>
       </main>
@@ -5168,6 +5174,98 @@ function ExtensionPairModal({
           </button>
         </div>
       </form>
+    </div>
+  )
+}
+
+function AboutPage({
+  status,
+  onNotify,
+}: {
+  status: StatusResponse | null
+  onNotify: (msg: string) => void
+}) {
+  const { t } = useI18n()
+  const version = status?.app?.version || 'dev'
+  const platform = status?.app ? `${status.app.os} / ${status.app.arch}` : '—'
+  const configDir = status?.app?.config_dir || '—'
+  const backupDir = status?.app?.backup_dir || '—'
+
+  const copyText = (val: string) => {
+    if (!val || val === '—') return
+    navigator.clipboard?.writeText(val).then(() => onNotify(t('common.copied'))).catch(() => {})
+  }
+
+  return (
+    <div>
+      <div className="header">
+        <h1>{t('about.title')}</h1>
+      </div>
+
+      <div className="section">
+        <div className="row-list">
+          <div className="row" style={{ padding: '18px 16px' }}>
+            <div className="row-main" style={{ gap: 6 }}>
+              <BrandLogo iconSize={34} fontSize={22} />
+              <div className="row-sub" style={{ whiteSpace: 'normal', marginTop: 4 }}>
+                {t('about.tagline')}
+              </div>
+            </div>
+            <span className="badge ok mono">{version}</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="section">
+        <div className="section-title">{t('about.systemInfo')}</div>
+        <div className="row-list">
+          <div className="row">
+            <div className="row-main">
+              <div className="row-title">{t('about.version')}</div>
+            </div>
+            <span className="row-sub mono">{version}</span>
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-title">{t('about.platform')}</div>
+            </div>
+            <span className="row-sub mono">{platform}</span>
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-title">{t('about.configDir')}</div>
+              <div className="row-sub mono">{configDir}</div>
+            </div>
+            {configDir !== '—' && (
+              <button className="btn ghost" onClick={() => copyText(configDir)}>{t('common.copy')}</button>
+            )}
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-title">{t('about.backupDir')}</div>
+              <div className="row-sub mono">{backupDir}</div>
+            </div>
+            {backupDir !== '—' && (
+              <button className="btn ghost" onClick={() => copyText(backupDir)}>{t('common.copy')}</button>
+            )}
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-title">{t('about.supportedAgents')}</div>
+              <div className="row-sub">Claude Code · Codex · OpenCode · pi · dsh</div>
+            </div>
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-title">{t('about.repository')}</div>
+              <div className="row-sub mono">https://github.com/agent-0key/agent-0key</div>
+            </div>
+            <button className="btn ghost" onClick={() => copyText('https://github.com/agent-0key/agent-0key')}>
+              {t('common.copy')}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   )
 }

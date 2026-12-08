@@ -32,6 +32,9 @@ import (
 	"github.com/agent-0key/agent-0key/internal/store"
 )
 
+// AppVersion is set by cmd/0key at startup so /0key/api/status can report it.
+var AppVersion = "dev"
+
 // Host abstracts desktop-specific capabilities (Wails vs WebUI/CLI).
 type Host interface {
 	IsDesktop() bool
@@ -307,6 +310,13 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	homeDir, _ := os.UserHomeDir()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"home_dir": homeDir,
+		"app": map[string]any{
+			"version":    AppVersion,
+			"os":         runtime.GOOS,
+			"arch":       runtime.GOARCH,
+			"config_dir": s.store.Dir,
+			"backup_dir": s.store.BackupBaseDir(),
+		},
 		"gateway": map[string]any{
 			"running": running,
 			"port":    port,

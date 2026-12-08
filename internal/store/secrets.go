@@ -11,11 +11,57 @@ import (
 // data.json only holds immutable references such as "key:key_<id>" or "gateway:agt_<id>".
 
 func (s *Store) loadSecrets() (map[string]string, error) {
-	m := map[string]string{}
-	if err := readJSON(s.secretsPath(), &m); err != nil {
+	env, legacy, err := s.readSecretsEnvelope()
+	if err != nil {
 		return nil, err
 	}
-	return m, nil
+	if env == nil {
+		return legacy, nil
+	}
+	key, err := s.getVaultKeyCopy()
+	if err != nil {
+		return nil, err
+	}
+	defer zeroBytes(key)
+
+	out := make(map[string]string, len(env.Entries))
+	for ref, ct := range env.Entries {
+		plain, err := aesGCMDecrypt(key, ct, []byte(vaultEntryAADPrefix+ref))
+		if err != nil {
+			return nil, fmt.Errorf("decrypt secret %q: %w", ref, err)
+		}
+		out[ref] = string(plain)
+	}
+	return out, nil
+}
+
+func (s *Store) saveSecrets(m map[string]string) error {
+	if m == nil {
+		m = map[string]string{}
+	}
+	env, _, err := s.readSecretsEnvelope()
+	if err != nil {
+		return err
+	}
+	if env == nil {
+		return writeJSON(s.secretsPath(), m, 0o600)
+	}
+	key, err := s.getVaultKeyCopy()
+	if err != nil {
+		return err
+	}
+	defer zeroBytes(key)
+
+	entries := make(map[string]string, len(m))
+	for ref, plain := range m {
+		ct, err := aesGCMEncrypt(key, []byte(plain), []byte(vaultEntryAADPrefix+ref))
+		if err != nil {
+			return fmt.Errorf("encrypt secret %q: %w", ref, err)
+		}
+		entries[ref] = ct
+	}
+	env.Entries = entries
+	return writeJSON(s.secretsPath(), env, 0o600)
 }
 
 func (s *Store) GetSecret(ref string) (string, error) {
@@ -36,7 +82,7 @@ func (s *Store) SetSecret(ref, value string) error {
 		return err
 	}
 	m[ref] = value
-	return writeJSON(s.secretsPath(), m, 0o600)
+	return s.saveSecrets(m)
 }
 
 func (s *Store) DeleteSecret(ref string) error {
@@ -45,7 +91,7 @@ func (s *Store) DeleteSecret(ref string) error {
 		return err
 	}
 	delete(m, ref)
-	return writeJSON(s.secretsPath(), m, 0o600)
+	return s.saveSecrets(m)
 }
 
 // ExportSecrets returns a copy of all stored secrets.
@@ -63,10 +109,7 @@ func (s *Store) ExportSecrets() (map[string]string, error) {
 
 // ReplaceSecrets overwrites secrets.json atomically with m.
 func (s *Store) ReplaceSecrets(m map[string]string) error {
-	if m == nil {
-		m = map[string]string{}
-	}
-	return writeJSON(s.secretsPath(), m, 0o600)
+	return s.saveSecrets(m)
 }
 
 // EnsureGatewayKey returns the gateway key stored under ref for a specific

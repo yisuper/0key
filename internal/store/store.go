@@ -30,6 +30,9 @@ func RegisterSaveHook(fn func(s *Store, prev, next *Data)) {
 type Store struct {
 	Dir       string
 	BackupDir string
+
+	vaultMu  sync.RWMutex
+	vaultKey []byte
 }
 
 // ResolveDir returns the app config directory in XDG priority order across all OSes:
@@ -90,7 +93,9 @@ func Open() (*Store, error) {
 	} else {
 		_ = os.MkdirAll(bakDir, 0o700)
 	}
-	return &Store{Dir: dir, BackupDir: bakDir}, nil
+	st := &Store{Dir: dir, BackupDir: bakDir}
+	_ = st.UnlockVaultFromEnv()
+	return st, nil
 }
 
 // BackupBaseDir returns the base directory for backups (XDG data dir when

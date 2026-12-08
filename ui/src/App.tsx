@@ -4468,9 +4468,9 @@ function BackupPage({
               {appBackups.map((b) => (
                 <div key={b.id} className="row">
                   <div className="row-main">
-                    <div className="row-title">{b.summary || t('backup.backupNow')}</div>
+                    <div className="row-title">{formatAppBackupSummary(b.summary, t)}</div>
                     <div className="row-sub">
-                      {new Date(b.timestamp).toLocaleString()} · {b.providers} {t('nav.providers')} · {b.keys} key · {b.models} {t('key.models')} · {b.agents} {t('nav.agents')}
+                      {new Date(b.timestamp).toLocaleString()} · {b.providers} {t('nav.providers')} · {b.keys} {t('backup.keysUnit')} · {b.models} {t('key.models')} · {b.agents} {t('nav.agents')}
                     </div>
                   </div>
                   <div className="row-actions">
@@ -4524,15 +4524,75 @@ function BackupPage({
   )
 }
 
-function formatHistoryAction(h: HistoryEntry): string {
+function formatAppBackupSummaryPart(part: string, t: TranslateFn): string {
+  switch (part) {
+    case 'Manual backup': return t('backup.sum.manual')
+    case 'Before restore': return t('backup.sum.beforeRestore')
+    case 'Automatic backup': return t('backup.sum.automatic')
+    case 'Exported configuration': return t('backup.sum.exported')
+    case 'Restored backup': return t('backup.sum.restored')
+    case 'Updated configuration': return t('backup.sum.updatedConfig')
+    case 'Updated settings': return t('backup.sum.updatedSettings')
+    case 'Updated backup settings': return t('backup.sum.updatedBackupSettings')
+  }
+  let m: RegExpExecArray | null
+  if ((m = /^Added provider (.+)$/.exec(part))) return t('backup.sum.addedProvider', { name: m[1] })
+  if ((m = /^Renamed provider (.+) to (.+)$/.exec(part))) return t('backup.sum.renamedProvider', { old: m[1], new: m[2] })
+  if ((m = /^Disabled provider (.+)$/.exec(part))) return t('backup.sum.disabledProvider', { name: m[1] })
+  if ((m = /^Enabled provider (.+)$/.exec(part))) return t('backup.sum.enabledProvider', { name: m[1] })
+  if ((m = /^Deleted provider (.+)$/.exec(part))) return t('backup.sum.deletedProvider', { name: m[1] })
+  if ((m = /^Added key (.+)$/.exec(part))) return t('backup.sum.addedKey', { name: m[1] })
+  if ((m = /^Renamed key (.+) to (.+)$/.exec(part))) return t('backup.sum.renamedKey', { old: m[1], new: m[2] })
+  if ((m = /^Updated group for (.+)$/.exec(part))) return t('backup.sum.updatedGroup', { name: m[1] })
+  if ((m = /^Disabled key (.+)$/.exec(part))) return t('backup.sum.disabledKey', { name: m[1] })
+  if ((m = /^Enabled key (.+)$/.exec(part))) return t('backup.sum.enabledKey', { name: m[1] })
+  if ((m = /^Synced (\d+) models for (.+)$/.exec(part))) return t('backup.sum.syncedModels', { count: m[1], name: m[2] })
+  if ((m = /^Enabled (\d+) models? in (.+)$/.exec(part))) return t('backup.sum.enabledModels', { count: m[1], name: m[2] })
+  if ((m = /^Disabled (\d+) models? in (.+)$/.exec(part))) return t('backup.sum.disabledModels', { count: m[1], name: m[2] })
+  if ((m = /^Deleted key (.+)$/.exec(part))) return t('backup.sum.deletedKey', { name: m[1] })
+  if ((m = /^Added agent (.+)$/.exec(part))) return t('backup.sum.addedAgent', { name: m[1] })
+  if ((m = /^Renamed agent (.+) to (.+)$/.exec(part))) return t('backup.sum.renamedAgent', { old: m[1], new: m[2] })
+  if ((m = /^Enabled agent (.+)$/.exec(part))) return t('backup.sum.enabledAgent', { name: m[1] })
+  if ((m = /^Disabled agent (.+)$/.exec(part))) return t('backup.sum.disabledAgent', { name: m[1] })
+  if ((m = /^Hid agent (.+)$/.exec(part))) return t('backup.sum.hidAgent', { name: m[1] })
+  if ((m = /^Unhid agent (.+)$/.exec(part))) return t('backup.sum.unhidAgent', { name: m[1] })
+  if ((m = /^Switched (.+) to (.+)$/.exec(part))) return t('backup.sum.switchedModel', { name: m[1], model: m[2] })
+  if ((m = /^Cleared default model for (.+)$/.exec(part))) return t('backup.sum.clearedDefaultModel', { name: m[1] })
+  if ((m = /^Hid (\d+) models? in (.+)$/.exec(part))) return t('backup.sum.hidModels', { count: m[1], name: m[2] })
+  if ((m = /^Restored (\d+) models? in (.+)$/.exec(part))) return t('backup.sum.restoredModels', { count: m[1], name: m[2] })
+  if ((m = /^Updated config path for (.+)$/.exec(part))) return t('backup.sum.updatedConfigPath', { name: m[1] })
+  if ((m = /^Deleted agent (.+)$/.exec(part))) return t('backup.sum.deletedAgent', { name: m[1] })
+  return part
+}
+
+function formatAppBackupSummary(summary: string | undefined, t: TranslateFn): string {
+  const raw = (summary || '').trim()
+  if (!raw) return t('backup.sum.manual')
+  let moreSuffix = ''
+  let body = raw
+  const moreMatch = / \(\+(\d+) more\)$/.exec(body)
+  if (moreMatch) {
+    moreSuffix = t('backup.sum.more', { count: moreMatch[1] })
+    body = body.slice(0, moreMatch.index)
+  }
+  const parts = body.split('; ').map((p) => formatAppBackupSummaryPart(p.trim(), t))
+  return parts.join('; ') + moreSuffix
+}
+
+function formatHistoryAction(h: HistoryEntry, t: TranslateFn): string {
   const summary = (h.summary || '').trim()
-  if (h.action === 'pre-restore') return 'Safety snapshot before restore'
-  if (h.action === 'manual') return 'Manual backup'
-  if (h.action === 'rotate-key') return 'Rotated gateway key'
+  if (h.action === 'pre-restore') return t('history.act.preRestore')
+  if (h.action === 'manual') return t('history.act.manual')
+  if (h.action === 'rotate-key') return t('history.act.rotateKey')
+  let m: RegExpExecArray | null
+  if ((m = /^copied models from (.+)$/i.exec(summary))) return t('history.act.copiedModels', { name: m[1] })
+  if ((m = /^merged models from (.+)$/i.exec(summary))) return t('history.act.mergedModels', { name: m[1] })
+  if ((m = /^(?:set|switch) default model(?: to)? (.+)$/i.exec(summary))) return t('history.act.switchedModel', { model: m[1] })
+  if (/^enabled management$/i.test(summary) || /^enable /i.test(summary)) return t('history.act.enabledManagement')
   if (summary && !summary.startsWith('update ') && !summary.startsWith('apply ')) {
     return summary.charAt(0).toUpperCase() + summary.slice(1)
   }
-  return 'Updated config'
+  return t('history.act.updatedConfig')
 }
 
 function AgentHistoryModal({
@@ -4703,7 +4763,7 @@ function AgentHistoryModal({
             {!loading && entries.map((h) => (
               <div key={h.id} className="row">
                 <div className="row-main">
-                  <div className="row-title">{formatHistoryAction(h)}</div>
+                  <div className="row-title">{formatHistoryAction(h, t)}</div>
                   <div className="row-sub">{new Date(h.timestamp).toLocaleString()}</div>
                 </div>
                 <div className="row-actions">

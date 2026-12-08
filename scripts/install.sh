@@ -118,10 +118,75 @@ if [ "$OS" = "darwin" ] && command -v xattr >/dev/null 2>&1; then
 fi
 
 echo "Installed 0key to ${INSTALL_DIR}/0key"
+
+detect_shell_rc() {
+  shell_name="$(basename "${SHELL:-sh}")"
+  case "$shell_name" in
+    zsh)
+      echo "${ZDOTDIR:-$HOME}/.zshrc"
+      ;;
+    bash)
+      if [ "$OS" = "darwin" ] && [ ! -f "$HOME/.bashrc" ]; then
+        echo "$HOME/.bash_profile"
+      else
+        echo "$HOME/.bashrc"
+      fi
+      ;;
+    fish)
+      echo "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"
+      ;;
+    *)
+      echo "$HOME/.profile"
+      ;;
+  esac
+}
+
 case ":${PATH:-}:" in
   *":${INSTALL_DIR}:"*) ;;
   *)
-    echo "Note: ${INSTALL_DIR} is not in your PATH. Add it to your shell profile:"
-    echo "  export PATH=\"${INSTALL_DIR}:\$PATH\""
+    SHELL_NAME="$(basename "${SHELL:-sh}")"
+    RC_FILE="$(detect_shell_rc)"
+    if [ "$SHELL_NAME" = "fish" ]; then
+      PATH_LINE="fish_add_path \"${INSTALL_DIR}\""
+    else
+      PATH_LINE="export PATH=\"${INSTALL_DIR}:\$PATH\""
+    fi
+
+    echo ""
+    echo "Note: ${INSTALL_DIR} is not currently in your PATH."
+
+    if [ -f "$RC_FILE" ] && grep -F "$INSTALL_DIR" "$RC_FILE" >/dev/null 2>&1; then
+      echo "It is already configured in ${RC_FILE}. Run: source \"${RC_FILE}\" (or open a new terminal)."
+    else
+      SHOULD_ADD=""
+      if [ "${ZEROKEY_MODIFY_PATH:-}" = "1" ] || [ "${ZEROKEY_MODIFY_PATH:-}" = "true" ]; then
+        SHOULD_ADD="yes"
+      elif [ "${ZEROKEY_MODIFY_PATH:-}" = "0" ] || [ "${ZEROKEY_MODIFY_PATH:-}" = "false" ]; then
+        SHOULD_ADD="no"
+      elif [ -r /dev/tty ]; then
+        printf "Add %s to PATH in %s automatically? [Y/n] " "$INSTALL_DIR" "$RC_FILE" > /dev/tty
+        read -r REPLY < /dev/tty || REPLY=""
+        case "$REPLY" in
+          ""|[Yy]|[Yy][Ee][Ss]) SHOULD_ADD="yes" ;;
+          *) SHOULD_ADD="no" ;;
+        esac
+      else
+        SHOULD_ADD="no"
+      fi
+
+      if [ "$SHOULD_ADD" = "yes" ]; then
+        mkdir -p "$(dirname "$RC_FILE")"
+        {
+          echo ""
+          echo "# Added by 0key installer"
+          echo "$PATH_LINE"
+        } >> "$RC_FILE"
+        echo "Updated ${RC_FILE}. Run the following to apply immediately:"
+        echo "  source \"${RC_FILE}\""
+      else
+        echo "To add it manually, append this line to ${RC_FILE}:"
+        echo "  ${PATH_LINE}"
+      fi
+    fi
     ;;
 esac

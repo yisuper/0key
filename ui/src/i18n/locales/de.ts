@@ -19,7 +19,7 @@ export const de: Messages = {
   'about.repository': 'GitHub-Repository',
 
   'vault.setupTitle': 'Master-Passwort festlegen',
-  'vault.setupDesc': 'Erstellen Sie ein Master-Passwort zur lokalen Verschlüsselung Ihrer API-Schlüssel (PBKDF2-SHA256 + AES-256-GCM). 0key speichert das Master-Passwort niemals.',
+  'vault.setupDesc': 'Erstellen Sie ein Master-Passwort zur lokalen Verschlüsselung Ihrer API-Schlüssel. 0key speichert das Master-Passwort niemals.',
   'vault.unlockTitle': '0key-Tresor entsperren',
   'vault.unlockDesc': 'Geben Sie Ihr Master-Passwort ein, um den Schlüssel abzuleiten und Ihre API-Schlüssel zu entsperren.',
   'vault.passwordPlaceholder': 'Master-Passwort (mind. 6 Zeichen)',

@@ -19,7 +19,7 @@ export const ru: Messages = {
   'about.repository': 'Репозиторий GitHub',
 
   'vault.setupTitle': 'Задать мастер-пароль',
-  'vault.setupDesc': 'Создайте мастер-пароль для локального шифрования API-ключей (PBKDF2-SHA256 + AES-256-GCM). 0key никогда не сохраняет ваш мастер-пароль.',
+  'vault.setupDesc': 'Создайте мастер-пароль для локального шифрования API-ключей. 0key никогда не сохраняет ваш мастер-пароль.',
   'vault.unlockTitle': 'Разблокировать хранилище 0key',
   'vault.unlockDesc': 'Введите мастер-пароль для вычисления ключа и расшифровки API-ключей.',
   'vault.passwordPlaceholder': 'Мастер-пароль (не менее 6 символов)',

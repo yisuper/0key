@@ -19,7 +19,7 @@ export const ko: Messages = {
   'about.repository': 'GitHub 저장소',
 
   'vault.setupTitle': '마스터 비밀번호 설정',
-  'vault.setupDesc': 'API 키를 로컬에 암호화하기 위한 마스터 비밀번호를 설정하세요(PBKDF2-SHA256 + AES-256-GCM). 0key는 마스터 비밀번호를 저장하지 않습니다.',
+  'vault.setupDesc': 'API 키를 로컬에 암호화하기 위한 마스터 비밀번호를 설정하세요. 0key는 마스터 비밀번호를 저장하지 않습니다.',
   'vault.unlockTitle': '0key 볼트 잠금 해제',
   'vault.unlockDesc': '마스터 비밀번호를 입력하여 암호화 키를 파생하고 API 키를 잠금 해제하세요.',
   'vault.passwordPlaceholder': '마스터 비밀번호 (6자 이상)',

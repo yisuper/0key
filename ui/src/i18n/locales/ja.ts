@@ -19,7 +19,7 @@ export const ja: Messages = {
   'about.repository': 'GitHub リポジトリ',
 
   'vault.setupTitle': 'マスターパスワードの設定',
-  'vault.setupDesc': 'API キーをローカルで暗号化するためのマスターパスワードを設定します（PBKDF2-SHA256 + AES-256-GCM）。0key はマスターパスワードを保存しません。',
+  'vault.setupDesc': 'API キーをローカルで暗号化するためのマスターパスワードを設定します。0key はマスターパスワードを保存しません。',
   'vault.unlockTitle': '0key ボールトのロック解除',
   'vault.unlockDesc': 'マスターパスワードを入力して暗号化キーを導出し、API キーをロック解除します。',
   'vault.passwordPlaceholder': 'マスターパスワード（6文字以上）',

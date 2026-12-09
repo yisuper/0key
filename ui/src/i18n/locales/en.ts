@@ -18,7 +18,7 @@ export const en = {
   'about.repository': 'GitHub Repository',
 
   'vault.setupTitle': 'Set Master Password',
-  'vault.setupDesc': 'Create a master password to encrypt your API keys locally (PBKDF2-SHA256 + AES-256-GCM). 0key never stores your master password — please keep it safe.',
+  'vault.setupDesc': 'Create a master password to encrypt your API keys locally. 0key never stores your master password — please keep it safe.',
   'vault.unlockTitle': 'Unlock 0key Vault',
   'vault.unlockDesc': 'Enter your master password to derive the encryption key and unlock your API keys.',
   'vault.passwordPlaceholder': 'Master password (at least 6 characters)',

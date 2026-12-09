@@ -19,7 +19,7 @@ export const zhCN: Messages = {
   'about.repository': 'GitHub 仓库',
 
   'vault.setupTitle': '设置主密码',
-  'vault.setupDesc': '请设置主密码以在本地加密您的 API Key（PBKDF2-SHA256 派生主密钥 + AES-256-GCM 加密）。0key 不会存储您的主密码，请妥善保管。',
+  'vault.setupDesc': '请设置主密码以在本地加密您的 API Key。0key 不会存储您的主密码，请妥善保管。',
   'vault.unlockTitle': '解锁 0key 密钥库',
   'vault.unlockDesc': '请输入主密码以派生主密钥并解锁您的 API Key。',
   'vault.passwordPlaceholder': '主密码（至少 6 位）',

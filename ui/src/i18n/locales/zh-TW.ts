@@ -19,7 +19,7 @@ export const zhTW: Messages = {
   'about.repository': 'GitHub 儲存庫',
 
   'vault.setupTitle': '設定主密碼',
-  'vault.setupDesc': '請設定主密碼以在本機加密您的 API Key（PBKDF2-SHA256 衍生主金鑰 + AES-256-GCM 加密）。0key 不會儲存您的主密碼，請妥善保管。',
+  'vault.setupDesc': '請設定主密碼以在本機加密您的 API Key。0key 不會儲存您的主密碼，請妥善保管。',
   'vault.unlockTitle': '解鎖 0key 金鑰庫',
   'vault.unlockDesc': '請輸入主密碼以衍生主金鑰並解鎖您的 API Key。',
   'vault.passwordPlaceholder': '主密碼（至少 6 個字元）',

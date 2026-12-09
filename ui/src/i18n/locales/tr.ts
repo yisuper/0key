@@ -19,7 +19,7 @@ export const tr: Messages = {
   'about.repository': 'GitHub Deposu',
 
   'vault.setupTitle': 'Ana Parola Belirle',
-  'vault.setupDesc': 'API anahtarlarınızı yerel olarak şifrelemek için bir ana parola oluşturun (PBKDF2-SHA256 + AES-256-GCM). 0key ana parolanızı asla saklamaz.',
+  'vault.setupDesc': 'API anahtarlarınızı yerel olarak şifrelemek için bir ana parola oluşturun. 0key ana parolanızı asla saklamaz.',
   'vault.unlockTitle': '0key Kasasının Kilidini Aç',
   'vault.unlockDesc': 'Şifreleme anahtarını türetmek ve API anahtarlarınızın kilidini açmak için ana parolanızı girin.',
   'vault.passwordPlaceholder': 'Ana parola (en az 6 karakter)',

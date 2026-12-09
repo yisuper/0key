@@ -21,21 +21,22 @@
 
 ## 简单好用，符合直觉
 
-- **一键导入Key** ：使用「0key 助手」浏览器插件，在 New API 页面点一下就能直接导入供应商和 Key。
+- **一键导入 Key**：使用「0key 助手」浏览器插件，在 New API 页面点一下就能直接导入供应商和 Key。
 - **自动筛选模型**：无需任何操作，0key 会自动帮你筛出能连上、且适配当前 agent 的模型。
 - **自动识别 agent**：无需任何操作，0key 自动识别电脑上安装好的 agent，且适配多配置文件（profile）。
 - **自动备份配置**：每次改动前都会默默留好备份，不满意点一下就恢复原样。
 - **智能提示配置冲突**：0key 会帮你检查配置问题，并提供解决建议。
-- **广泛OS和UI覆盖**：支持macOS、Windows 11、Linux，支持 GUI、TUI、WebUI、CLI。
+- **广泛 OS 和 UI 覆盖**：支持 macOS、Windows 11、Linux，支持 GUI、TUI、WebUI、CLI。
 
 ---
 
 ## 密钥安全，绝不泄漏
 
 - **Agent 读不到真实 Key**：真实 API Key 永远只留在你本机的 0key 里，不写进任何一个 AI 工具的配置，从源头避免被 Agent 读取、窃取或误传泄漏。
-- **Key 加密存储**：0key 默认使用 Argon2id + AES-256-GCM 算法加密 Key，量子计算机都难以攻破。
-- **Agent 间隔离**：不同的 AI 工具各自拿到一把只在本机有效的独立钥匙。每个工具的API请求，都可查可控。
-- **模型管理**：  没勾选的模型、停用的线路一律无法调用。不用担心误触高价模型，账单和权限始终握在自己手里。
+- **Key 加密存储**：0key 默认使用 Argon2id + AES-256-GCM 算法加密 Key，抗暴力破解，保障本机密钥库安全。
+- **Agent 间隔离**：不同的 AI 工具各自拿到一把只在本机有效的独立钥匙。每个工具的 API 请求，都可查可控。
+- **模型管理**：没勾选的模型、停用的线路一律无法调用。不用担心误触高价模型，账单和权限始终握在自己手里。
+
 ---
 
 
@@ -97,11 +98,13 @@ scoop install 0key/0key
 - **Linux**：提供桌面完整版（带 GUI + 托盘）与纯 Go 无 GUI 版（`*-nogui`，零系统依赖，适合服务器与 SSH 环境）。
 - **Windows**：下载 `0key-windows-*-gui.exe` 直接双击运行。
 
-> 注意，0key 目前尚未进行 Apple 公证，也未购买 Windows 认证。因此，打开下载的文件时，操作系统可能会弹窗，禁止允许本程序。你可以通过如下方式允许运行。macOS：在系统弹窗“未打开0key”时，点击完成。然后打开系统设置，在隐私与安全标签页的最下方，找到“已阻止0key以保护mac“，点击右侧的仍要打开。Windows：在系统弹窗“Windows已保护你的电脑”时，点击更多信息，在点击仍要运行。
+> 注意：0key 目前尚未进行 Apple 公证，也未购买 Windows 代码签名证书。因此，打开下载的文件时，操作系统可能会弹窗禁止运行本程序。你可以通过如下方式允许运行：
+> - **macOS**：在系统弹窗“未打开 0key”时，点击“完成”；然后打开“系统设置 → 隐私与安全”，在页面最下方找到“已阻止 0key 以保护 Mac”，点击右侧的“仍要打开”。
+> - **Windows**：在系统弹窗“Windows 已保护你的电脑”时，点击“更多信息”，再点击“仍要运行”。
 
 ### 从源码构建
 
-需要 Go 1.24+（若需重新构建前端界面则需要 Node.js 20+）：
+需要 Go 1.27+（若需重新构建前端界面则需要 Node.js 20+）：
 
 ```bash
 git clone https://github.com/yisuper/0key.git
@@ -135,7 +138,7 @@ make install
 - **桌面用户（推荐）**：直接双击 `0key.app` / `0key-windows-*-gui.exe`（或在终端运行 `0key`），打开图形界面并自动在后台启动本机网关（默认监听 `127.0.0.1:4100`）。
 - **终端 / SSH 用户**：
   - 运行 `0key tui` 进入交互式终端界面（功能与 GUI 一致）；
-  - 或运行 `0key web` 在浏览器打开 WebUI（远程服务器可配合 `ssh -L 4100:127.0.0.1:4100 <server>` 在本地浏览器管理）。
+  - 或运行 `0key web` 在浏览器打开 WebUI（默认监听 `127.0.0.1:4101`，远程服务器可配合 `ssh -L 4101:127.0.0.1:4101 <server>` 在本地浏览器管理）。
 - **设置 / 解锁主密码**：首次使用按提示设置主密码（至少 6 位）；重启后输入主密码即可解锁密钥库。无头服务器或脚本环境可通过环境变量 `ZEROKEY_MASTER_PASSWORD` 自动解锁。
 
 ### 第二步：添加供应商和 API Key
@@ -144,8 +147,7 @@ make install
 
 #### 方式 A：使用浏览器插件一键导入（推荐 New API / One API 用户）
 
-1. **安装插件**：前往 [GitHub Releases](https://github.com/yisuper/0key/releases) 下载最新包含浏览器插件的发布包：
-   - **推荐（`.crx`）**：下载 `0key-extension.zip`，解压。然后打开 Chrome / Edge / Brave 的扩展管理页（`chrome://extensions` 或 `edge://extensions`），开启右上角 **开发者模式**，点击 **加载已解压的扩展程序** 并选择解压目录。
+1. **安装插件**：前往 [GitHub Releases](https://github.com/yisuper/0key/releases) 下载最新包含浏览器插件的发布包中的 `0key-extension.zip` 并解压，然后打开 Chrome / Edge / Brave 的扩展管理页（`chrome://extensions` 或 `edge://extensions`），开启右上角 **开发者模式**，点击 **加载已解压的扩展程序** 并选择解压目录。
 2. **与本机 0key 配对（仅需一次）**：
    - 点击浏览器工具栏的 **0key 助手** 图标，点击 **复制扩展 ID**；
    - 在 0key 界面进入 **设置 → 浏览器插件配对**，粘贴扩展 ID 并点击 **完成配对**（或直接在终端执行 `0key extension install-host --id <扩展ID> --browser all`）；
@@ -189,7 +191,7 @@ make install
 # 诊断配置冲突与供应商故障（给出具体修复建议）
 0key agent doctor
 
-# 为指定 Agent 切换默认模型（改动立即生效，支持 --dry-run 预览）
+# 为指定 Agent 切换默认模型（改动立即生效）
 0key agent use claude-code anyrouter/claude-sonnet-4-5
 
 # 从剪贴板导入供应商与 Key
@@ -219,7 +221,7 @@ echo "sk-xxxx" | 0key key add openai main --key-stdin
 ## 数据与隐私说明
 
 - **完全本地运行**：0key 不上传任何 API Key、请求内容或使用数据到第三方服务器。出站请求仅发往你自己配置的 LLM 供应商（以及可选的 `models.dev` 公开模型元数据目录）。
-- **数据目录位置**：遵循 XDG 规范。 可通过环境变量 `ZEROKEY_HOME` 自定义。
+- **数据目录位置**：遵循 XDG 规范。可通过环境变量 `ZEROKEY_HOME` 自定义。
 
 ---
 
@@ -250,7 +252,7 @@ echo "sk-xxxx" | 0key key add openai main --key-stdin
 
 ```text
 主密码 (永不存储) + 32 字节随机盐
-  ──▶ PBKDF2-HMAC-SHA256 (600,000 次迭代) ──▶ Master Key
+  ──▶ Argon2id (默认: 64 MiB / 3 迭代 / 4 并行；兼容切换 PBKDF2-HMAC-SHA256 600,000 次迭代) ──▶ Master Key
   ──▶ HKDF-SHA256 ──▶ Stretched Key
                         │ (AES-256-GCM 封装/解封)
                         ▼
@@ -262,7 +264,7 @@ echo "sk-xxxx" | 0key key add openai main --key-stdin
 
 - **真实 Key 不落盘到 Agent 配置**：默认网关模式下，Claude Code（`apiKeyHelper`）、Codex（`auth.command`）、pi（`!command`）甚至连网关密钥都不写明文，运行时动态调用 `0key token` 获取。
 - **一 Agent 一密钥，随时一键轮换**：每个 Agent 实例（包括不同目录、不同 Profile）拥有独立的 `0key-` 网关密钥，只在本机有效；单个工具停用或泄漏时，一键轮换不影响其他 Agent。
-- **主密码加密存储**：首次使用设置主密码，**主密码永不落盘**；通过 `PBKDF2-HMAC-SHA256 (600,000 次迭代) + HKDF-SHA256` 派生主密钥并封装 256-bit 对称密钥，使用 `AES-256-GCM` 对所有 API Key、网关密钥与代理密码加密存储。所有落盘文件（包括 `secrets.json` 与本地自动备份 `app-backups/*.json`）均**无任何明文密钥**；导出备份时支持校验主密码并使用独立导出密码加密整个备份文件。
+- **主密码加密存储**：首次使用设置主密码，**主密码永不落盘**；默认通过 `Argon2id (64 MiB / 3 迭代 / 4 并行) + HKDF-SHA256`（并支持切换 `PBKDF2-HMAC-SHA256 600,000 次迭代`）派生主密钥并封装 256-bit 对称密钥，使用 `AES-256-GCM` 对所有 API Key、网关密钥与代理密码加密存储。所有落盘文件（包括 `secrets.json` 与本地自动备份 `app-backups/*.json`）均**无任何明文密钥**；导出备份时支持校验主密码并使用独立导出密码加密整个备份文件。
 - **首次使用**：打开 0key 时会引导设置主密码（至少 6 位）；若检测到旧版明文 `secrets.json`，会自动加密迁移。主密码**不会以明文或哈希形式写入磁盘**，请妥善保管（忘记主密码将无法恢复已加密的密钥）。
 - **日常解锁与锁定**：每次重启 0key 后输入主密码解锁密钥库（当前默认不设自动锁定超时，可在「设置 → 主密码密钥库」随时手动锁定或修改主密码；修改主密码仅重新封装对称密钥，无需重加密全部数据）。
 - **全链路无明文落盘**：

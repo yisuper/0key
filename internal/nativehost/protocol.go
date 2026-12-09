@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -105,12 +107,20 @@ type ImportFunc func(ctx context.Context, st *store.Store, payload ImportPayload
 // NotifyFunc notifies a running local 0key instance after import; optional.
 type NotifyFunc func(ctx context.Context, port int, notice ImportNotice)
 
+// ForwardFunc attempts to forward a Native Messaging request to a running local
+// 0key gateway/GUI so it uses the running process's unlocked vault and serialized
+// store state. Returning (resp, true) means the running gateway handled the request;
+// returning (nil, false) means no running gateway was reachable and Serve should
+// fall back to local ImportFn.
+type ForwardFunc func(ctx context.Context, port int, req Request) (*Response, bool)
+
 // Options configures Serve.
 type Options struct {
-	Version  string
-	Store    *store.Store
-	ImportFn ImportFunc
-	NotifyFn NotifyFunc
+	Version   string
+	Store     *store.Store
+	ImportFn  ImportFunc
+	NotifyFn  NotifyFunc
+	ForwardFn ForwardFunc
 }
 
 // ReadMessage reads a single length-prefixed Native Messaging JSON frame.
@@ -170,6 +180,10 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, opts Options) error {
 	if notifyFn == nil {
 		notifyFn = defaultNotifyRunningGateway
 	}
+	forwardFn := opts.ForwardFn
+	if forwardFn == nil {
+		forwardFn = defaultForwardToGateway
+	}
 
 	for {
 		raw, err := ReadMessage(r)
@@ -189,14 +203,14 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, opts Options) error {
 			continue
 		}
 
-		resp := handleRequest(ctx, st, opts.ImportFn, notifyFn, gwPort, opts.Version, req)
+		resp := handleRequest(ctx, st, opts.ImportFn, notifyFn, forwardFn, gwPort, opts.Version, req)
 		if err := WriteMessage(w, resp); err != nil {
 			return err
 		}
 	}
 }
 
-func handleRequest(ctx context.Context, st *store.Store, importFn ImportFunc, notifyFn NotifyFunc, gwPort int, version string, req Request) Response {
+func handleRequest(ctx context.Context, st *store.Store, importFn ImportFunc, notifyFn NotifyFunc, forwardFn ForwardFunc, gwPort int, version string, req Request) Response {
 	action := strings.TrimSpace(req.Action)
 	switch action {
 	case "ping":
@@ -208,11 +222,16 @@ func handleRequest(ctx context.Context, st *store.Store, importFn ImportFunc, no
 		}
 
 	case "import_key":
-		if importFn == nil {
-			return Response{OK: false, Action: "import_key", Error: "import handler not configured"}
-		}
 		if req.Payload == nil {
 			return Response{OK: false, Action: "import_key", Error: "missing payload"}
+		}
+		if forwardFn != nil {
+			if resp, ok := forwardFn(ctx, gwPort, req); ok && resp != nil {
+				return *resp
+			}
+		}
+		if importFn == nil {
+			return Response{OK: false, Action: "import_key", Error: "import handler not configured"}
 		}
 		summary, err := importFn(ctx, st, *req.Payload)
 		if err != nil {
@@ -235,11 +254,16 @@ func handleRequest(ctx context.Context, st *store.Store, importFn ImportFunc, no
 		}
 
 	case "import_batch":
-		if importFn == nil {
-			return Response{OK: false, Action: "import_batch", Error: "import handler not configured"}
-		}
 		if len(req.Payloads) == 0 {
 			return Response{OK: false, Action: "import_batch", Error: "payloads list is empty"}
+		}
+		if forwardFn != nil {
+			if resp, ok := forwardFn(ctx, gwPort, req); ok && resp != nil {
+				return *resp
+			}
+		}
+		if importFn == nil {
+			return Response{OK: false, Action: "import_batch", Error: "import handler not configured"}
 		}
 		results := make([]BatchItemResult, 0, len(req.Payloads))
 		summary := &BatchSummary{Total: len(req.Payloads)}
@@ -297,6 +321,89 @@ func handleRequest(ctx context.Context, st *store.Store, importFn ImportFunc, no
 	}
 }
 
+func loopbackHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy:             nil,
+			DisableKeepAlives: true,
+			DialContext: (&net.Dialer{
+				Timeout: 1 * time.Second,
+			}).DialContext,
+		},
+		Timeout: timeout,
+	}
+}
+
+func defaultForwardToGateway(ctx context.Context, port int, req Request) (*Response, bool) {
+	if port <= 0 {
+		port = store.DefaultGatewayPort
+	}
+	origin := FirstAllowedOrigin(os.Args[1:])
+	if origin == "" {
+		return nil, false
+	}
+	return forwardToGatewayURL(ctx, fmt.Sprintf("http://127.0.0.1:%d", port), origin, req)
+}
+
+func forwardToGatewayURL(ctx context.Context, baseURL, origin string, req Request) (*Response, bool) {
+	var (
+		endpoint string
+		body     []byte
+		err      error
+	)
+	action := strings.TrimSpace(req.Action)
+	switch action {
+	case "import_key":
+		if req.Payload == nil {
+			return nil, false
+		}
+		endpoint = "/0key/api/extension/bridge/import"
+		body, err = json.Marshal(req.Payload)
+	case "import_batch":
+		if len(req.Payloads) == 0 {
+			return nil, false
+		}
+		endpoint = "/0key/api/extension/bridge/import-batch"
+		body, err = json.Marshal(struct {
+			Payloads []ImportPayload `json:"payloads"`
+		}{Payloads: req.Payloads})
+	default:
+		return nil, false
+	}
+	if err != nil {
+		return nil, false
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(baseURL, "/")+endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, false
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if origin != "" {
+		httpReq.Header.Set("Origin", origin)
+	}
+
+	client := loopbackHTTPClient(5 * time.Minute)
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return nil, false
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, false
+	}
+
+	var out Response
+	if err := json.NewDecoder(io.LimitReader(resp.Body, MaxMessageSize)).Decode(&out); err != nil {
+		return nil, false
+	}
+	if out.Action == "" {
+		out.Action = action
+	}
+	return &out, true
+}
+
 func defaultNotifyRunningGateway(ctx context.Context, port int, notice ImportNotice) {
 	if port <= 0 {
 		port = store.DefaultGatewayPort
@@ -312,7 +419,7 @@ func defaultNotifyRunningGateway(ctx context.Context, port int, notice ImportNot
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	client := loopbackHTTPClient(1500 * time.Millisecond)
 	resp, err := client.Do(req)
 	if err != nil {
 		return

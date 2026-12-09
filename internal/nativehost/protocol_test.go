@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -87,6 +89,9 @@ func TestServePingAndImport(t *testing.T) {
 		NotifyFn: func(_ context.Context, _ int, n ImportNotice) {
 			notices = append(notices, n)
 		},
+		ForwardFn: func(_ context.Context, _ int, _ Request) (*Response, bool) {
+			return nil, false
+		},
 	})
 	if err != nil {
 		t.Fatalf("Serve returned error: %v", err)
@@ -161,5 +166,154 @@ func TestWriteLauncher(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "native-host") || !strings.Contains(string(data), "/usr/local/bin/0key") {
 		t.Fatalf("unexpected launcher content: %s", string(data))
+	}
+}
+
+func TestServeForwardsToRunningGatewayWhenLocalVaultLocked(t *testing.T) {
+	tmp := t.TempDir()
+	st := &store.Store{Dir: tmp, BackupDir: tmp}
+
+	const testOrigin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/"
+	var gotImportOrigin, gotBatchOrigin string
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/0key/api/extension/bridge/import":
+			gotImportOrigin = r.Header.Get("Origin")
+			var p ImportPayload
+			if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(Response{
+				OK:     true,
+				Action: "import_key",
+				Result: &ImportSummary{
+					ProviderID:   "prv_gw",
+					ProviderName: p.Name,
+					ProviderURL:  p.URL,
+					KeyID:        "key_gw",
+					KeyName:      p.KeyName,
+					KeyGroup:     p.Group,
+					ModelsTotal:  8,
+				},
+			})
+		case "/0key/api/extension/bridge/import-batch":
+			gotBatchOrigin = r.Header.Get("Origin")
+			var body struct {
+				Payloads []ImportPayload `json:"payloads"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(Response{
+				OK:     true,
+				Action: "import_batch",
+				Summary: &BatchSummary{
+					Total:    len(body.Payloads),
+					Imported: len(body.Payloads),
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	var in bytes.Buffer
+	in.Write(encodeFrame(t, Request{
+		Action: "import_key",
+		Payload: &ImportPayload{
+			Name:    "Demo",
+			URL:     "https://api.example.com",
+			KeyName: "prod",
+			Group:   "default",
+			Key:     "sk-secret-unlocked-in-app",
+		},
+	}))
+	in.Write(encodeFrame(t, Request{
+		Action: "import_batch",
+		Payloads: []ImportPayload{
+			{Name: "Demo", URL: "https://api.example.com", KeyName: "k1", Key: "sk-1"},
+			{Name: "Demo", URL: "https://api.example.com", KeyName: "k2", Key: "sk-2"},
+		},
+	}))
+
+	localCalled := 0
+	notifyCalled := 0
+	var out bytes.Buffer
+	err := Serve(context.Background(), &in, &out, Options{
+		Version: "0.9.0-test",
+		Store:   st,
+		ImportFn: func(_ context.Context, _ *store.Store, _ ImportPayload) (*ImportSummary, error) {
+			localCalled++
+			return nil, store.ErrVaultLocked
+		},
+		NotifyFn: func(_ context.Context, _ int, _ ImportNotice) {
+			notifyCalled++
+		},
+		ForwardFn: func(ctx context.Context, _ int, req Request) (*Response, bool) {
+			return forwardToGatewayURL(ctx, ts.URL, testOrigin, req)
+		},
+	})
+	if err != nil {
+		t.Fatalf("Serve returned error: %v", err)
+	}
+	if localCalled != 0 {
+		t.Fatalf("expected local ImportFn not to be called when gateway handled requests, got %d", localCalled)
+	}
+	if notifyCalled != 0 {
+		t.Fatalf("expected NotifyFn not to be called when gateway handled requests, got %d", notifyCalled)
+	}
+	if gotImportOrigin != testOrigin || gotBatchOrigin != testOrigin {
+		t.Fatalf("expected Origin %q forwarded, got import=%q batch=%q", testOrigin, gotImportOrigin, gotBatchOrigin)
+	}
+
+	reader := bytes.NewReader(out.Bytes())
+	r1 := decodeResponse(t, reader)
+	if !r1.OK || r1.Result == nil || r1.Result.ProviderID != "prv_gw" || r1.Result.ModelsTotal != 8 {
+		t.Fatalf("unexpected forwarded import_key response: %+v", r1)
+	}
+	r2 := decodeResponse(t, reader)
+	if !r2.OK || r2.Summary == nil || r2.Summary.Total != 2 || r2.Summary.Imported != 2 {
+		t.Fatalf("unexpected forwarded import_batch response: %+v", r2)
+	}
+}
+
+func TestServeFallsBackToLocalWhenGatewayUnreachable(t *testing.T) {
+	tmp := t.TempDir()
+	st := &store.Store{Dir: tmp, BackupDir: tmp}
+
+	var in bytes.Buffer
+	in.Write(encodeFrame(t, Request{
+		Action: "import_key",
+		Payload: &ImportPayload{
+			Name:    "Demo",
+			URL:     "https://api.example.com",
+			KeyName: "prod",
+			Key:     "sk-123",
+		},
+	}))
+
+	var out bytes.Buffer
+	err := Serve(context.Background(), &in, &out, Options{
+		Version: "0.9.0-test",
+		Store:   st,
+		ImportFn: func(_ context.Context, _ *store.Store, _ ImportPayload) (*ImportSummary, error) {
+			return nil, store.ErrVaultLocked
+		},
+		NotifyFn: func(_ context.Context, _ int, _ ImportNotice) {},
+		ForwardFn: func(ctx context.Context, _ int, req Request) (*Response, bool) {
+			return forwardToGatewayURL(ctx, "http://127.0.0.1:1", "chrome-extension://abcdefghijklmnopabcdefghijklmnop/", req)
+		},
+	})
+	if err != nil {
+		t.Fatalf("Serve returned error: %v", err)
+	}
+
+	resp := decodeResponse(t, bytes.NewReader(out.Bytes()))
+	if resp.OK || !strings.Contains(resp.Error, store.ErrVaultLocked.Error()) {
+		t.Fatalf("expected ErrVaultLocked fallback response, got %+v", resp)
 	}
 }

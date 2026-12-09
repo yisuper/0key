@@ -202,7 +202,7 @@ func WriteLauncher(dataDir, binaryPath string) (string, error) {
 	}
 	if runtime.GOOS == "windows" {
 		launcher := filepath.Join(hostDir, "0key-native-host.cmd")
-		content := fmt.Sprintf("@echo off\r\n\"%s\" native-host\r\n", binaryPath)
+		content := fmt.Sprintf("@echo off\r\n\"%s\" native-host %%*\r\n", binaryPath)
 		if err := os.WriteFile(launcher, []byte(content), 0o755); err != nil {
 			return "", err
 		}
@@ -210,7 +210,7 @@ func WriteLauncher(dataDir, binaryPath string) (string, error) {
 	}
 	launcher := filepath.Join(hostDir, "0key-native-host.sh")
 	escaped := strings.ReplaceAll(binaryPath, "'", "'\\''")
-	content := fmt.Sprintf("#!/bin/sh\nexec '%s' native-host\n", escaped)
+	content := fmt.Sprintf("#!/bin/sh\nexec '%s' native-host \"$@\"\n", escaped)
 	if err := os.WriteFile(launcher, []byte(content), 0o755); err != nil {
 		return "", err
 	}
@@ -344,6 +344,36 @@ func Uninstall(browsers []string) ([]string, error) {
 		}
 	}
 	return removed, nil
+}
+
+// FirstAllowedOrigin returns a paired chrome-extension://<id>/ origin.
+// It first inspects command-line arguments (Chromium passes the calling extension's
+// origin when spawning the Native Messaging host), then falls back to installed
+// Native Messaging manifests.
+func FirstAllowedOrigin(args []string) string {
+	for _, arg := range args {
+		clean := strings.TrimSpace(arg)
+		if strings.HasPrefix(strings.ToLower(clean), "chrome-extension://") {
+			if !strings.HasSuffix(clean, "/") {
+				clean += "/"
+			}
+			if IsOriginAllowed(clean) {
+				return clean
+			}
+		}
+	}
+	for _, st := range Status() {
+		if !st.Installed {
+			continue
+		}
+		for _, allowed := range st.AllowedOrigins {
+			clean := strings.TrimSpace(allowed)
+			if clean != "" {
+				return clean
+			}
+		}
+	}
+	return ""
 }
 
 // IsOriginAllowed reports whether origin (e.g. "chrome-extension://<id>" or

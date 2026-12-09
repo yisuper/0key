@@ -104,16 +104,16 @@ irm https://raw.githubusercontent.com/yisuper/0key/main/scripts/install.ps1 | ie
 - **Homebrew（macOS / Linux）**：
 
 ```bash
-brew tap yisuper/0key https://github.com/yisuper/0key
-brew install 0key
+brew install yisuper/0key/0key
 # 或从 main 分支源码安装最新版：
-brew install --HEAD 0key
+brew install --HEAD yisuper/0key/0key
 ```
 
 - **Scoop（Windows）**：
 
 ```powershell
-scoop install https://raw.githubusercontent.com/yisuper/0key/main/packaging/scoop/0key.json
+scoop bucket add 0key https://github.com/yisuper/homebrew-0key
+scoop install 0key/0key
 ```
 
 ### 方式三：手动下载 GitHub Releases

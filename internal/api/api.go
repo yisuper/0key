@@ -179,6 +179,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /0key/api/vault/unlock", s.handleVaultUnlock)
 	mux.HandleFunc("POST /0key/api/vault/lock", s.handleVaultLock)
 	mux.HandleFunc("POST /0key/api/vault/change-password", s.handleVaultChangePassword)
+	mux.HandleFunc("POST /0key/api/vault/kdf", s.handleVaultChangeKDF)
 	mux.HandleFunc("GET /0key/api/extension/status", s.handleExtensionStatus)
 	mux.HandleFunc("POST /0key/api/extension/install-host", s.handleExtensionInstallHost)
 	mux.HandleFunc("POST /0key/api/extension/uninstall-host", s.handleExtensionUninstallHost)
@@ -285,6 +286,7 @@ func (s *Server) handleVaultSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Password string `json:"password"`
+		KDF      string `json:"kdf"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -292,7 +294,7 @@ func (s *Server) handleVaultSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.store.SetupVault(body.Password); err != nil {
+	if err := s.store.SetupVaultWithKDF(body.Password, body.KDF); err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, store.ErrVaultAlreadyInitialized) {
 			status = http.StatusConflict
@@ -355,6 +357,32 @@ func (s *Server) handleVaultChangePassword(w http.ResponseWriter, r *http.Reques
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.store.ChangeMasterPassword(body.CurrentPassword, body.NewPassword); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, store.ErrInvalidMasterPassword) {
+			status = http.StatusUnauthorized
+		}
+		writeErr(w, status, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "vault"})
+	writeJSON(w, http.StatusOK, s.store.VaultStatus())
+}
+
+func (s *Server) handleVaultChangeKDF(w http.ResponseWriter, r *http.Request) {
+	if !s.requireKeyAccess(w) {
+		return
+	}
+	var body struct {
+		CurrentPassword string `json:"current_password"`
+		KDF             string `json:"kdf"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.store.ChangeKDF(body.CurrentPassword, body.KDF); err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, store.ErrInvalidMasterPassword) {
 			status = http.StatusUnauthorized

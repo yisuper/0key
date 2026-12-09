@@ -670,6 +670,8 @@ export default function App() {
 
   const homeDirRef = useRef<string | undefined>(undefined)
   homeDirRef.current = status?.home_dir
+  const isDesktopRef = useRef(false)
+  isDesktopRef.current = Boolean(status?.capabilities?.is_desktop)
 
   const notify = useCallback((text: string, backupId?: string) => {
     setToast({ text: shortenHome(text, homeDirRef.current), backupId })
@@ -677,7 +679,11 @@ export default function App() {
 
   const handleErr = useCallback((err: unknown) => {
     if (err instanceof APIError) {
-      if (err.status === 401) {
+      if (
+        !isDesktopRef.current &&
+        err.status === 401 &&
+        (err.code === 'auth_required' || (!err.code && err.message === 'authentication required'))
+      ) {
         setNeedsAuth(true)
         return
       }
@@ -848,14 +854,16 @@ export default function App() {
   useEffect(() => {
     if (!status?.capabilities.is_desktop) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.altKey || e.metaKey) && e.key.toLowerCase() === 'q') {
+      if ((e.altKey || e.metaKey) && (e.key.toLowerCase() === 'q' || e.code === 'KeyQ')) {
+        e.preventDefault()
         if (
           status.capabilities.owns_gateway &&
           !status.settings.gateway_disabled &&
           agents.some((a) => a.managed && !a.hidden)
         ) {
-          e.preventDefault()
           setQuitStep(1)
+        } else {
+          api.quitApp(false).catch(() => {})
         }
       }
     }
@@ -881,6 +889,77 @@ export default function App() {
     }
   }
 
+  const quitModals = (
+    <>
+      {quitStep === 1 && (
+        <div className="modal-backdrop" onClick={() => setQuitStep(0)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>{t('quit.title')}</h2>
+            <p style={{ margin: 0 }}>
+              {t('quit.body')}
+            </p>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn danger"
+                onClick={() => setQuitStep(2)}
+              >
+                {t('quit.quit0key')}
+              </button>
+              <div style={{ flex: 1 }} />
+              <button
+                type="button"
+                className="btn primary"
+                onClick={async () => {
+                  setQuitStep(0)
+                  try { await api.hideApp() } catch {}
+                }}
+              >
+                {t('quit.hideToTray')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {quitStep === 2 && (
+        <div className="modal-backdrop" onClick={() => !quitting && setQuitStep(0)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>{t('quit.restoreConfigs')}</h2>
+            <p style={{ margin: 0 }}>
+              {t('quit.restoreDesc')}
+            </p>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn"
+                disabled={quitting}
+                onClick={async () => {
+                  setQuitting(true)
+                  try { await api.quitApp(false) } catch (err) { setQuitting(false); handleErr(err) }
+                }}
+              >
+                {t('quit.quit0key')}
+              </button>
+              <div style={{ flex: 1 }} />
+              <button
+                type="button"
+                className="btn primary"
+                disabled={quitting}
+                onClick={async () => {
+                  setQuitting(true)
+                  try { await api.quitApp(true) } catch (err) { setQuitting(false); handleErr(err) }
+                }}
+              >
+                {quitting ? t('quit.quitting') : `${t('common.restore')} & ${t('quit.quit0key')}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+
   if (needsAuth) {
     return (
       <I18nProvider language={language}>
@@ -903,6 +982,7 @@ export default function App() {
             <button className="btn primary" type="submit">{t('auth.unlock')}</button>
           </form>
         </div>
+        {quitModals}
       </I18nProvider>
     )
   }
@@ -918,6 +998,7 @@ export default function App() {
           needsSetup={vault.needs_setup}
           onUnlocked={loadAll}
         />
+        {quitModals}
       </I18nProvider>
     )
   }
@@ -1238,72 +1319,7 @@ export default function App() {
         </div>
       )}
 
-      {quitStep === 1 && (
-        <div className="modal-backdrop" onClick={() => setQuitStep(0)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>{t('quit.title')}</h2>
-            <p style={{ margin: 0 }}>
-              {t('quit.body')}
-            </p>
-            <div className="modal-footer">
-              <button
-                type="button"
-                className="btn danger"
-                onClick={() => setQuitStep(2)}
-              >
-                {t('quit.quit0key')}
-              </button>
-              <div style={{ flex: 1 }} />
-              <button
-                type="button"
-                className="btn primary"
-                onClick={async () => {
-                  setQuitStep(0)
-                  try { await api.hideApp() } catch {}
-                }}
-              >
-                {t('quit.hideToTray')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {quitStep === 2 && (
-        <div className="modal-backdrop" onClick={() => !quitting && setQuitStep(0)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>{t('quit.restoreConfigs')}</h2>
-            <p style={{ margin: 0 }}>
-              {t('quit.restoreDesc')}
-            </p>
-            <div className="modal-footer">
-              <button
-                type="button"
-                className="btn"
-                disabled={quitting}
-                onClick={async () => {
-                  setQuitting(true)
-                  try { await api.quitApp(false) } catch (err) { setQuitting(false); handleErr(err) }
-                }}
-              >
-                {t('quit.quit0key')}
-              </button>
-              <div style={{ flex: 1 }} />
-              <button
-                type="button"
-                className="btn primary"
-                disabled={quitting}
-                onClick={async () => {
-                  setQuitting(true)
-                  try { await api.quitApp(true) } catch (err) { setQuitting(false); handleErr(err) }
-                }}
-              >
-                {quitting ? t('quit.quitting') : `${t('common.restore')} & ${t('quit.quit0key')}`}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {quitModals}
 
       {historyModalAgent && (
         <AgentHistoryModal
@@ -3944,6 +3960,10 @@ function SettingsPage({
   const [vaultConfirmPw, setVaultConfirmPw] = useState('')
   const [vaultErr, setVaultErr] = useState('')
   const [vaultSaving, setVaultSaving] = useState(false)
+  const [kdfTarget, setKdfTarget] = useState<'argon2id' | 'pbkdf2-sha256' | null>(null)
+  const [kdfPw, setKdfPw] = useState('')
+  const [kdfErr, setKdfErr] = useState('')
+  const [kdfSaving, setKdfSaving] = useState(false)
 
   const submitChangeVaultPassword = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -3978,6 +3998,31 @@ function SettingsPage({
       onRefresh()
     } catch (err) {
       onError(err)
+    }
+  }
+
+  const currentVaultKDF: 'argon2id' | 'pbkdf2-sha256' =
+    status.vault?.kdf === 'pbkdf2-sha256' ? 'pbkdf2-sha256' : 'argon2id'
+
+  const submitChangeKDF = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!kdfTarget) return
+    setKdfErr('')
+    if (!kdfPw) {
+      setKdfErr(t('vault.kdfPasswordRequired'))
+      return
+    }
+    setKdfSaving(true)
+    try {
+      await api.vaultChangeKDF(kdfPw, kdfTarget)
+      setKdfTarget(null)
+      setKdfPw('')
+      onRefresh()
+      onNotify(t('vault.kdfChanged', { kdf: kdfTarget === 'argon2id' ? 'Argon2id' : 'PBKDF2-SHA256' }))
+    } catch (err) {
+      setKdfErr(err instanceof APIError ? err.message : String(err))
+    } finally {
+      setKdfSaving(false)
     }
   }
 
@@ -4098,30 +4143,58 @@ function SettingsPage({
         </div>
 
         {status.capabilities.allow_key_access && status.vault?.initialized && (
-          <div className="row">
-            <div className="row-main">
-              <div className="row-title">{t('vault.settingsTitle')}</div>
-              <div className="row-sub">{t('vault.settingsSub')}</div>
+          <>
+            <div className="row">
+              <div className="row-main">
+                <div className="row-title">{t('vault.settingsTitle')}</div>
+                <div className="row-sub">
+                  {t('vault.settingsSub', {
+                    kdf: currentVaultKDF === 'argon2id' ? 'Argon2id' : 'PBKDF2-SHA256',
+                  })}
+                </div>
+              </div>
+              <div className="row-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setVaultCurPw('')
+                    setVaultNewPw('')
+                    setVaultConfirmPw('')
+                    setVaultErr('')
+                    setVaultModalOpen(true)
+                  }}
+                >
+                  {t('vault.changeBtn')}
+                </button>
+                <button type="button" className="btn ghost" onClick={lockVaultNow}>
+                  {t('vault.lockNow')}
+                </button>
+              </div>
             </div>
-            <div className="row-actions">
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  setVaultCurPw('')
-                  setVaultNewPw('')
-                  setVaultConfirmPw('')
-                  setVaultErr('')
-                  setVaultModalOpen(true)
+
+            <div className="row">
+              <div className="row-main">
+                <div className="row-title">{t('vault.kdfTitle')}</div>
+                <div className="row-sub">{t('vault.kdfSub')}</div>
+              </div>
+              <select
+                className="select"
+                style={{ width: 230 }}
+                value={currentVaultKDF}
+                onChange={(e) => {
+                  const next = e.target.value as 'argon2id' | 'pbkdf2-sha256'
+                  if (next === currentVaultKDF) return
+                  setKdfPw('')
+                  setKdfErr('')
+                  setKdfTarget(next)
                 }}
               >
-                {t('vault.changeBtn')}
-              </button>
-              <button type="button" className="btn ghost" onClick={lockVaultNow}>
-                {t('vault.lockNow')}
-              </button>
+                <option value="argon2id">{t('vault.kdfArgon2id')}</option>
+                <option value="pbkdf2-sha256">{t('vault.kdfPBKDF2')}</option>
+              </select>
             </div>
-          </div>
+          </>
         )}
 
         <div className="row">
@@ -4375,6 +4448,40 @@ function SettingsPage({
               </button>
               <button type="submit" className="btn primary" disabled={vaultSaving}>
                 {vaultSaving ? t('common.saving') : t('common.save')}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {kdfTarget && (
+        <div className="modal-backdrop" onClick={() => !kdfSaving && setKdfTarget(null)}>
+          <form className="modal" onSubmit={submitChangeKDF} onClick={(e) => e.stopPropagation()}>
+            <h2 style={{ margin: 0 }}>{t('vault.kdfModalTitle')}</h2>
+            <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>
+              {t('vault.kdfModalSub', {
+                kdf: kdfTarget === 'argon2id' ? 'Argon2id (64 MiB)' : 'PBKDF2-SHA256 (600,000)',
+              })}
+            </p>
+            <div className="field-group">
+              <div className="field-label"><span>{t('vault.currentPassword')}</span></div>
+              <input
+                {...NO_AUTO_CAP}
+                className="input"
+                type="password"
+                value={kdfPw}
+                onChange={(e) => setKdfPw(e.target.value)}
+                required
+                autoFocus
+              />
+            </div>
+            {kdfErr && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{kdfErr}</div>}
+            <div className="modal-footer">
+              <button type="button" className="btn" disabled={kdfSaving} onClick={() => setKdfTarget(null)}>
+                {t('common.cancel')}
+              </button>
+              <button type="submit" className="btn primary" disabled={kdfSaving}>
+                {kdfSaving ? t('common.saving') : t('common.save')}
               </button>
             </div>
           </form>

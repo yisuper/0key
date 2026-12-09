@@ -59,6 +59,9 @@ func gatewayStartCmd() *cobra.Command {
 			}
 
 			if foreground {
+				if err := ensureVaultUnlocked(s); err != nil {
+					return err
+				}
 				ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 				defer stop()
 				_, _ = apply.SilentRetakeover(s)

@@ -518,3 +518,73 @@ func TestEncryptedLocalBackupAndPasswordExport(t *testing.T) {
 	}
 }
 
+func TestChangeMasterPasswordRewrapsHistoricalBackups(t *testing.T) {
+	EnableSaveHook()
+
+	dir := t.TempDir()
+	st := &store.Store{Dir: dir}
+	const oldPW = "old-master-password-1"
+	const newPW = "new-master-password-2"
+	if err := st.SetupVault(oldPW); err != nil {
+		t.Fatalf("SetupVault: %v", err)
+	}
+
+	d := &store.Data{Version: 1, GatewayPort: 4100}
+	_ = d.AddProvider("acme", "https://api.acme.test")
+	ref1, _ := d.AddKey("acme", "k1", "default", "sk-historical-key-1111")
+	if err := st.SetSecret(ref1, "sk-historical-key-1111"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveWithoutHook(d); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewAppManager(st.BackupBaseDir())
+	entry, err := mgr.CreateWithSummary(st, "manual", "Before deletion", true, 10)
+	if err != nil {
+		t.Fatalf("CreateWithSummary: %v", err)
+	}
+	bakPath := filepath.Join(mgr.Dir, entry.ID+".json")
+	beforeBytes, err := os.ReadFile(bakPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Delete key1 from active store, then change master password.
+	_, _ = d.RemoveKey("acme", "k1")
+	_ = st.DeleteSecret(ref1)
+	_ = st.SaveWithoutHook(d)
+
+	if err := st.ChangeMasterPassword(oldPW, newPW); err != nil {
+		t.Fatalf("ChangeMasterPassword: %v", err)
+	}
+
+	afterBytes, err := os.ReadFile(bakPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(beforeBytes) == string(afterBytes) {
+		t.Fatalf("expected historical backup envelope to be re-wrapped after master password change")
+	}
+
+	// Restoring the historical backup into a fresh store must ONLY unlock with newPW, not oldPW,
+	// and must still preserve the historically deleted key1 secret.
+	restoreDir := t.TempDir()
+	st2 := &store.Store{Dir: restoreDir}
+	mgr2 := NewAppManager(st2.BackupBaseDir())
+	if _, err := mgr2.ImportWithOptions(st2, afterBytes, RestoreOptions{Scope: RestoreScopeAll}); err != nil {
+		t.Fatalf("ImportWithOptions: %v", err)
+	}
+	if err := st2.UnlockVault(oldPW); !errors.Is(err, store.ErrInvalidMasterPassword) {
+		t.Fatalf("old master password should no longer unlock historical backup, got %v", err)
+	}
+	if err := st2.UnlockVault(newPW); err != nil {
+		t.Fatalf("new master password should unlock historical backup: %v", err)
+	}
+	got, err := st2.GetSecret(ref1)
+	if err != nil || got != "sk-historical-key-1111" {
+		t.Fatalf("expected historical secret preserved after rewrap, got %q err=%v", got, err)
+	}
+}
+
+

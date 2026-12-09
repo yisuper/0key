@@ -93,3 +93,112 @@ func TestVaultLifecycleAndBitwardenKeyHierarchy(t *testing.T) {
 		t.Fatalf("expected secret preserved after password change, got %q err=%v", got3, err)
 	}
 }
+
+func TestVaultDefaultArgon2idAndKDFSwitching(t *testing.T) {
+	dir := t.TempDir()
+	st := &Store{Dir: dir}
+
+	if err := st.SetSecret("key:k1", "sk-argon2-secret-value"); err != nil {
+		t.Fatal(err)
+	}
+	const pw = "correct-horse-argon2"
+	if err := st.SetupVault(pw); err != nil {
+		t.Fatalf("SetupVault: %v", err)
+	}
+
+	vs := st.VaultStatus()
+	if !vs.Initialized || !vs.Unlocked || vs.KDF != VaultKDFArgon2id {
+		t.Fatalf("expected initialized unlocked argon2id vault, got %+v", vs)
+	}
+	if vs.MemoryKiB != vaultArgon2DefaultMemoryKiB || vs.Parallelism != vaultArgon2DefaultParallelism || vs.Iterations != vaultArgon2DefaultIters {
+		t.Fatalf("unexpected default argon2id params: %+v", vs)
+	}
+
+	// Lock and unlock with argon2id.
+	st.LockVault()
+	if err := st.UnlockVault("wrong-pw"); !errors.Is(err, ErrInvalidMasterPassword) {
+		t.Fatalf("expected ErrInvalidMasterPassword, got %v", err)
+	}
+	if err := st.UnlockVault(pw); err != nil {
+		t.Fatalf("UnlockVault argon2id: %v", err)
+	}
+
+	// Switch Argon2id -> PBKDF2-SHA256.
+	if err := st.ChangeKDF("wrong-pw", VaultKDFPBKDF2); !errors.Is(err, ErrInvalidMasterPassword) {
+		t.Fatalf("expected ErrInvalidMasterPassword on wrong password, got %v", err)
+	}
+	if err := st.ChangeKDF(pw, VaultKDFPBKDF2); err != nil {
+		t.Fatalf("ChangeKDF to pbkdf2: %v", err)
+	}
+	vs = st.VaultStatus()
+	if vs.KDF != VaultKDFPBKDF2 || vs.Iterations != vaultPBKDF2DefaultIters || vs.MemoryKiB != 0 {
+		t.Fatalf("unexpected pbkdf2 vault status: %+v", vs)
+	}
+	st.LockVault()
+	if err := st.UnlockVault(pw); err != nil {
+		t.Fatalf("UnlockVault after switching to pbkdf2: %v", err)
+	}
+	got, err := st.GetSecret("key:k1")
+	if err != nil || got != "sk-argon2-secret-value" {
+		t.Fatalf("secret mismatch after pbkdf2 switch: %q err=%v", got, err)
+	}
+
+	// Switch PBKDF2-SHA256 -> Argon2id.
+	if err := st.ChangeKDF(pw, VaultKDFArgon2id); err != nil {
+		t.Fatalf("ChangeKDF back to argon2id: %v", err)
+	}
+	vs = st.VaultStatus()
+	if vs.KDF != VaultKDFArgon2id || vs.MemoryKiB != vaultArgon2DefaultMemoryKiB {
+		t.Fatalf("unexpected argon2id vault status after switch back: %+v", vs)
+	}
+	st.LockVault()
+	if err := st.UnlockVault(pw); err != nil {
+		t.Fatalf("UnlockVault after switching back to argon2id: %v", err)
+	}
+	got2, err := st.GetSecret("key:k1")
+	if err != nil || got2 != "sk-argon2-secret-value" {
+		t.Fatalf("secret mismatch after argon2id switch: %q err=%v", got2, err)
+	}
+}
+
+func TestEncryptedBlobArgon2idAndPBKDF2Compatibility(t *testing.T) {
+	payload := []byte(`{"hello":"world"}`)
+	pw := "export-passphrase-123"
+
+	// Default EncryptWithPassword uses Argon2id.
+	blob, err := EncryptWithPassword(pw, payload)
+	if err != nil {
+		t.Fatalf("EncryptWithPassword: %v", err)
+	}
+	if blob.KDF != VaultKDFArgon2id || blob.KDFMemoryKiB != vaultArgon2DefaultMemoryKiB {
+		t.Fatalf("expected argon2id blob, got %+v", blob)
+	}
+	plain, err := DecryptWithPassword(pw, blob)
+	if err != nil || string(plain) != string(payload) {
+		t.Fatalf("DecryptWithPassword argon2id: %q err=%v", plain, err)
+	}
+
+	// Legacy PBKDF2 blob remains decryptable.
+	pbkdf2Blob, err := encryptWithPasswordSpec(pw, payload, kdfSpec{Name: VaultKDFPBKDF2, Iterations: 10000})
+	if err != nil {
+		t.Fatalf("encryptWithPasswordSpec pbkdf2: %v", err)
+	}
+	plain2, err := DecryptWithPassword(pw, pbkdf2Blob)
+	if err != nil || string(plain2) != string(payload) {
+		t.Fatalf("DecryptWithPassword pbkdf2: %q err=%v", plain2, err)
+	}
+
+	// Reject extreme memory parameter to prevent OOM DoS.
+	badBlob := *blob
+	badBlob.KDFMemoryKiB = 1024 * 1024 * 16 // 16 GiB
+	if _, err := DecryptWithPassword(pw, &badBlob); err == nil {
+		t.Fatalf("expected error for excessive Argon2id memory parameter")
+	}
+
+	// Reject unknown KDF.
+	unknownBlob := *blob
+	unknownBlob.KDF = "scrypt"
+	if _, err := DecryptWithPassword(pw, &unknownBlob); err == nil {
+		t.Fatalf("expected error for unknown KDF")
+	}
+}

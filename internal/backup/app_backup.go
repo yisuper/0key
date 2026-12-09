@@ -75,16 +75,18 @@ type AppBundle struct {
 
 // EncryptedAppBundle is the password-encrypted export envelope (format_version 2).
 type EncryptedAppBundle struct {
-	FormatVersion int       `json:"format_version"`
-	Encrypted     bool      `json:"encrypted"`
-	ExportedAt    time.Time `json:"exported_at"`
-	OS            string    `json:"os,omitempty"`
-	HomeDir       string    `json:"home_dir,omitempty"`
-	IncludeKeys   bool      `json:"include_keys"`
-	KDF           string    `json:"kdf"`
-	KDFIterations int       `json:"kdf_iterations"`
-	Salt          string    `json:"salt"`
-	Ciphertext    string    `json:"ciphertext"`
+	FormatVersion  int       `json:"format_version"`
+	Encrypted      bool      `json:"encrypted"`
+	ExportedAt     time.Time `json:"exported_at"`
+	OS             string    `json:"os,omitempty"`
+	HomeDir        string    `json:"home_dir,omitempty"`
+	IncludeKeys    bool      `json:"include_keys"`
+	KDF            string    `json:"kdf"`
+	KDFIterations  int       `json:"kdf_iterations"`
+	KDFMemoryKiB   int       `json:"kdf_memory_kib,omitempty"`
+	KDFParallelism int       `json:"kdf_parallelism,omitempty"`
+	Salt           string    `json:"salt"`
+	Ciphertext     string    `json:"ciphertext"`
 }
 
 // AppBackupEntry summarizes one local app config backup stored in <backupBaseDir>/app-backups/.
@@ -113,7 +115,8 @@ func NewAppManager(baseDir string) *AppManager {
 
 var saveHookOnce sync.Once
 
-// EnableSaveHook installs the backup-on-change hook on store.Save once per process.
+// EnableSaveHook installs the backup-on-change hook on store.Save and the
+// backup-rewrap hook on master password / KDF changes once per process.
 func EnableSaveHook() {
 	saveHookOnce.Do(func() {
 		store.RegisterSaveHook(func(s *store.Store, prev, next *store.Data) {
@@ -128,7 +131,59 @@ func EnableSaveHook() {
 			mgr := NewAppManager(s.BackupBaseDir())
 			_, _ = mgr.CreateWithSummary(s, "change", summary, true, cfg.AppBackupRetainCount)
 		})
+		store.RegisterVaultRewrapHook(func(s *store.Store) {
+			if s == nil {
+				return
+			}
+			mgr := NewAppManager(s.BackupBaseDir())
+			_, _ = mgr.RewrapEncryptedBackups(s)
+		})
 	})
+}
+
+// RewrapEncryptedBackups updates the encrypted_secrets header (KDF, salt, and
+// protected_key) in all local app backup snapshots belonging to s's vault so
+// that old master passwords or deprecated KDF headers no longer remain on disk.
+// Historical encrypted secret entries in each snapshot are preserved intact.
+func (m *AppManager) RewrapEncryptedBackups(s *store.Store) (int, error) {
+	if s == nil {
+		return 0, nil
+	}
+	files, err := os.ReadDir(m.Dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	updated := 0
+	for _, f := range files {
+		if f.IsDir() || !strings.HasSuffix(f.Name(), ".json") {
+			continue
+		}
+		p := filepath.Join(m.Dir, f.Name())
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var bundle AppBundle
+		if err := json.Unmarshal(b, &bundle); err != nil {
+			continue
+		}
+		if len(bundle.EncryptedSecrets) == 0 {
+			continue
+		}
+		nextEnv, changed, err := s.RewrapRawSecretsEnvelope(bundle.EncryptedSecrets)
+		if err != nil || !changed {
+			continue
+		}
+		bundle.EncryptedSecrets = nextEnv
+		if err := writeJSON(p, &bundle); err != nil {
+			return updated, err
+		}
+		updated++
+	}
+	return updated, nil
 }
 
 func countDataEntities(d *store.Data) (providers, keys, models, agents int) {
@@ -218,16 +273,18 @@ func (m *AppManager) ExportEncrypted(s *store.Store, includeKeys bool, exportPas
 		return nil, err
 	}
 	env := EncryptedAppBundle{
-		FormatVersion: EncryptedAppBundleFormatVersion,
-		Encrypted:     true,
-		ExportedAt:    bundle.ExportedAt,
-		OS:            bundle.OS,
-		HomeDir:       bundle.HomeDir,
-		IncludeKeys:   bundle.IncludeKeys,
-		KDF:           blob.KDF,
-		KDFIterations: blob.KDFIterations,
-		Salt:          blob.Salt,
-		Ciphertext:    blob.Ciphertext,
+		FormatVersion:  EncryptedAppBundleFormatVersion,
+		Encrypted:      true,
+		ExportedAt:     bundle.ExportedAt,
+		OS:             bundle.OS,
+		HomeDir:        bundle.HomeDir,
+		IncludeKeys:    bundle.IncludeKeys,
+		KDF:            blob.KDF,
+		KDFIterations:  blob.KDFIterations,
+		KDFMemoryKiB:   blob.KDFMemoryKiB,
+		KDFParallelism: blob.KDFParallelism,
+		Salt:           blob.Salt,
+		Ciphertext:     blob.Ciphertext,
 	}
 	b, err := json.MarshalIndent(env, "", "  ")
 	if err != nil {
@@ -427,10 +484,12 @@ func (m *AppManager) ImportWithOptions(s *store.Store, raw []byte, opts RestoreO
 			return nil, fmt.Errorf("invalid encrypted backup file: %w", err)
 		}
 		plain, err := store.DecryptWithPassword(opts.DecryptPassword, &store.EncryptedBlob{
-			KDF:           encEnv.KDF,
-			KDFIterations: encEnv.KDFIterations,
-			Salt:          encEnv.Salt,
-			Ciphertext:    encEnv.Ciphertext,
+			KDF:            encEnv.KDF,
+			KDFIterations:  encEnv.KDFIterations,
+			KDFMemoryKiB:   encEnv.KDFMemoryKiB,
+			KDFParallelism: encEnv.KDFParallelism,
+			Salt:           encEnv.Salt,
+			Ciphertext:     encEnv.Ciphertext,
 		})
 		if err != nil {
 			return nil, err

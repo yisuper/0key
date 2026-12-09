@@ -5,9 +5,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
+	"github.com/agent-0key/agent-0key/internal/backup"
+	"github.com/agent-0key/agent-0key/internal/gateway"
 	"github.com/agent-0key/agent-0key/internal/store"
 )
 
@@ -236,4 +240,226 @@ func TestTUISettingsAndAbout(t *testing.T) {
 		t.Fatalf("expected About view, got tab=%v:\n%s", m.tab, m.View())
 	}
 }
+
+func TestTUIBackupAndActivityAlignment(t *testing.T) {
+	dir := t.TempDir()
+	s := &store.Store{Dir: dir}
+	if err := s.Save(&store.Data{Version: 1, GatewayPort: 4100}); err != nil {
+		t.Fatal(err)
+	}
+
+	appMgr := backup.NewAppManager(s.BackupBaseDir())
+	if _, err := appMgr.CreateWithSummary(s, "manual", "First backup", false, 20); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := appMgr.CreateWithSummary(s, "manual", "Second backup", false, 20); err != nil {
+		t.Fatal(err)
+	}
+
+	act := gateway.NewActivityLog(gateway.ActivityPath(s), 500)
+	now := time.Now()
+	act.Record(gateway.ActivityEntry{
+		Timestamp:    now,
+		AgentName:    "claude-code",
+		Model:        "claude-sonnet-4-20250514",
+		ProviderName: "acme-provider",
+		KeyName:      "default",
+		StatusCode:   200,
+		LatencyMs:    120,
+	})
+	act.Record(gateway.ActivityEntry{
+		Timestamp:    now,
+		AgentName:    "代理测试",
+		Model:        "gpt-5",
+		ProviderName: "供应商",
+		KeyName:      "主密钥",
+		StatusCode:   200,
+		LatencyMs:    85,
+	})
+
+	m, err := New(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Backup view: first backup row must start at column 0 with "> " (not shifted right by lipgloss multiline padding).
+	backupView := m.viewBackup()
+	var firstRow, secondRow string
+	for _, line := range strings.Split(backupView, "\n") {
+		if strings.Contains(line, "Second backup") {
+			firstRow = line
+		} else if strings.Contains(line, "First backup") {
+			secondRow = line
+		}
+	}
+	if !strings.HasPrefix(firstRow, "> ") {
+		t.Fatalf("expected first backup row to start with \"> \", got %q\nfull view:\n%s", firstRow, backupView)
+	}
+	if !strings.HasPrefix(secondRow, "  ") {
+		t.Fatalf("expected second backup row to start with \"  \", got %q\nfull view:\n%s", secondRow, backupView)
+	}
+
+	// Activity view: status column must align visually across rows with long model IDs and CJK names.
+	actView := m.viewActivity()
+	var statusCols []int
+	for _, line := range strings.Split(actView, "\n") {
+		idx := strings.Index(line, "200")
+		if idx < 0 {
+			continue
+		}
+		statusCols = append(statusCols, lipgloss.Width(line[:idx]))
+	}
+	if len(statusCols) != 2 {
+		t.Fatalf("expected 2 activity rows, got %d:\n%s", len(statusCols), actView)
+	}
+	if statusCols[0] != statusCols[1] {
+		t.Fatalf("expected activity status column to align visually, got %v:\n%s", statusCols, actView)
+	}
+}
+
+func TestTUIVaultUnlockGateAndSettingsKDFSwitch(t *testing.T) {
+	dir := t.TempDir()
+	s := &store.Store{Dir: dir}
+	d := &store.Data{Version: 1, GatewayPort: 4100}
+	_ = d.AddProvider("acme", "https://api.acme.test")
+	ref, _ := d.AddKey("acme", "main", "default", "sk-secret-tui-9999")
+	_ = s.SetSecret(ref, "sk-secret-tui-9999")
+	_ = s.Save(d)
+
+	const masterPW = "tui-master-pass"
+	if err := s.SetupVault(masterPW); err != nil {
+		t.Fatalf("SetupVault: %v", err)
+	}
+	s.LockVault()
+
+	// Launching TUI with a locked initialized vault must show the unlock gate.
+	m, err := New(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.vaultLocked {
+		t.Fatal("expected TUI to start in vaultLocked state")
+	}
+	if !strings.Contains(m.View(), "Master Password Required") {
+		t.Fatalf("expected unlock gate view, got:\n%s", m.View())
+	}
+
+	typeString := func(in string) {
+		for _, r := range in {
+			nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+			m = nm.(Model)
+		}
+	}
+
+	// Wrong password keeps vault locked and shows error.
+	typeString("wrong-pass")
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(Model)
+	if !m.vaultLocked || m.vaultErr == "" {
+		t.Fatalf("expected vault to remain locked with error, got locked=%v err=%q", m.vaultLocked, m.vaultErr)
+	}
+
+	// Correct password unlocks vault and enters main view.
+	typeString(masterPW)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(Model)
+	if m.vaultLocked {
+		t.Fatalf("expected vault to unlock, err=%q", m.vaultErr)
+	}
+	if !s.VaultStatus().Unlocked {
+		t.Fatal("expected store vault to be unlocked")
+	}
+
+	// Exporting backup requires verifying master password and supports export encryption password.
+	exportPath := filepath.Join(dir, "tui-export.json")
+	m.startPrompt(promptBackupExportPath, "", "Export Backup To Path", exportPath)
+	m.commitPrompt()
+	if m.prompt != promptBackupExportMasterPass {
+		t.Fatalf("expected promptBackupExportMasterPass, got %v", m.prompt)
+	}
+	// Wrong master password aborts export.
+	typeString("wrong-master")
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(Model)
+	if !strings.Contains(m.statusMsg, "Export failed:") {
+		t.Fatalf("expected export failure on wrong master password, got %q", m.statusMsg)
+	}
+
+	// Retry export with correct master password + export encryption password.
+	m.startPrompt(promptBackupExportPath, "", "Export Backup To Path", exportPath)
+	m.commitPrompt()
+	typeString(masterPW)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(Model)
+	if m.prompt != promptBackupExportEncryptPass {
+		t.Fatalf("expected promptBackupExportEncryptPass, got %v", m.prompt)
+	}
+	typeString("export-pw-123")
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(Model)
+	if m.prompt != promptBackupExportEncryptConfirm {
+		t.Fatalf("expected promptBackupExportEncryptConfirm, got %v", m.prompt)
+	}
+	typeString("export-pw-123")
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(Model)
+	if !strings.HasPrefix(m.statusMsg, "Exported encrypted backup to ") {
+		t.Fatalf("expected encrypted export to succeed, got statusMsg=%q", m.statusMsg)
+	}
+	exportedRaw, err := os.ReadFile(exportPath)
+	if err != nil {
+		t.Fatalf("read exported file: %v", err)
+	}
+	if strings.Contains(string(exportedRaw), "sk-secret-tui-9999") {
+		t.Fatal("encrypted export file must not contain plaintext secret")
+	}
+
+	// Settings: change master password (index 15).
+	const newMasterPW = "tui-new-master-pass"
+	m.tab = tabSettings
+	m.cursor = 15
+	m = m.handleSettingsKey("enter")
+	if m.prompt != promptVaultChangeCurPass {
+		t.Fatalf("expected promptVaultChangeCurPass, got %v", m.prompt)
+	}
+	typeString(masterPW)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(Model)
+	if m.prompt != promptVaultChangeNewPass {
+		t.Fatalf("expected promptVaultChangeNewPass, got %v", m.prompt)
+	}
+	typeString(newMasterPW)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(Model)
+	if m.prompt != promptVaultChangeConfirm {
+		t.Fatalf("expected promptVaultChangeConfirm, got %v", m.prompt)
+	}
+	typeString(newMasterPW)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(Model)
+	if !strings.Contains(m.statusMsg, "Master password updated") {
+		t.Fatalf("expected password updated message, got %q", m.statusMsg)
+	}
+
+	// Settings: switch KDF from Argon2id -> PBKDF2-SHA256 (index 16) using newMasterPW.
+	m.cursor = 16
+	m = m.handleSettingsKey("enter")
+	if m.prompt != promptVaultKDFPass {
+		t.Fatalf("expected promptVaultKDFPass, got %v", m.prompt)
+	}
+	typeString(newMasterPW)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(Model)
+	if s.VaultStatus().KDF != store.VaultKDFPBKDF2 {
+		t.Fatalf("expected KDF to switch to pbkdf2-sha256, got %+v (statusMsg=%q)", s.VaultStatus(), m.statusMsg)
+	}
+
+	// Settings: lock vault returns immediately to unlock gate (index 14).
+	m.cursor = 14
+	m = m.handleSettingsKey("enter")
+	if !m.vaultLocked || s.VaultStatus().Unlocked {
+		t.Fatal("expected vault to lock and return to unlock gate")
+	}
+}
+
 

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -75,8 +76,18 @@ const (
 	promptAppBackupRetain
 	promptAgentBackupRetain
 	promptBackupExportPath
+	promptBackupExportMasterPass
+	promptBackupExportEncryptPass
+	promptBackupExportEncryptConfirm
 	promptBackupImportPath
+	promptBackupImportPass
 	promptExtPairID
+	promptVaultSetupPass
+	promptVaultSetupConfirm
+	promptVaultChangeCurPass
+	promptVaultChangeNewPass
+	promptVaultChangeConfirm
+	promptVaultKDFPass
 )
 
 type modelTestResult struct {
@@ -138,6 +149,19 @@ type Model struct {
 	// Add-agent wizard
 	addTypeIdx int
 	addNameBuf string
+
+	// Master password unlock gate (active when vault is initialized & locked)
+	vaultLocked bool
+	vaultPwBuf  string
+	vaultErr    string
+
+	// Temp buffers for multi-step vault / export / import prompts
+	vaultSetupFirst  string
+	vaultChangeCur   string
+	vaultChangeNew   string
+	exportPathBuf    string
+	exportEncryptBuf string
+	importPathBuf    string
 }
 
 // Run launches the interactive TUI.
@@ -166,6 +190,10 @@ func New(s *store.Store) (Model, error) {
 		tab:         tabAgents,
 		mode:        modeList,
 		testResults: map[string]modelTestResult{},
+	}
+	vs := s.VaultStatus()
+	if vs.Initialized && !vs.Unlocked {
+		m.vaultLocked = true
 	}
 	m.refreshHealth()
 	return m, nil
@@ -255,6 +283,46 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	if k == "ctrl+c" {
 		return m, tea.Quit
+	}
+
+	// Master password unlock gate when vault is initialized & locked.
+	if m.vaultLocked {
+		switch k {
+		case "esc":
+			return m, tea.Quit
+		case "ctrl+u":
+			m.vaultPwBuf = ""
+			m.vaultErr = ""
+		case "backspace":
+			r := []rune(m.vaultPwBuf)
+			if len(r) > 0 {
+				m.vaultPwBuf = string(r[:len(r)-1])
+			}
+		case "enter":
+			pw := m.vaultPwBuf
+			m.vaultPwBuf = ""
+			if pw == "" {
+				m.vaultErr = "Master password is required"
+				return m, nil
+			}
+			if err := m.store.UnlockVault(pw); err != nil {
+				m.vaultErr = err.Error()
+				return m, nil
+			}
+			m.vaultLocked = false
+			m.vaultErr = ""
+			m.reload()
+			m.statusMsg = "Vault unlocked"
+		default:
+			if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 {
+				m.vaultPwBuf += string(msg.Runes)
+				m.vaultErr = ""
+			} else if k == " " {
+				m.vaultPwBuf += " "
+				m.vaultErr = ""
+			}
+		}
+		return m, nil
 	}
 
 	// Inline edit prompt mode (rename, config path, key group).
@@ -430,6 +498,7 @@ func (m *Model) startPrompt(kind promptKind, targetID, label, initial string) {
 func (m *Model) commitPrompt() {
 	kind := m.prompt
 	targetID := m.promptTargetID
+	rawVal := m.promptBuf
 	val := strings.TrimSpace(m.promptBuf)
 	m.prompt = promptNone
 	m.promptTargetID = ""
@@ -597,21 +666,42 @@ func (m *Model) commitPrompt() {
 			m.statusMsg = "Invalid export path: " + err.Error()
 			return
 		}
-		appMgr := backup.NewAppManager(m.store.BackupBaseDir())
-		raw, err := appMgr.Export(m.store, true)
-		if err != nil {
+		m.exportPathBuf = outPath
+		m.exportEncryptBuf = ""
+		if m.store.VaultStatus().Initialized {
+			m.startPrompt(promptBackupExportMasterPass, "", "Verify Current Master Password", "")
+			return
+		}
+		m.startPrompt(promptBackupExportEncryptPass, "", "Export Password (recommended, min 6 chars; Enter to skip)", "")
+	case promptBackupExportMasterPass:
+		if rawVal == "" {
+			m.statusMsg = "Export cancelled: master password is required"
+			return
+		}
+		if err := m.store.VerifyMasterPassword(rawVal); err != nil {
 			m.statusMsg = "Export failed: " + err.Error()
 			return
 		}
-		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-			m.statusMsg = "Export failed: " + err.Error()
+		m.startPrompt(promptBackupExportEncryptPass, "", "Export Password (recommended, min 6 chars; Enter to skip)", "")
+	case promptBackupExportEncryptPass:
+		if rawVal == "" {
+			m.writeExportFile(m.exportPathBuf, "")
 			return
 		}
-		if err := os.WriteFile(outPath, raw, 0o600); err != nil {
-			m.statusMsg = "Export failed: " + err.Error()
+		if len(rawVal) < 6 {
+			m.statusMsg = "Export failed: export password must be at least 6 characters"
 			return
 		}
-		m.statusMsg = "Exported backup to " + shortenHome(outPath)
+		m.exportEncryptBuf = rawVal
+		m.startPrompt(promptBackupExportEncryptConfirm, "", "Confirm Export Password", "")
+	case promptBackupExportEncryptConfirm:
+		pw := m.exportEncryptBuf
+		m.exportEncryptBuf = ""
+		if rawVal != pw {
+			m.statusMsg = "Export failed: export passwords do not match"
+			return
+		}
+		m.writeExportFile(m.exportPathBuf, pw)
 	case promptBackupImportPath:
 		if val == "" {
 			return
@@ -632,11 +722,38 @@ func (m *Model) commitPrompt() {
 			Scope:      backup.RestoreScopeAll,
 			MapHomeDir: true,
 		}); err != nil {
+			if errors.Is(err, backup.ErrBackupPasswordRequired) {
+				m.importPathBuf = inPath
+				m.startPrompt(promptBackupImportPass, "", "Backup File Password", "")
+				return
+			}
 			m.statusMsg = "Import failed: " + err.Error()
 			return
 		}
 		m.reload()
 		m.statusMsg = "Imported backup from " + shortenHome(inPath)
+	case promptBackupImportPass:
+		inPath := m.importPathBuf
+		m.importPathBuf = ""
+		if rawVal == "" || inPath == "" {
+			return
+		}
+		raw, err := os.ReadFile(inPath)
+		if err != nil {
+			m.statusMsg = "Read failed: " + err.Error()
+			return
+		}
+		appMgr := backup.NewAppManager(m.store.BackupBaseDir())
+		if _, err := appMgr.ImportWithOptions(m.store, raw, backup.RestoreOptions{
+			Scope:           backup.RestoreScopeAll,
+			MapHomeDir:      true,
+			DecryptPassword: rawVal,
+		}); err != nil {
+			m.statusMsg = "Import failed: " + err.Error()
+			return
+		}
+		m.reload()
+		m.statusMsg = "Imported encrypted backup from " + shortenHome(inPath)
 	case promptExtPairID:
 		if val == "" {
 			return
@@ -647,6 +764,105 @@ func (m *Model) commitPrompt() {
 			return
 		}
 		m.statusMsg = fmt.Sprintf("Paired browser extension for %d browser(s)", len(res))
+	case promptVaultSetupPass:
+		if len(rawVal) < 6 {
+			m.statusMsg = "Master password must be at least 6 characters"
+			return
+		}
+		m.vaultSetupFirst = rawVal
+		m.startPrompt(promptVaultSetupConfirm, "", "Confirm Master Password", "")
+	case promptVaultSetupConfirm:
+		first := m.vaultSetupFirst
+		m.vaultSetupFirst = ""
+		if rawVal != first {
+			m.statusMsg = "Passwords do not match"
+			return
+		}
+		if err := m.store.SetupVault(first); err != nil {
+			m.statusMsg = "Vault setup failed: " + err.Error()
+			return
+		}
+		m.statusMsg = "Master password vault enabled (Argon2id)"
+	case promptVaultChangeCurPass:
+		if rawVal == "" {
+			return
+		}
+		if err := m.store.VerifyMasterPassword(rawVal); err != nil {
+			m.statusMsg = "Password verification failed: " + err.Error()
+			return
+		}
+		m.vaultChangeCur = rawVal
+		m.vaultChangeNew = ""
+		m.startPrompt(promptVaultChangeNewPass, "", "New Master Password (min 6 chars)", "")
+	case promptVaultChangeNewPass:
+		if len(rawVal) < 6 {
+			m.vaultChangeCur = ""
+			m.statusMsg = "New master password must be at least 6 characters"
+			return
+		}
+		m.vaultChangeNew = rawVal
+		m.startPrompt(promptVaultChangeConfirm, "", "Confirm New Master Password", "")
+	case promptVaultChangeConfirm:
+		cur := m.vaultChangeCur
+		next := m.vaultChangeNew
+		m.vaultChangeCur = ""
+		m.vaultChangeNew = ""
+		if rawVal != next {
+			m.statusMsg = "New passwords do not match"
+			return
+		}
+		if err := m.store.ChangeMasterPassword(cur, next); err != nil {
+			m.statusMsg = "Change password failed: " + err.Error()
+			return
+		}
+		m.statusMsg = "Master password updated (local backups re-encrypted)"
+	case promptVaultKDFPass:
+		if rawVal == "" {
+			return
+		}
+		targetKDF := targetID
+		if err := m.store.ChangeKDF(rawVal, targetKDF); err != nil {
+			m.statusMsg = "KDF switch failed: " + err.Error()
+			return
+		}
+		label := "Argon2id"
+		if targetKDF == store.VaultKDFPBKDF2 {
+			label = "PBKDF2-SHA256"
+		}
+		m.statusMsg = "Vault KDF switched to " + label
+	}
+}
+
+func (m *Model) writeExportFile(outPath, exportPassword string) {
+	if outPath == "" {
+		return
+	}
+	appMgr := backup.NewAppManager(m.store.BackupBaseDir())
+	var (
+		raw []byte
+		err error
+	)
+	if exportPassword != "" {
+		raw, err = appMgr.ExportEncrypted(m.store, true, exportPassword)
+	} else {
+		raw, err = appMgr.Export(m.store, true)
+	}
+	if err != nil {
+		m.statusMsg = "Export failed: " + err.Error()
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		m.statusMsg = "Export failed: " + err.Error()
+		return
+	}
+	if err := os.WriteFile(outPath, raw, 0o600); err != nil {
+		m.statusMsg = "Export failed: " + err.Error()
+		return
+	}
+	if exportPassword != "" {
+		m.statusMsg = "Exported encrypted backup to " + shortenHome(outPath)
+	} else {
+		m.statusMsg = "Exported backup (unencrypted) to " + shortenHome(outPath)
 	}
 }
 
@@ -1499,7 +1715,7 @@ func cycleOption(cur string, opts []string) string {
 }
 
 func (m Model) handleSettingsKey(k string) Model {
-	const total = 14
+	const total = 17
 	cfg := m.data.EffectiveBackupSettings()
 	switch k {
 	case "up", "k":
@@ -1585,6 +1801,40 @@ func (m Model) handleSettingsKey(k string) Model {
 			m.startPrompt(promptAppBackupRetain, "", "App Backup Retain Count (1-500)", strconv.Itoa(cfg.AppBackupRetainCount))
 		case 13:
 			m.startPrompt(promptExtPairID, "", "Pair Browser Extension ID (32 chars a-p)", "")
+		case 14:
+			vs := m.store.VaultStatus()
+			if !vs.Initialized {
+				m.vaultSetupFirst = ""
+				m.startPrompt(promptVaultSetupPass, "", "New Master Password (min 6 chars)", "")
+			} else {
+				m.store.LockVault()
+				m.vaultLocked = true
+				m.vaultPwBuf = ""
+				m.vaultErr = ""
+				m.statusMsg = ""
+			}
+		case 15:
+			vs := m.store.VaultStatus()
+			if !vs.Initialized {
+				m.statusMsg = "Set up a master password first"
+				return m
+			}
+			m.vaultChangeCur = ""
+			m.vaultChangeNew = ""
+			m.startPrompt(promptVaultChangeCurPass, "", "Current Master Password", "")
+		case 16:
+			vs := m.store.VaultStatus()
+			if !vs.Initialized {
+				m.statusMsg = "Set up a master password first"
+				return m
+			}
+			nextKDF := store.VaultKDFPBKDF2
+			nextLabel := "PBKDF2-SHA256"
+			if vs.KDF == store.VaultKDFPBKDF2 {
+				nextKDF = store.VaultKDFArgon2id
+				nextLabel = "Argon2id"
+			}
+			m.startPrompt(promptVaultKDFPass, nextKDF, "Current Master Password (switch KDF to "+nextLabel+")", "")
 		}
 	case "x":
 		if m.cursor == 13 {
@@ -1640,6 +1890,24 @@ func (m Model) View() string {
 	}
 	fmt.Fprintf(&b, "%s   %s\n", titleStyle.Render("0key"), dot)
 
+	if m.vaultLocked {
+		b.WriteString(dimStyle.Render(strings.Repeat("─", min(max(m.width, 40), 100))) + "\n\n")
+		vs := m.store.VaultStatus()
+		kdfLabel := "Argon2id"
+		if vs.KDF == store.VaultKDFPBKDF2 {
+			kdfLabel = "PBKDF2-SHA256"
+		}
+		b.WriteString(titleStyle.Render("  Master Password Required") + "\n")
+		b.WriteString(dimStyle.Render("  Enter your master password to unlock secrets ("+kdfLabel+" + AES-256-GCM).") + "\n\n")
+		masked := strings.Repeat("•", len([]rune(m.vaultPwBuf)))
+		b.WriteString("  " + selRow.Render(fmt.Sprintf("Password: %s_", masked)) + "\n")
+		if m.vaultErr != "" {
+			b.WriteString("\n  " + errStyle.Render(m.vaultErr) + "\n")
+		}
+		b.WriteString("\n" + dimStyle.Render("  Enter unlock  Ctrl+U clear  Esc/Ctrl+C quit") + "\n")
+		return b.String()
+	}
+
 	// Tab bar
 	if m.mode == modeList {
 		tabs := m.visibleTabs()
@@ -1692,7 +1960,22 @@ func (m Model) View() string {
 
 	b.WriteString("\n" + dimStyle.Render(strings.Repeat("─", min(max(m.width, 40), 100))) + "\n")
 	if m.prompt != promptNone {
-		b.WriteString(selRow.Render(fmt.Sprintf("%s: %s_", m.promptLabel, m.promptBuf)) + "\n")
+		shown := m.promptBuf
+		switch m.prompt {
+		case promptProxyPass,
+			promptBackupExportMasterPass,
+			promptBackupExportEncryptPass,
+			promptBackupExportEncryptConfirm,
+			promptBackupImportPass,
+			promptVaultSetupPass,
+			promptVaultSetupConfirm,
+			promptVaultChangeCurPass,
+			promptVaultChangeNewPass,
+			promptVaultChangeConfirm,
+			promptVaultKDFPass:
+			shown = strings.Repeat("•", len([]rune(m.promptBuf)))
+		}
+		b.WriteString(selRow.Render(fmt.Sprintf("%s: %s_", m.promptLabel, shown)) + "\n")
 		b.WriteString(dimStyle.Render("Enter save  Ctrl+U clear  Esc cancel") + "\n")
 		return b.String()
 	}
@@ -1708,7 +1991,7 @@ func (m Model) View() string {
 func (m Model) viewAgentsList() string {
 	list := m.visibleAgents()
 	if len(list) == 0 {
-		return dimStyle.Render("No agents found. Press 's' to scan or 'a' to add manually.\n")
+		return dimStyle.Render("No agents found. Press 's' to scan or 'a' to add manually.") + "\n"
 	}
 	nameColW := 18
 	for _, a := range list {
@@ -1790,7 +2073,7 @@ func (m Model) viewAgentDetail() string {
 	b.WriteString("\nModels:\n")
 	choices := m.agentModelChoices(a)
 	if len(choices) == 0 {
-		b.WriteString(dimStyle.Render("  No compatible enabled models.\n"))
+		b.WriteString(dimStyle.Render("  No compatible enabled models.") + "\n")
 	}
 	for i, ch := range choices {
 		prefix := "  "
@@ -1832,7 +2115,7 @@ func (m Model) viewAgentHistory() string {
 	mgr := backup.NewManager(m.store.BackupBaseDir())
 	entries, _ := mgr.List(m.selAgentID)
 	if len(entries) == 0 {
-		b.WriteString(dimStyle.Render("  No config history yet. Press 'n' to create a snapshot.\n"))
+		b.WriteString(dimStyle.Render("  No config history yet. Press 'n' to create a snapshot.") + "\n")
 		return b.String()
 	}
 	for i, h := range entries {
@@ -1873,7 +2156,7 @@ func (m Model) viewAgentAddType() string {
 
 func (m Model) viewProvidersList() string {
 	if len(m.data.Providers) == 0 {
-		return dimStyle.Render("No providers yet. Use `0key provider add` or `import`.\n")
+		return dimStyle.Render("No providers yet. Use `0key provider add` or `import`.") + "\n"
 	}
 	var b strings.Builder
 	for i, p := range m.data.Providers {
@@ -1992,16 +2275,35 @@ func (m Model) viewActivity() string {
 	}
 	fmt.Fprintf(&b, "Recent Activity (%s)\n\n", filterLabel)
 	if len(entries) == 0 {
-		b.WriteString(dimStyle.Render("  No requests recorded yet.\n"))
+		b.WriteString(dimStyle.Render("  No requests recorded yet.") + "\n")
 		return b.String()
 	}
-	for _, e := range entries {
+	agentColW, modelColW, routeColW := 14, 22, 18
+	routes := make([]string, len(entries))
+	for i, e := range entries {
 		route := "-"
 		if e.ProviderName != "" {
 			route = e.ProviderName + "/" + e.KeyName
 		}
-		fmt.Fprintf(&b, "  %s  %-14s  %-22s  %-18s  %3d  %4dms\n",
-			e.Timestamp.Local().Format("15:04:05"), e.AgentName, e.Model, route, e.StatusCode, e.LatencyMs)
+		routes[i] = route
+		if w := lipgloss.Width(e.AgentName); w > agentColW {
+			agentColW = w
+		}
+		if w := lipgloss.Width(e.Model); w > modelColW {
+			modelColW = w
+		}
+		if w := lipgloss.Width(route); w > routeColW {
+			routeColW = w
+		}
+	}
+	for i, e := range entries {
+		fmt.Fprintf(&b, "  %s  %s  %s  %s  %3d  %4dms\n",
+			e.Timestamp.Local().Format("15:04:05"),
+			padVisual(e.AgentName, agentColW),
+			padVisual(e.Model, modelColW),
+			padVisual(routes[i], routeColW),
+			e.StatusCode,
+			e.LatencyMs)
 	}
 	return b.String()
 }
@@ -2028,12 +2330,12 @@ func (m Model) viewBackup() string {
 	fmt.Fprintf(&b, "  Backups are saved automatically on every config change (keep %d)\n", cfg.AppBackupRetainCount)
 	fmt.Fprintf(&b, "  [%s] Auto-backup agent configs before apply (keep %d) (press g)\n",
 		boolMark(cfg.AgentBackupEnabled), cfg.AgentBackupRetainCount)
-	b.WriteString(dimStyle.Render("  Agent config snapshots: open Agents → press b for History\n\n"))
+	b.WriteString(dimStyle.Render("  Agent config snapshots: open Agents → press b for History") + "\n\n")
 
 	appMgr := backup.NewAppManager(m.store.BackupBaseDir())
 	baks, _ := appMgr.List()
 	if len(baks) == 0 {
-		b.WriteString(dimStyle.Render("  No 0key config backups yet. Press 'n' to create one.\n"))
+		b.WriteString(dimStyle.Render("  No 0key config backups yet. Press 'n' to create one.") + "\n")
 		return b.String()
 	}
 	for i, bak := range baks {
@@ -2092,6 +2394,19 @@ func (m Model) viewSettings() string {
 	if pairedCount > 0 {
 		extLabel = fmt.Sprintf("paired (%d browser(s); press x to unpair)", pairedCount)
 	}
+	vs := m.store.VaultStatus()
+	vaultLabel := "not enabled (Enter to set up)"
+	changePwLabel := "(requires master password)"
+	kdfLabel := "(requires master password)"
+	if vs.Initialized {
+		vaultLabel = "unlocked (Enter to lock now)"
+		changePwLabel = "Enter to change master password"
+		if vs.KDF == store.VaultKDFPBKDF2 {
+			kdfLabel = "PBKDF2-SHA256 (Enter to switch to Argon2id)"
+		} else {
+			kdfLabel = "Argon2id (Enter to switch to PBKDF2-SHA256)"
+		}
+	}
 
 	items := []string{
 		"Sync Model Metadata Catalog (models.dev)",
@@ -2108,6 +2423,9 @@ func (m Model) viewSettings() string {
 		fmt.Sprintf("Outbound Proxy Password: %s", proxyPass),
 		fmt.Sprintf("App Backup Retain Count: %d", cfg.AppBackupRetainCount),
 		fmt.Sprintf("Browser Extension: %s", extLabel),
+		fmt.Sprintf("Master Password Vault: %s", vaultLabel),
+		fmt.Sprintf("Change Master Password: %s", changePwLabel),
+		fmt.Sprintf("Vault KDF: %s", kdfLabel),
 	}
 	for i, label := range items {
 		prefix := "  "

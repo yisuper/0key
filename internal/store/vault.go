@@ -13,12 +13,32 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"golang.org/x/crypto/argon2"
 )
 
 const (
-	vaultFormatVersion    = 2
-	vaultKDFName          = "pbkdf2-sha256"
-	vaultDefaultIters     = 600000
+	vaultFormatVersion = 2
+
+	// VaultKDFArgon2id is the default memory-hard KDF for new vaults and encrypted exports.
+	VaultKDFArgon2id = "argon2id"
+	// VaultKDFPBKDF2 is the legacy/compatibility PBKDF2-HMAC-SHA256 KDF.
+	VaultKDFPBKDF2 = "pbkdf2-sha256"
+
+	vaultPBKDF2DefaultIters = 600000
+	vaultPBKDF2MinIters     = 1000
+	vaultPBKDF2MaxIters     = 5000000
+
+	vaultArgon2DefaultIters       = 3
+	vaultArgon2DefaultMemoryKiB   = 64 * 1024 // 64 MiB
+	vaultArgon2DefaultParallelism = 4
+	vaultArgon2MinIters           = 1
+	vaultArgon2MaxIters           = 20
+	vaultArgon2MinMemoryKiB       = 8 * 1024   // 8 MiB
+	vaultArgon2MaxMemoryKiB       = 512 * 1024 // 512 MiB
+	vaultArgon2MinParallelism     = 1
+	vaultArgon2MaxParallelism     = 16
+
 	vaultSaltLen          = 32
 	vaultKeyLen           = 32
 	vaultMinPasswordLen   = 6
@@ -39,25 +59,68 @@ var (
 
 // VaultStatus describes the encryption and unlock state of secrets.json.
 type VaultStatus struct {
-	Initialized bool `json:"initialized"`
-	Unlocked    bool `json:"unlocked"`
-	NeedsSetup  bool `json:"needs_setup"`
-	Iterations  int  `json:"iterations,omitempty"`
+	Initialized bool   `json:"initialized"`
+	Unlocked    bool   `json:"unlocked"`
+	NeedsSetup  bool   `json:"needs_setup"`
+	KDF         string `json:"kdf,omitempty"`
+	Iterations  int    `json:"iterations,omitempty"`
+	MemoryKiB   int    `json:"memory_kib,omitempty"`
+	Parallelism int    `json:"parallelism,omitempty"`
 }
 
 // encryptedSecretsFile is the on-disk v2 format of secrets.json modeled after
 // Bitwarden's 2-tier key hierarchy:
-//   - MasterPassword (never stored) + random salt -> PBKDF2-HMAC-SHA256 -> MasterKey
+//   - MasterPassword (never stored) + random salt -> KDF (Argon2id or PBKDF2-SHA256) -> MasterKey
 //   - MasterKey -> HKDF-SHA256 -> StretchedKey
 //   - Random 256-bit Symmetric VaultKey encrypted with StretchedKey (AES-256-GCM) -> ProtectedKey
 //   - Each secret entry encrypted with VaultKey (AES-256-GCM, fresh nonce, AAD bound to ref)
 type encryptedSecretsFile struct {
-	Version       int               `json:"version"`
-	KDF           string            `json:"kdf"`
-	KDFIterations int               `json:"kdf_iterations"`
-	Salt          string            `json:"salt"`
-	ProtectedKey  string            `json:"protected_key"`
-	Entries       map[string]string `json:"entries"`
+	Version        int               `json:"version"`
+	KDF            string            `json:"kdf"`
+	KDFIterations  int               `json:"kdf_iterations"`
+	KDFMemoryKiB   int               `json:"kdf_memory_kib,omitempty"`
+	KDFParallelism int               `json:"kdf_parallelism,omitempty"`
+	Salt           string            `json:"salt"`
+	ProtectedKey   string            `json:"protected_key"`
+	Entries        map[string]string `json:"entries"`
+}
+
+type kdfSpec struct {
+	Name        string
+	Iterations  int
+	MemoryKiB   int
+	Parallelism int
+}
+
+// NormalizeKDF validates and normalizes a KDF identifier. Empty defaults to VaultKDFArgon2id.
+func NormalizeKDF(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", VaultKDFArgon2id:
+		return VaultKDFArgon2id, nil
+	case VaultKDFPBKDF2, "pbkdf2":
+		return VaultKDFPBKDF2, nil
+	default:
+		return "", fmt.Errorf("unsupported KDF %q (expected %q or %q)", raw, VaultKDFArgon2id, VaultKDFPBKDF2)
+	}
+}
+
+func defaultKDFSpec(name string) (kdfSpec, error) {
+	norm, err := NormalizeKDF(name)
+	if err != nil {
+		return kdfSpec{}, err
+	}
+	if norm == VaultKDFPBKDF2 {
+		return kdfSpec{
+			Name:       VaultKDFPBKDF2,
+			Iterations: vaultPBKDF2DefaultIters,
+		}, nil
+	}
+	return kdfSpec{
+		Name:        VaultKDFArgon2id,
+		Iterations:  vaultArgon2DefaultIters,
+		MemoryKiB:   vaultArgon2DefaultMemoryKiB,
+		Parallelism: vaultArgon2DefaultParallelism,
+	}, nil
 }
 
 func zeroBytes(b []byte) {
@@ -66,13 +129,52 @@ func zeroBytes(b []byte) {
 	}
 }
 
-func deriveStretchedMasterKey(password string, salt []byte, iterations int) ([]byte, error) {
-	if iterations <= 0 {
-		iterations = vaultDefaultIters
+func deriveStretchedMasterKey(password string, salt []byte, spec kdfSpec) ([]byte, error) {
+	kdfName := strings.ToLower(strings.TrimSpace(spec.Name))
+	if kdfName == "" {
+		// Backward compatibility for envelopes that omitted kdf.
+		kdfName = VaultKDFPBKDF2
 	}
-	masterKey, err := pbkdf2.Key(sha256.New, password, salt, iterations, vaultKeyLen)
-	if err != nil {
-		return nil, err
+	var masterKey []byte
+	switch kdfName {
+	case VaultKDFPBKDF2:
+		iters := spec.Iterations
+		if iters <= 0 {
+			iters = vaultPBKDF2DefaultIters
+		}
+		if iters < vaultPBKDF2MinIters || iters > vaultPBKDF2MaxIters {
+			return nil, fmt.Errorf("invalid PBKDF2 iterations %d (must be between %d and %d)", iters, vaultPBKDF2MinIters, vaultPBKDF2MaxIters)
+		}
+		var err error
+		masterKey, err = pbkdf2.Key(sha256.New, password, salt, iters, vaultKeyLen)
+		if err != nil {
+			return nil, err
+		}
+	case VaultKDFArgon2id:
+		iters := spec.Iterations
+		if iters <= 0 {
+			iters = vaultArgon2DefaultIters
+		}
+		mem := spec.MemoryKiB
+		if mem <= 0 {
+			mem = vaultArgon2DefaultMemoryKiB
+		}
+		threads := spec.Parallelism
+		if threads <= 0 {
+			threads = vaultArgon2DefaultParallelism
+		}
+		if iters < vaultArgon2MinIters || iters > vaultArgon2MaxIters {
+			return nil, fmt.Errorf("invalid Argon2id iterations %d (must be between %d and %d)", iters, vaultArgon2MinIters, vaultArgon2MaxIters)
+		}
+		if mem < vaultArgon2MinMemoryKiB || mem > vaultArgon2MaxMemoryKiB {
+			return nil, fmt.Errorf("invalid Argon2id memory %d KiB (must be between %d and %d KiB)", mem, vaultArgon2MinMemoryKiB, vaultArgon2MaxMemoryKiB)
+		}
+		if threads < vaultArgon2MinParallelism || threads > vaultArgon2MaxParallelism {
+			return nil, fmt.Errorf("invalid Argon2id parallelism %d (must be between %d and %d)", threads, vaultArgon2MinParallelism, vaultArgon2MaxParallelism)
+		}
+		masterKey = argon2.IDKey([]byte(password), salt, uint32(iters), uint32(mem), uint8(threads), vaultKeyLen)
+	default:
+		return nil, fmt.Errorf("unsupported KDF %q", spec.Name)
 	}
 	defer zeroBytes(masterKey)
 	return hkdf.Key(sha256.New, masterKey, salt, vaultStretchedKeyInfo, vaultKeyLen)
@@ -167,21 +269,46 @@ func (s *Store) VaultStatus() VaultStatus {
 	s.vaultMu.RLock()
 	unlocked := len(s.vaultKey) == vaultKeyLen
 	s.vaultMu.RUnlock()
+	kdfName := env.KDF
+	if kdfName == "" {
+		kdfName = VaultKDFPBKDF2
+	}
 	return VaultStatus{
 		Initialized: true,
 		Unlocked:    unlocked,
 		NeedsSetup:  false,
+		KDF:         kdfName,
 		Iterations:  env.KDFIterations,
+		MemoryKiB:   env.KDFMemoryKiB,
+		Parallelism: env.KDFParallelism,
 	}
 }
 
-// SetupVault initializes the encrypted vault with masterPassword (never stored).
-// Any existing legacy plaintext secrets in secrets.json are migrated and encrypted.
+// SetupVault initializes the encrypted vault with masterPassword (never stored)
+// using the default KDF (Argon2id). Any existing legacy plaintext secrets in
+// secrets.json are migrated and encrypted.
 func (s *Store) SetupVault(masterPassword string) error {
-	return s.setupVaultWithIters(masterPassword, vaultDefaultIters)
+	return s.SetupVaultWithKDF(masterPassword, VaultKDFArgon2id)
+}
+
+// SetupVaultWithKDF initializes the encrypted vault with masterPassword using kdf
+// ("argon2id" or "pbkdf2-sha256").
+func (s *Store) SetupVaultWithKDF(masterPassword, kdf string) error {
+	spec, err := defaultKDFSpec(kdf)
+	if err != nil {
+		return err
+	}
+	return s.setupVaultWithSpec(masterPassword, spec)
 }
 
 func (s *Store) setupVaultWithIters(masterPassword string, iterations int) error {
+	return s.setupVaultWithSpec(masterPassword, kdfSpec{
+		Name:       VaultKDFPBKDF2,
+		Iterations: iterations,
+	})
+}
+
+func (s *Store) setupVaultWithSpec(masterPassword string, spec kdfSpec) error {
 	if len(masterPassword) < vaultMinPasswordLen {
 		return fmt.Errorf("master password must be at least %d characters", vaultMinPasswordLen)
 	}
@@ -202,7 +329,7 @@ func (s *Store) setupVaultWithIters(masterPassword string, iterations int) error
 		return err
 	}
 
-	stretched, err := deriveStretchedMasterKey(masterPassword, salt, iterations)
+	stretched, err := deriveStretchedMasterKey(masterPassword, salt, spec)
 	if err != nil {
 		zeroBytes(vaultKey)
 		return err
@@ -226,12 +353,14 @@ func (s *Store) setupVaultWithIters(masterPassword string, iterations int) error
 	}
 
 	next := &encryptedSecretsFile{
-		Version:       vaultFormatVersion,
-		KDF:           vaultKDFName,
-		KDFIterations: iterations,
-		Salt:          base64.StdEncoding.EncodeToString(salt),
-		ProtectedKey:  protectedKey,
-		Entries:       entries,
+		Version:        vaultFormatVersion,
+		KDF:            spec.Name,
+		KDFIterations:  spec.Iterations,
+		KDFMemoryKiB:   spec.MemoryKiB,
+		KDFParallelism: spec.Parallelism,
+		Salt:           base64.StdEncoding.EncodeToString(salt),
+		ProtectedKey:   protectedKey,
+		Entries:        entries,
 	}
 	if err := writeJSON(s.secretsPath(), next, 0o600); err != nil {
 		zeroBytes(vaultKey)
@@ -256,7 +385,12 @@ func (s *Store) UnlockVault(masterPassword string) error {
 	if err != nil || len(salt) == 0 {
 		return fmt.Errorf("corrupt vault salt")
 	}
-	stretched, err := deriveStretchedMasterKey(masterPassword, salt, env.KDFIterations)
+	stretched, err := deriveStretchedMasterKey(masterPassword, salt, kdfSpec{
+		Name:        env.KDF,
+		Iterations:  env.KDFIterations,
+		MemoryKiB:   env.KDFMemoryKiB,
+		Parallelism: env.KDFParallelism,
+	})
 	if err != nil {
 		return err
 	}
@@ -295,8 +429,8 @@ func (s *Store) LockVault() {
 }
 
 // ChangeMasterPassword verifies currentPassword, generates a fresh salt, and
-// re-encrypts the protected symmetric vault key with newPassword without needing
-// to re-encrypt every secret entry.
+// re-encrypts the protected symmetric vault key with newPassword while preserving
+// the vault's current KDF (and upgrading below-default parameters).
 func (s *Store) ChangeMasterPassword(currentPassword, newPassword string) error {
 	if len(newPassword) < vaultMinPasswordLen {
 		return fmt.Errorf("new master password must be at least %d characters", vaultMinPasswordLen)
@@ -308,11 +442,42 @@ func (s *Store) ChangeMasterPassword(currentPassword, newPassword string) error 
 	if env == nil {
 		return s.SetupVault(newPassword)
 	}
+	kdfName := env.KDF
+	if kdfName == "" {
+		kdfName = VaultKDFPBKDF2
+	}
+	return s.rewrapVaultKey(env, currentPassword, newPassword, kdfName)
+}
+
+// ChangeKDF verifies currentPassword and re-wraps the symmetric vault key with
+// targetKDF ("argon2id" or "pbkdf2-sha256") and a fresh salt without re-encrypting
+// individual secret entries.
+func (s *Store) ChangeKDF(currentPassword, targetKDF string) error {
+	normKDF, err := NormalizeKDF(targetKDF)
+	if err != nil {
+		return err
+	}
+	env, _, err := s.readSecretsEnvelope()
+	if err != nil {
+		return err
+	}
+	if env == nil {
+		return fmt.Errorf("vault is not initialized")
+	}
+	return s.rewrapVaultKey(env, currentPassword, currentPassword, normKDF)
+}
+
+func (s *Store) rewrapVaultKey(env *encryptedSecretsFile, currentPassword, newPassword, targetKDF string) error {
 	oldSalt, err := base64.StdEncoding.DecodeString(env.Salt)
 	if err != nil || len(oldSalt) == 0 {
 		return fmt.Errorf("corrupt vault salt")
 	}
-	oldStretched, err := deriveStretchedMasterKey(currentPassword, oldSalt, env.KDFIterations)
+	oldStretched, err := deriveStretchedMasterKey(currentPassword, oldSalt, kdfSpec{
+		Name:        env.KDF,
+		Iterations:  env.KDFIterations,
+		MemoryKiB:   env.KDFMemoryKiB,
+		Parallelism: env.KDFParallelism,
+	})
 	if err != nil {
 		return err
 	}
@@ -323,16 +488,32 @@ func (s *Store) ChangeMasterPassword(currentPassword, newPassword string) error 
 		return ErrInvalidMasterPassword
 	}
 
+	nextSpec, err := defaultKDFSpec(targetKDF)
+	if err != nil {
+		zeroBytes(vaultKey)
+		return err
+	}
+	// Preserve higher user/existing parameters when staying on the same KDF.
+	if strings.EqualFold(env.KDF, nextSpec.Name) {
+		if env.KDFIterations > nextSpec.Iterations {
+			nextSpec.Iterations = env.KDFIterations
+		}
+		if nextSpec.Name == VaultKDFArgon2id {
+			if env.KDFMemoryKiB > nextSpec.MemoryKiB {
+				nextSpec.MemoryKiB = env.KDFMemoryKiB
+			}
+			if env.KDFParallelism > nextSpec.Parallelism {
+				nextSpec.Parallelism = env.KDFParallelism
+			}
+		}
+	}
+
 	newSalt := make([]byte, vaultSaltLen)
 	if _, err := rand.Read(newSalt); err != nil {
 		zeroBytes(vaultKey)
 		return err
 	}
-	iters := env.KDFIterations
-	if iters < vaultDefaultIters {
-		iters = vaultDefaultIters
-	}
-	newStretched, err := deriveStretchedMasterKey(newPassword, newSalt, iters)
+	newStretched, err := deriveStretchedMasterKey(newPassword, newSalt, nextSpec)
 	if err != nil {
 		zeroBytes(vaultKey)
 		return err
@@ -345,7 +526,10 @@ func (s *Store) ChangeMasterPassword(currentPassword, newPassword string) error 
 		return err
 	}
 
-	env.KDFIterations = iters
+	env.KDF = nextSpec.Name
+	env.KDFIterations = nextSpec.Iterations
+	env.KDFMemoryKiB = nextSpec.MemoryKiB
+	env.KDFParallelism = nextSpec.Parallelism
 	env.Salt = base64.StdEncoding.EncodeToString(newSalt)
 	env.ProtectedKey = newProtectedKey
 	if err := writeJSON(s.secretsPath(), env, 0o600); err != nil {
@@ -353,6 +537,12 @@ func (s *Store) ChangeMasterPassword(currentPassword, newPassword string) error 
 		return err
 	}
 	s.setVaultKey(vaultKey)
+	vaultRewrapHookMu.RLock()
+	hook := vaultRewrapHook
+	vaultRewrapHookMu.RUnlock()
+	if hook != nil {
+		hook(s)
+	}
 	return nil
 }
 
@@ -392,7 +582,12 @@ func (s *Store) VerifyMasterPassword(password string) error {
 	if err != nil || len(salt) == 0 {
 		return fmt.Errorf("corrupt vault salt")
 	}
-	stretched, err := deriveStretchedMasterKey(password, salt, env.KDFIterations)
+	stretched, err := deriveStretchedMasterKey(password, salt, kdfSpec{
+		Name:        env.KDF,
+		Iterations:  env.KDFIterations,
+		MemoryKiB:   env.KDFMemoryKiB,
+		Parallelism: env.KDFParallelism,
+	})
 	if err != nil {
 		return err
 	}
@@ -460,21 +655,83 @@ func (s *Store) RestoreRawSecretsEnvelope(raw json.RawMessage) error {
 	return writeJSON(s.secretsPath(), &env, 0o600)
 }
 
-// EncryptedBlob is a password-encrypted container using PBKDF2-SHA256 + HKDF + AES-256-GCM.
+// RewrapRawSecretsEnvelope replaces the KDF header, salt, and protected_key of
+// a historical v2 encrypted secrets envelope with the current vault's active
+// envelope header while preserving all historical encrypted entries.
+// Returns (rewrapped, true, nil) when updated, or (raw, false, nil) when the
+// envelope does not belong to the current vault or is already up to date.
+func (s *Store) RewrapRawSecretsEnvelope(raw json.RawMessage) (json.RawMessage, bool, error) {
+	curEnv, _, err := s.readSecretsEnvelope()
+	if err != nil || curEnv == nil {
+		return raw, false, err
+	}
+	key, err := s.getVaultKeyCopy()
+	if err != nil {
+		return raw, false, err
+	}
+	defer zeroBytes(key)
+
+	var oldEnv encryptedSecretsFile
+	if err := json.Unmarshal(raw, &oldEnv); err != nil {
+		return raw, false, err
+	}
+	if oldEnv.Version < vaultFormatVersion || oldEnv.ProtectedKey == "" {
+		return raw, false, nil
+	}
+	if oldEnv.KDF == curEnv.KDF &&
+		oldEnv.KDFIterations == curEnv.KDFIterations &&
+		oldEnv.KDFMemoryKiB == curEnv.KDFMemoryKiB &&
+		oldEnv.KDFParallelism == curEnv.KDFParallelism &&
+		oldEnv.Salt == curEnv.Salt &&
+		oldEnv.ProtectedKey == curEnv.ProtectedKey {
+		return raw, false, nil
+	}
+
+	// Verify the historical envelope's entries are encrypted under this vault's key.
+	for ref, ct := range oldEnv.Entries {
+		if _, err := aesGCMDecrypt(key, ct, []byte(vaultEntryAADPrefix+ref)); err != nil {
+			return raw, false, nil
+		}
+		break
+	}
+
+	oldEnv.Version = curEnv.Version
+	oldEnv.KDF = curEnv.KDF
+	oldEnv.KDFIterations = curEnv.KDFIterations
+	oldEnv.KDFMemoryKiB = curEnv.KDFMemoryKiB
+	oldEnv.KDFParallelism = curEnv.KDFParallelism
+	oldEnv.Salt = curEnv.Salt
+	oldEnv.ProtectedKey = curEnv.ProtectedKey
+
+	b, err := json.Marshal(&oldEnv)
+	if err != nil {
+		return raw, false, err
+	}
+	return json.RawMessage(b), true, nil
+}
+
+// EncryptedBlob is a password-encrypted container using Argon2id (default) or
+// PBKDF2-SHA256 + HKDF + AES-256-GCM.
 type EncryptedBlob struct {
-	KDF           string `json:"kdf"`
-	KDFIterations int    `json:"kdf_iterations"`
-	Salt          string `json:"salt"`
-	Ciphertext    string `json:"ciphertext"`
+	KDF            string `json:"kdf"`
+	KDFIterations  int    `json:"kdf_iterations"`
+	KDFMemoryKiB   int    `json:"kdf_memory_kib,omitempty"`
+	KDFParallelism int    `json:"kdf_parallelism,omitempty"`
+	Salt           string `json:"salt"`
+	Ciphertext     string `json:"ciphertext"`
 }
 
 // EncryptWithPassword encrypts plaintext using a fresh random salt and nonce
-// derived from password (never stored).
+// derived from password (never stored) with the default Argon2id KDF.
 func EncryptWithPassword(password string, plaintext []byte) (*EncryptedBlob, error) {
-	return encryptWithPasswordIters(password, plaintext, vaultDefaultIters)
+	spec, err := defaultKDFSpec(VaultKDFArgon2id)
+	if err != nil {
+		return nil, err
+	}
+	return encryptWithPasswordSpec(password, plaintext, spec)
 }
 
-func encryptWithPasswordIters(password string, plaintext []byte, iterations int) (*EncryptedBlob, error) {
+func encryptWithPasswordSpec(password string, plaintext []byte, spec kdfSpec) (*EncryptedBlob, error) {
 	if len(password) < vaultMinPasswordLen {
 		return nil, fmt.Errorf("password must be at least %d characters", vaultMinPasswordLen)
 	}
@@ -482,7 +739,7 @@ func encryptWithPasswordIters(password string, plaintext []byte, iterations int)
 	if _, err := rand.Read(salt); err != nil {
 		return nil, err
 	}
-	key, err := deriveStretchedMasterKey(password, salt, iterations)
+	key, err := deriveStretchedMasterKey(password, salt, spec)
 	if err != nil {
 		return nil, err
 	}
@@ -493,10 +750,12 @@ func encryptWithPasswordIters(password string, plaintext []byte, iterations int)
 		return nil, err
 	}
 	return &EncryptedBlob{
-		KDF:           vaultKDFName,
-		KDFIterations: iterations,
-		Salt:          base64.StdEncoding.EncodeToString(salt),
-		Ciphertext:    ct,
+		KDF:            spec.Name,
+		KDFIterations:  spec.Iterations,
+		KDFMemoryKiB:   spec.MemoryKiB,
+		KDFParallelism: spec.Parallelism,
+		Salt:           base64.StdEncoding.EncodeToString(salt),
+		Ciphertext:     ct,
 	}, nil
 }
 
@@ -509,7 +768,12 @@ func DecryptWithPassword(password string, blob *EncryptedBlob) ([]byte, error) {
 	if err != nil || len(salt) == 0 {
 		return nil, fmt.Errorf("corrupt backup salt")
 	}
-	key, err := deriveStretchedMasterKey(password, salt, blob.KDFIterations)
+	key, err := deriveStretchedMasterKey(password, salt, kdfSpec{
+		Name:        blob.KDF,
+		Iterations:  blob.KDFIterations,
+		MemoryKiB:   blob.KDFMemoryKiB,
+		Parallelism: blob.KDFParallelism,
+	})
 	if err != nil {
 		return nil, err
 	}

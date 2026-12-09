@@ -16,7 +16,7 @@ func tokenCmd() *cobra.Command {
 		Short: "Print the gateway token for an agent (by ID, name, or name/profile)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			s, d, err := readData()
+			s, d, err := readUnlockedData()
 			if err != nil {
 				return err
 			}

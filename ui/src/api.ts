@@ -189,7 +189,10 @@ export interface StatusResponse {
     initialized: boolean
     unlocked: boolean
     needs_setup: boolean
+    kdf?: string
     iterations?: number
+    memory_kib?: number
+    parallelism?: number
   }
 }
 
@@ -464,9 +467,14 @@ export const api = {
       method: 'POST',
     }),
   vaultChangePassword: (current_password: string, new_password: string) =>
-    req<{ initialized: boolean; unlocked: boolean; needs_setup: boolean }>('/0key/api/vault/change-password', {
+    req<{ initialized: boolean; unlocked: boolean; needs_setup: boolean; kdf?: string }>('/0key/api/vault/change-password', {
       method: 'POST',
       body: JSON.stringify({ current_password, new_password }),
+    }),
+  vaultChangeKDF: (current_password: string, kdf: 'argon2id' | 'pbkdf2-sha256') =>
+    req<{ initialized: boolean; unlocked: boolean; needs_setup: boolean; kdf?: string }>('/0key/api/vault/kdf', {
+      method: 'POST',
+      body: JSON.stringify({ current_password, kdf }),
     }),
   uninstallExtensionHost: (browsers?: string[]) =>
     req<{ removed: string[]; status: ExtensionStatus }>('/0key/api/extension/uninstall-host', {

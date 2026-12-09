@@ -179,24 +179,51 @@ make install
 
 ---
 
-## 3 步快速上手
+## 使用指南
 
-### 第一步：启动 0key
+### 第一步：启动并解锁 0key
 
-- **桌面用户**：直接双击 `0key.app`（或在终端运行 `0key`），打开图形界面并自动启动本机网关（默认 `127.0.0.1:4100`）。
-- **终端 / SSH 用户**：运行 `0key tui` 进入交互式终端界面，或运行 `0key web` 在浏览器打开 WebUI（远程服务器可配合 `ssh -L 4100:127.0.0.1:4100` 在本地浏览器管理）。
+- **桌面用户（推荐）**：直接双击 `0key.app` / `0key-windows-*-gui.exe`（或在终端运行 `0key`），打开图形界面并自动在后台启动本机网关（默认监听 `127.0.0.1:4100`）。
+- **终端 / SSH 用户**：
+  - 运行 `0key tui` 进入交互式终端界面（功能与 GUI 一致）；
+  - 或运行 `0key web` 在浏览器打开 WebUI（远程服务器可配合 `ssh -L 4100:127.0.0.1:4100 <server>` 在本地浏览器管理）。
+- **设置 / 解锁主密码**：首次使用按提示设置主密码（至少 6 位）；重启后输入主密码即可解锁密钥库。无头服务器或脚本环境可通过环境变量 `ZEROKEY_MASTER_PASSWORD` 自动解锁。
 
-### 第二步：添加供应商和 Key
+### 第二步：添加供应商和 API Key
 
-1. 进入 **供应商** 页面，点击 **+ 添加**，填写名称、Base URL 和 API Key；
-2. 如果你使用 New API 等平台，直接复制令牌配置 JSON，点击 **从剪贴板导入** 即可一键完成；
-3. 点进 Key 详情，勾选你常用的模型（可点击 **全部测试** 验证连通性）。
+提供三种添加方式，按习惯任选其一：
+
+#### 方式 A：使用浏览器插件一键导入（推荐 New API / One API 用户）
+
+1. **安装插件**：前往 [GitHub Releases](https://github.com/yisuper/0key/releases) 下载最新包含浏览器插件的发布包：
+   - **推荐（`.crx`）**：下载 `0key-extension.crx`，打开 Chrome / Edge / Brave 的扩展管理页（`chrome://extensions` 或 `edge://extensions`），开启右上角 **开发者模式**，将 `.crx` 文件拖入页面即可安装。
+   - **备选（`.zip`）**：若浏览器策略拦截商店外 `.crx`，下载 `0key-extension.zip` 解压，在扩展管理页点击 **加载已解压的扩展程序** 并选择解压目录。两个包使用同一签名公钥，**扩展 ID 完全一致**，后续升级无需重新配对。
+2. **与本机 0key 配对（仅需一次）**：
+   - 点击浏览器工具栏的 **0key 助手** 图标，点击 **复制扩展 ID**；
+   - 在 0key 界面进入 **设置 → 浏览器插件配对**，粘贴扩展 ID 并点击 **完成配对**（或直接在终端执行 `0key extension install-host --id <扩展ID> --browser all`）；
+   - 回到插件弹窗刷新，顶部显示 **已连接本机 0key** 即完成配对。
+3. **一键导入**：在浏览器登录你的 New API 等中转站，直接在令牌列表行内或插件弹窗中点击 **「导入 0key」**，即可自动写入供应商、分组与 API Key，并拉取可用模型列表。
+
+#### 方式 B：从剪贴板导入
+
+复制中转站导出的连接信息 JSON，进入 0key **供应商** 页面点击 **从剪贴板导入**（或运行 `0key provider import --from-clipboard`），自动合并供应商与 Key 并拉取模型。
+
+#### 方式 C：手动添加
+
+进入 **供应商** 页面点击 **+ 添加**，填写名称、Base URL 和 API Key；点进 Key 详情勾选常用模型，点击 **全部测试** 验证模型连通性。
 
 ### 第三步：接管 Agent 并开始使用
 
-1. 进入 **Agents** 页面，0key 已自动扫描出本机安装的 Agent；
-2. 点击 **纳入管理**，点进详情页勾选允许该 Agent 使用的模型并选择默认模型；
-3. 改动立即生效——直接打开你的 Claude Code / Codex / opencode / pi / dsh 开始工作！
+1. 进入 **Agents** 页面，0key 会自动扫描本机已安装的 Claude Code、Codex、opencode、pi、dsh（支持自定义目录与多 Profile）。
+2. 对目标 Agent 点击 **纳入管理**，进入详情页勾选允许该 Agent 使用的模型，并设置默认模型。
+3. 改动**立即生效**，且不会在 Agent 配置文件中写入真实 API Key——直接打开你的 Agent 即可开始对话。
+
+### 日常使用与排错
+
+- **快速切模型**：随时在桌面界面、系统托盘菜单、TUI 或 CLI 中切换模型，无需重启 Agent。
+- **配置体检（Doctor）**：Agent 报错时，点击 **配置体检**（或运行 `0key agent doctor`），自动检测环境变量覆盖、配置路径异常或上游 401/429 错误并给出修复建议。
+- **请求记录**：在 **请求记录** 页面实时查看每个 Agent 调用的模型、命中的供应商/Key、耗时、状态码与 Token 用量。
+- **撤销与备份**：每次修改 Agent 配置前会自动保存快照，支持底部提示一键撤销，也可在 **备份** 页面随时恢复历史版本或导出加密备份迁移到其他设备。
 
 ---
 
@@ -222,6 +249,10 @@ make install
 
 # 通过 stdin 安全添加 Key（不留 shell 历史）
 echo "sk-xxxx" | 0key key add openai main --key-stdin
+
+# 配对浏览器插件（Native Messaging）或查看配对状态
+0key extension install-host --id <扩展ID> --browser all
+0key extension status
 
 # 一键轮换某个 Agent 的本机网关密钥
 0key agent rotate-key codex

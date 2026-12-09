@@ -5,30 +5,24 @@
 # 0key
 
 **简单、安全地管理 LLM API Key。**  
-**一键导入，自动筛出可用模型。**  
-**密钥隔离，绝不暴露给 Agent。**
+
+**一键导入，自动筛选可用模型，配置问题自动识别。**  
+**密钥隔离，绝不暴露给 Agent，密钥本地加密存储。**
 
 为 Agent 用户打造的统一 Key 与模型管理工具。
-单个可执行文件，同时内置**桌面 GUI · 终端 TUI · WebUI · CLI · 本机透传网关**。
 
-
-[![GitHub Releases](https://img.shields.io/github/v/release/yisuper/0key?style=flat-square&color=4D9ABF)](https://github.com/yisuper/0key/releases)
-[![License](https://img.shields.io/github/license/yisuper/0key?style=flat-square&color=66A071)](https://github.com/yisuper/0key)
+单个可执行文件，同时内置**桌面 GUI · 终端 TUI · WebUI · CLI**。
 
 </div>
-
----
 
 ## 简单好用，符合直觉
 
 - **一键导入 Key**：使用「0key 助手」浏览器插件，在 New API 页面点一下就能直接导入供应商和 Key。
 - **自动筛选模型**：无需任何操作，0key 会自动帮你筛出能连上、且适配当前 agent 的模型。
-- **自动识别 agent**：无需任何操作，0key 自动识别电脑上安装好的 agent，且适配多配置文件（profile）。
+- **自动识别 Agent**：无需任何操作，0key 自动识别电脑上安装好的 Agent，且适配多配置文件（profile）。
 - **自动备份配置**：每次改动前都会默默留好备份，不满意点一下就恢复原样。
 - **智能提示配置冲突**：0key 会帮你检查配置问题，并提供解决建议。
 - **广泛 OS 和 UI 覆盖**：支持 macOS、Windows 11、Linux，支持 GUI、TUI、WebUI、CLI。
-
----
 
 ## 密钥安全，绝不泄漏
 
@@ -36,8 +30,6 @@
 - **Key 加密存储**：0key 默认使用 Argon2id + AES-256-GCM 算法加密 Key，抗暴力破解，保障本机密钥库安全。
 - **Agent 间隔离**：不同的 AI 工具各自拿到一把只在本机有效的独立钥匙。每个工具的 API 请求，都可查可控。
 - **模型管理**：没勾选的模型、停用的线路一律无法调用。不用担心误触高价模型，账单和权限始终握在自己手里。
-
----
 
 
 ## 目前支持的 Agent
@@ -54,8 +46,6 @@
 正在接入更多 agent 和更多 API 站点。
 
 > 即使某个 Agent 没有配置文件（或你想手动配置第三方工具），也可以在添加时留空配置路径，直接使用 0key 分配的本机网关地址和独立网关密钥。
-
----
 
 ## 安装
 
@@ -129,8 +119,6 @@ make build-nogui
 make install
 ```
 
----
-
 ## 使用指南
 
 ### 第一步：启动并解锁 0key
@@ -175,8 +163,6 @@ make install
 - **请求记录**：在 **请求记录** 页面实时查看每个 Agent 调用的模型、命中的供应商/Key、耗时、状态码与 Token 用量。
 - **撤销与备份**：每次修改 Agent 配置前会自动保存快照，支持底部提示一键撤销，也可在 **备份** 页面随时恢复历史版本或导出加密备份迁移到其他设备。
 
----
-
 ## 常用 CLI 命令
 
 如果你习惯命令行或需要在脚本中集成，0key 提供完整的 CLI（所有命令均支持 `--json` 输出）：
@@ -216,14 +202,10 @@ echo "sk-xxxx" | 0key key add openai main --key-stdin
 0key web
 ```
 
----
-
 ## 数据与隐私说明
 
 - **完全本地运行**：0key 不上传任何 API Key、请求内容或使用数据到第三方服务器。出站请求仅发往你自己配置的 LLM 供应商（以及可选的 `models.dev` 公开模型元数据目录）。
 - **数据目录位置**：遵循 XDG 规范。可通过环境变量 `ZEROKEY_HOME` 自定义。
-
----
 
 ## 技术说明
 
@@ -244,9 +226,6 @@ echo "sk-xxxx" | 0key key add openai main --key-stdin
   │ dsh / 自定义  │──┘     └─────────────────────────────┘
   └──────────────┘
 ```
-
----
-
 
 ### 0key 的加密模型
 

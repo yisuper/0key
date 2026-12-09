@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"syscall"
 )
 
 func registryKeyFor(browser string) (string, error) {
@@ -29,6 +30,7 @@ func registerPlatformHost(browser, manifestPath string) error {
 		return err
 	}
 	cmd := exec.Command("reg", "add", key, "/ve", "/t", "REG_SZ", "/d", manifestPath, "/f")
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("reg add %s failed: %v (%s)", key, err, strings.TrimSpace(string(out)))
 	}
@@ -40,6 +42,8 @@ func unregisterPlatformHost(browser string) error {
 	if err != nil {
 		return err
 	}
-	_ = exec.Command("reg", "delete", key, "/f").Run()
+	cmd := exec.Command("reg", "delete", key, "/f")
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	_ = cmd.Run()
 	return nil
 }

@@ -32,7 +32,7 @@ func keyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return withData(func(s *store.Store, d *store.Data) error {
+			return withUnlockedData(func(s *store.Store, d *store.Data) error {
 				p := d.FindProvider(args[0])
 				if p == nil {
 					return fmt.Errorf("provider %q not found", args[0])
@@ -149,7 +149,7 @@ func keyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return withData(func(s *store.Store, d *store.Data) error {
+			return withUnlockedData(func(s *store.Store, d *store.Data) error {
 				ref, err := d.RemoveKey(pname, kname)
 				if err != nil {
 					return err

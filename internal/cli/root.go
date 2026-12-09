@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/agent-0key/agent-0key/internal/api"
 	"github.com/agent-0key/agent-0key/internal/gui"
 	"github.com/agent-0key/agent-0key/internal/store"
 )
@@ -15,6 +16,9 @@ import (
 var jsonOutput bool
 
 func Main(version string) {
+	if strings.TrimSpace(version) != "" {
+		api.AppVersion = version
+	}
 	// Allow double-clicking the GUI binary in Windows Explorer instead of showing
 	// Cobra's default "This is a command line tool" mousetrap message.
 	if gui.Supported {
@@ -42,6 +46,7 @@ func Main(version string) {
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if gui.Supported {
+				gui.LoadShellEnv()
 				s, err := store.Open()
 				if err != nil {
 					return err

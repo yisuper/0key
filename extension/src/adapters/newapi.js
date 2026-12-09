@@ -491,16 +491,48 @@
       return { matched: false, reason: "status_mismatch" };
     },
 
+    _detectIconUrl(statusData, origin) {
+      const candidates = [];
+      if (statusData && typeof statusData.logo === "string" && statusData.logo.trim()) {
+        candidates.push(statusData.logo.trim());
+      }
+      try {
+        const links = document.querySelectorAll('link[rel*="icon"]');
+        for (const el of links) {
+          const href = (el.getAttribute("href") || "").trim();
+          if (href) candidates.push(href);
+        }
+      } catch {
+        // ignore DOM access errors
+      }
+      for (const raw of candidates) {
+        if (/^data:image\//i.test(raw)) {
+          if (raw.length <= 256 * 1024) return raw;
+          continue;
+        }
+        try {
+          const resolved = new URL(raw, origin).href;
+          if (/^https?:\/\//i.test(resolved)) return resolved;
+        } catch {
+          // ignore invalid URL
+        }
+      }
+      return "";
+    },
+
     _buildSiteInfo(statusData, statusSource) {
       const origin = window.location.origin;
       const urlResult = normalizeBaseUrl(statusData && statusData.server_address, origin);
       const rawName = statusData && typeof statusData.system_name === "string" ? statusData.system_name.trim() : "";
       const providerName = rawName || window.location.hostname;
       const nameSource = rawName ? `${statusSource}:system_name` : "location.hostname";
+      const iconUrl = this._detectIconUrl(statusData, origin);
 
       return {
         providerName,
         baseUrl: urlResult.url,
+        siteUrl: origin,
+        iconUrl,
         version: (statusData && statusData.version) || "",
         sourceUrl: window.location.href,
         diagnostics: {
@@ -666,13 +698,16 @@
     },
 
     buildImportPayload(siteInfo, token, revealedKey) {
-      return {
+      const payload = {
         name: siteInfo.providerName,
         url: siteInfo.baseUrl,
         key_name: token.name,
         group: token.group,
         key: revealedKey
       };
+      if (siteInfo.siteUrl) payload.site_url = siteInfo.siteUrl;
+      if (siteInfo.iconUrl) payload.icon_url = siteInfo.iconUrl;
+      return payload;
     },
 
     findTokenTableRows() {

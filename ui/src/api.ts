@@ -62,6 +62,7 @@ export interface AgentItem {
   allowed_protocols: string[]
   gateway_key_masked?: string
   issues_count: number
+  can_delete?: boolean
 }
 
 export interface DoctorIssue {
@@ -141,6 +142,13 @@ export interface BackupsOverview {
 
 export interface StatusResponse {
   home_dir?: string
+  app?: {
+    version: string
+    os: string
+    arch: string
+    config_dir?: string
+    backup_dir?: string
+  }
   gateway: {
     running: boolean
     port: number
@@ -176,6 +184,15 @@ export interface StatusResponse {
     is_desktop: boolean
     allow_key_access: boolean
     owns_gateway?: boolean
+  }
+  vault?: {
+    initialized: boolean
+    unlocked: boolean
+    needs_setup: boolean
+    kdf?: string
+    iterations?: number
+    memory_kib?: number
+    parallelism?: number
   }
 }
 
@@ -361,9 +378,17 @@ export const api = {
     }),
   deleteAppBackup: (id: string) =>
     req<{ deleted: boolean }>(`/0key/api/backups/app/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  exportAppBackup: async (includeKeys = true): Promise<{ filename: string; text: string }> => {
-    const res = await fetch(`/0key/api/backups/app/export?include_keys=${includeKeys ? '1' : '0'}`, {
+  exportAppBackup: async (opts: {
+    include_keys?: boolean
+    encrypt?: boolean
+    master_password?: string
+    export_password?: string
+  }): Promise<{ filename: string; text: string }> => {
+    const res = await fetch('/0key/api/backups/app/export', {
+      method: 'POST',
       credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(opts),
     })
     const text = await res.text()
     if (!res.ok) {
@@ -378,16 +403,31 @@ export const api = {
     const m = /filename="([^"]+)"/.exec(cd)
     return { filename: m?.[1] || '0key-backup.json', text }
   },
-  importAppBackup: (rawJSON: string, opts?: { scope?: RestoreScope; map_home_dir?: boolean }) => {
+  exportAppBackupToFile: (opts: {
+    include_keys?: boolean
+    encrypt?: boolean
+    master_password?: string
+    export_password?: string
+  }) =>
+    req<{ cancelled: boolean; path?: string; filename?: string }>(
+      '/0key/api/backups/app/export-file',
+      { method: 'POST', body: JSON.stringify(opts) },
+    ),
+  importAppBackup: (rawJSON: string, opts?: { scope?: RestoreScope; map_home_dir?: boolean; decrypt_password?: string }) => {
     const p = new URLSearchParams()
     if (opts?.scope && opts.scope !== 'all') p.set('scope', opts.scope)
     if (opts?.map_home_dir) p.set('map_home_dir', '1')
     const qs = p.toString()
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (opts?.decrypt_password) {
+      headers['X-Backup-Password'] = opts.decrypt_password
+    }
     return req<{ restored: boolean; scope?: RestoreScope; providers: number; agents: number; include_keys: boolean }>(
       `/0key/api/backups/app/import${qs ? `?${qs}` : ''}`,
       {
         method: 'POST',
         body: rawJSON,
+        headers,
       },
     )
   },
@@ -411,6 +451,30 @@ export const api = {
     req<{ status: ExtensionStatus }>('/0key/api/extension/install-host', {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+  vaultSetup: (password: string) =>
+    req<{ initialized: boolean; unlocked: boolean; needs_setup: boolean }>('/0key/api/vault/setup', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  vaultUnlock: (password: string) =>
+    req<{ initialized: boolean; unlocked: boolean; needs_setup: boolean }>('/0key/api/vault/unlock', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  vaultLock: () =>
+    req<{ initialized: boolean; unlocked: boolean; needs_setup: boolean }>('/0key/api/vault/lock', {
+      method: 'POST',
+    }),
+  vaultChangePassword: (current_password: string, new_password: string) =>
+    req<{ initialized: boolean; unlocked: boolean; needs_setup: boolean; kdf?: string }>('/0key/api/vault/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ current_password, new_password }),
+    }),
+  vaultChangeKDF: (current_password: string, kdf: 'argon2id' | 'pbkdf2-sha256') =>
+    req<{ initialized: boolean; unlocked: boolean; needs_setup: boolean; kdf?: string }>('/0key/api/vault/kdf', {
+      method: 'POST',
+      body: JSON.stringify({ current_password, kdf }),
     }),
   uninstallExtensionHost: (browsers?: string[]) =>
     req<{ removed: string[]; status: ExtensionStatus }>('/0key/api/extension/uninstall-host', {

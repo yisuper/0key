@@ -171,7 +171,10 @@ func (s *Server) isAuthenticated(r *http.Request) bool {
 func (s *Server) requireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.isAuthenticated(r) {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+			writeJSON(w, http.StatusUnauthorized, map[string]string{
+				"error": "authentication required",
+				"code":  "auth_required",
+			})
 			return
 		}
 		next.ServeHTTP(w, r)

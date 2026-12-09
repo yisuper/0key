@@ -185,7 +185,7 @@ func agentScanCmd() *cobra.Command {
 		Short: "Scan the local machine for installed agent configurations and profiles",
 		Args:  cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
-			return withData(func(s *store.Store, d *store.Data) error {
+			return withUnlockedData(func(s *store.Store, d *store.Data) error {
 				found := agents.Scan(agents.DefaultScanEnv())
 				report, err := agents.MergeScanned(d, found, s.GetSecret)
 				if err != nil {
@@ -251,7 +251,7 @@ func agentAddCmd() *cobra.Command {
 					return err
 				}
 			}
-			return withData(func(s *store.Store, d *store.Data) error {
+			return withUnlockedData(func(s *store.Store, d *store.Data) error {
 				cfg, err := d.AddAgent(name, agentType, validPath, profile, store.AgentSourceManual)
 				if err != nil {
 					return err
@@ -309,7 +309,7 @@ func agentSetCmd() *cobra.Command {
 					return err
 				}
 			}
-			return withData(func(s *store.Store, d *store.Data) error {
+			return withUnlockedData(func(s *store.Store, d *store.Data) error {
 				a := d.FindAgent(args[0])
 				if a == nil {
 					return fmt.Errorf("agent %q not found", args[0])
@@ -359,7 +359,7 @@ func agentRotateKeyCmd() *cobra.Command {
 		Short: "Rotate the dedicated gateway key for an agent",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			s, d, err := readData()
+			s, d, err := readUnlockedData()
 			if err != nil {
 				return err
 			}
@@ -397,7 +397,7 @@ func agentEnableCmd() *cobra.Command {
 		Short: "Mark an agent instance as managed",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			return withData(func(s *store.Store, d *store.Data) error {
+			return withUnlockedData(func(s *store.Store, d *store.Data) error {
 				a := d.FindAgent(args[0])
 				if a == nil {
 					return fmt.Errorf("agent %q not found", args[0])
@@ -517,13 +517,13 @@ func agentRmCmd() *cobra.Command {
 		Short: "Remove a manually added agent instance",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			return withData(func(s *store.Store, d *store.Data) error {
+			return withUnlockedData(func(s *store.Store, d *store.Data) error {
 				a := d.FindAgent(args[0])
 				if a == nil {
 					return fmt.Errorf("agent %q not found", args[0])
 				}
-				if !a.IsManual() {
-					return fmt.Errorf("cannot remove auto-scanned agent %q; use `agent hide %s` instead", a.Ref(), a.Ref())
+				if !a.CanDelete() {
+					return fmt.Errorf("cannot remove auto-scanned agent %q while its config path exists; use `agent hide %s` instead", a.Ref(), a.Ref())
 				}
 				refName := a.Ref()
 				id := a.ID
@@ -553,7 +553,7 @@ func agentModelsCmd() *cobra.Command {
 		Short: "List or update models assigned to an agent",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			return withData(func(s *store.Store, d *store.Data) error {
+			return withUnlockedData(func(s *store.Store, d *store.Data) error {
 				a := d.FindAgent(args[0])
 				if a == nil {
 					return fmt.Errorf("agent %q not found", args[0])
@@ -615,7 +615,7 @@ func agentUseCmd() *cobra.Command {
 		Short: "Set the default model for an agent",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(_ *cobra.Command, args []string) error {
-			return withData(func(s *store.Store, d *store.Data) error {
+			return withUnlockedData(func(s *store.Store, d *store.Data) error {
 				a := d.FindAgent(args[0])
 				if a == nil {
 					return fmt.Errorf("agent %q not found", args[0])
@@ -656,7 +656,7 @@ func agentApplyCmd() *cobra.Command {
 			if applyAll && len(args) > 0 {
 				return errors.New("cannot specify both <agent> and --all")
 			}
-			s, d, err := readData()
+			s, d, err := readUnlockedData()
 			if err != nil {
 				return err
 			}

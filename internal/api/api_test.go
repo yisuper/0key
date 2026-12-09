@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -177,3 +179,181 @@ func TestSanitizeImportName(t *testing.T) {
 		}
 	}
 }
+
+func TestDeleteAgentWithMissingOrEmptyConfigPath(t *testing.T) {
+	st := &store.Store{Dir: t.TempDir()}
+	existingFile := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(existingFile, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missingFile := filepath.Join(t.TempDir(), "nonexistent.json")
+
+	d, err := st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	aExisting, err := d.AddAgent("claude-existing", store.AgentClaudeCode, existingFile, "", store.AgentSourceScanned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aMissing, err := d.AddAgent("claude-missing", store.AgentClaudeCode, missingFile, "", store.AgentSourceScanned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aEmpty, err := d.AddAgent("claude-empty", store.AgentClaudeCode, "", "", store.AgentSourceScanned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Save(d); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := New(Options{Store: st, AllowKeyAccess: true})
+
+	// Scanned agent with existing config path cannot be deleted.
+	req := httptest.NewRequest(http.MethodDelete, "/0key/api/agents/"+aExisting.ID, nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for existing scanned agent, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Scanned agent with missing config path CAN be deleted.
+	req = httptest.NewRequest(http.MethodDelete, "/0key/api/agents/"+aMissing.ID, nil)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for missing-path scanned agent, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Scanned agent with empty config path CAN be deleted.
+	req = httptest.NewRequest(http.MethodDelete, "/0key/api/agents/"+aEmpty.ID, nil)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for empty-path scanned agent, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestFetchImageAndFaviconDataURL(t *testing.T) {
+	svg := `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"></svg>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.Header.Get("User-Agent"), "Mozilla/5.0") {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(`<html><head><link rel="icon" href="assets/logo.svg"></head></html>`))
+		case "/assets/logo.svg":
+			w.Header().Set("Content-Type", "image/svg+xml")
+			_, _ = w.Write([]byte(svg))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	// Relative link href resolved against origin even when rawURL has a sub-path (/v1).
+	got := fetchFaviconDataURL(context.Background(), srv.URL+"/v1")
+	if !strings.HasPrefix(got, "data:image/svg+xml;base64,") {
+		t.Fatalf("expected svg data URL, got %q", got)
+	}
+
+	// Direct data:image/ URL passthrough.
+	inline := "data:image/png;base64,iVBORw0KGgo="
+	if gotInline := fetchImageDataURL(context.Background(), inline); gotInline != inline {
+		t.Fatalf("expected inline data URL passthrough, got %q", gotInline)
+	}
+}
+
+type fakeDesktopHost struct {
+	HeadlessHost
+	savePath string
+}
+
+func (fakeDesktopHost) IsDesktop() bool { return true }
+func (f fakeDesktopHost) SaveFileDialog(string) (string, error) {
+	return f.savePath, nil
+}
+
+func TestExportAppBackupToFile(t *testing.T) {
+	st := &store.Store{Dir: t.TempDir()}
+	outPath := filepath.Join(t.TempDir(), "exported.json")
+
+	// Saved case.
+	srv := New(Options{Store: st, Host: fakeDesktopHost{savePath: outPath}, AllowKeyAccess: true})
+	req := httptest.NewRequest(http.MethodPost, "/0key/api/backups/app/export-file?include_keys=1", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Cancelled bool   `json:"cancelled"`
+		Path      string `json:"path"`
+		Filename  string `json:"filename"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Cancelled || resp.Path != outPath || resp.Filename != "exported.json" {
+		t.Fatalf("unexpected response: %+v", resp)
+	}
+	raw, err := os.ReadFile(outPath)
+	if err != nil || !strings.Contains(string(raw), `"format_version"`) {
+		t.Fatalf("expected exported backup JSON at %s, err=%v", outPath, err)
+	}
+
+	// Cancelled case.
+	srvCancel := New(Options{Store: st, Host: fakeDesktopHost{savePath: ""}, AllowKeyAccess: true})
+	req = httptest.NewRequest(http.MethodPost, "/0key/api/backups/app/export-file", nil)
+	rec = httptest.NewRecorder()
+	srvCancel.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"cancelled":true`) {
+		t.Fatalf("expected cancelled response, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestVaultAPIEndpoints(t *testing.T) {
+	st := &store.Store{Dir: t.TempDir()}
+	srv := New(Options{Store: st, AllowKeyAccess: true})
+	h := srv.Handler()
+
+	// Setup vault
+	req := httptest.NewRequest(http.MethodPost, "/0key/api/vault/setup", strings.NewReader(`{"password":"master-pass-123"}`))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"unlocked":true`) {
+		t.Fatalf("vault setup failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Lock vault
+	req = httptest.NewRequest(http.MethodPost, "/0key/api/vault/lock", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"unlocked":false`) {
+		t.Fatalf("vault lock failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Wrong password -> 401
+	req = httptest.NewRequest(http.MethodPost, "/0key/api/vault/unlock", strings.NewReader(`{"password":"wrong-password"}`))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for wrong password, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Correct password -> 200 unlocked
+	req = httptest.NewRequest(http.MethodPost, "/0key/api/vault/unlock", strings.NewReader(`{"password":"master-pass-123"}`))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"unlocked":true`) {
+		t.Fatalf("vault unlock failed: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+
+
+

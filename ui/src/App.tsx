@@ -36,7 +36,7 @@ import {
   type StatusResponse,
 } from './api'
 
-type NavTab = 'agents' | 'providers' | 'activity' | 'backup' | 'gateway' | 'settings'
+type NavTab = 'agents' | 'providers' | 'activity' | 'backup' | 'gateway' | 'settings' | 'about'
 
 const AGENT_TYPES = ['claude-code', 'codex', 'opencode', 'pi', 'dsh', 'other']
 const ALL_PROTOCOLS = ['anthropic', 'responses', 'chat']
@@ -670,6 +670,8 @@ export default function App() {
 
   const homeDirRef = useRef<string | undefined>(undefined)
   homeDirRef.current = status?.home_dir
+  const isDesktopRef = useRef(false)
+  isDesktopRef.current = Boolean(status?.capabilities?.is_desktop)
 
   const notify = useCallback((text: string, backupId?: string) => {
     setToast({ text: shortenHome(text, homeDirRef.current), backupId })
@@ -677,7 +679,11 @@ export default function App() {
 
   const handleErr = useCallback((err: unknown) => {
     if (err instanceof APIError) {
-      if (err.status === 401) {
+      if (
+        !isDesktopRef.current &&
+        err.status === 401 &&
+        (err.code === 'auth_required' || (!err.code && err.message === 'authentication required'))
+      ) {
         setNeedsAuth(true)
         return
       }
@@ -848,14 +854,16 @@ export default function App() {
   useEffect(() => {
     if (!status?.capabilities.is_desktop) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.altKey || e.metaKey) && e.key.toLowerCase() === 'q') {
+      if ((e.altKey || e.metaKey) && (e.key.toLowerCase() === 'q' || e.code === 'KeyQ')) {
+        e.preventDefault()
         if (
           status.capabilities.owns_gateway &&
           !status.settings.gateway_disabled &&
           agents.some((a) => a.managed && !a.hidden)
         ) {
-          e.preventDefault()
           setQuitStep(1)
+        } else {
+          api.quitApp(false).catch(() => {})
         }
       }
     }
@@ -881,6 +889,77 @@ export default function App() {
     }
   }
 
+  const quitModals = (
+    <>
+      {quitStep === 1 && (
+        <div className="modal-backdrop" onClick={() => setQuitStep(0)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>{t('quit.title')}</h2>
+            <p style={{ margin: 0 }}>
+              {t('quit.body')}
+            </p>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn danger"
+                onClick={() => setQuitStep(2)}
+              >
+                {t('quit.quit0key')}
+              </button>
+              <div style={{ flex: 1 }} />
+              <button
+                type="button"
+                className="btn primary"
+                onClick={async () => {
+                  setQuitStep(0)
+                  try { await api.hideApp() } catch {}
+                }}
+              >
+                {t('quit.hideToTray')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {quitStep === 2 && (
+        <div className="modal-backdrop" onClick={() => !quitting && setQuitStep(0)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>{t('quit.restoreConfigs')}</h2>
+            <p style={{ margin: 0 }}>
+              {t('quit.restoreDesc')}
+            </p>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn"
+                disabled={quitting}
+                onClick={async () => {
+                  setQuitting(true)
+                  try { await api.quitApp(false) } catch (err) { setQuitting(false); handleErr(err) }
+                }}
+              >
+                {t('quit.quit0key')}
+              </button>
+              <div style={{ flex: 1 }} />
+              <button
+                type="button"
+                className="btn primary"
+                disabled={quitting}
+                onClick={async () => {
+                  setQuitting(true)
+                  try { await api.quitApp(true) } catch (err) { setQuitting(false); handleErr(err) }
+                }}
+              >
+                {quitting ? t('quit.quitting') : `${t('common.restore')} & ${t('quit.quit0key')}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+
   if (needsAuth) {
     return (
       <I18nProvider language={language}>
@@ -903,12 +982,26 @@ export default function App() {
             <button className="btn primary" type="submit">{t('auth.unlock')}</button>
           </form>
         </div>
+        {quitModals}
       </I18nProvider>
     )
   }
 
   const showGateway = status?.settings.show_gateway_page ?? false
   const allowKeys = status?.capabilities.allow_key_access ?? false
+  const vault = status?.vault
+
+  if (allowKeys && vault && (vault.needs_setup || !vault.unlocked)) {
+    return (
+      <I18nProvider language={language}>
+        <VaultGate
+          needsSetup={vault.needs_setup}
+          onUnlocked={loadAll}
+        />
+        {quitModals}
+      </I18nProvider>
+    )
+  }
 
   const undoBackup = async (id: string) => {
     try {
@@ -995,6 +1088,9 @@ export default function App() {
         </button>
         <button className={`nav-item ${tab === 'settings' ? 'active' : ''}`} onClick={() => switchTab('settings')}>
           {t('nav.settings')}
+        </button>
+        <button className={`nav-item ${tab === 'about' ? 'active' : ''}`} onClick={() => switchTab('about')}>
+          {t('nav.about')}
         </button>
         <div className="status-pill">
           <span className={`dot ${status?.gateway.running ? 'ok' : 'err'}`} />
@@ -1104,6 +1200,8 @@ export default function App() {
           <BackupPage
             agents={agents}
             homeDir={status?.home_dir}
+            isDesktop={Boolean(status?.capabilities?.is_desktop)}
+            vaultInitialized={Boolean(status?.vault?.initialized)}
             onRefreshAll={loadAll}
             onNotify={notify}
             onError={handleErr}
@@ -1129,6 +1227,9 @@ export default function App() {
             onNotify={notify}
             onError={handleErr}
           />
+        )}
+        {tab === 'about' && (
+          <AboutPage status={status} onNotify={notify} />
         )}
         </div>
       </main>
@@ -1218,72 +1319,7 @@ export default function App() {
         </div>
       )}
 
-      {quitStep === 1 && (
-        <div className="modal-backdrop" onClick={() => setQuitStep(0)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>{t('quit.title')}</h2>
-            <p style={{ margin: 0 }}>
-              {t('quit.body')}
-            </p>
-            <div className="modal-footer">
-              <button
-                type="button"
-                className="btn danger"
-                onClick={() => setQuitStep(2)}
-              >
-                {t('quit.quit0key')}
-              </button>
-              <div style={{ flex: 1 }} />
-              <button
-                type="button"
-                className="btn primary"
-                onClick={async () => {
-                  setQuitStep(0)
-                  try { await api.hideApp() } catch {}
-                }}
-              >
-                {t('quit.hideToTray')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {quitStep === 2 && (
-        <div className="modal-backdrop" onClick={() => !quitting && setQuitStep(0)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>{t('quit.restoreConfigs')}</h2>
-            <p style={{ margin: 0 }}>
-              {t('quit.restoreDesc')}
-            </p>
-            <div className="modal-footer">
-              <button
-                type="button"
-                className="btn"
-                disabled={quitting}
-                onClick={async () => {
-                  setQuitting(true)
-                  try { await api.quitApp(false) } catch (err) { setQuitting(false); handleErr(err) }
-                }}
-              >
-                {t('quit.quit0key')}
-              </button>
-              <div style={{ flex: 1 }} />
-              <button
-                type="button"
-                className="btn primary"
-                disabled={quitting}
-                onClick={async () => {
-                  setQuitting(true)
-                  try { await api.quitApp(true) } catch (err) { setQuitting(false); handleErr(err) }
-                }}
-              >
-                {quitting ? t('quit.quitting') : `${t('common.restore')} & ${t('quit.quit0key')}`}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {quitModals}
 
       {historyModalAgent && (
         <AgentHistoryModal
@@ -1519,7 +1555,7 @@ function AgentsPage({
         onClick: () => toggleHidden(a),
       },
     ]
-    if (a.source === 'manual') {
+    if (a.can_delete ?? a.source === 'manual') {
       items.push({
         label: t('agents.deleteAgent'),
         onClick: async () => {
@@ -1702,7 +1738,22 @@ function AgentsPage({
                       <div className="row-title">{formatAgentDisplayName(a)}</div>
                     </div>
                   </div>
-                  <button className="btn" onClick={() => toggleHidden(a)}>{t('common.restore')}</button>
+                  <div className="row-actions">
+                    {(a.can_delete ?? a.source === 'manual') && (
+                      <button
+                        className="btn ghost"
+                        onClick={async () => {
+                          try {
+                            await api.deleteAgent(a.id)
+                            onRefresh()
+                          } catch (err) { onError(err) }
+                        }}
+                      >
+                        {t('common.delete')}
+                      </button>
+                    )}
+                    <button className="btn" onClick={() => toggleHidden(a)}>{t('common.restore')}</button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -3903,6 +3954,77 @@ function SettingsPage({
   const [proxyImportNote, setProxyImportNote] = useState('')
   const [proxySaving, setProxySaving] = useState(false)
   const [syncingCatalog, setSyncingCatalog] = useState(false)
+  const [vaultModalOpen, setVaultModalOpen] = useState(false)
+  const [vaultCurPw, setVaultCurPw] = useState('')
+  const [vaultNewPw, setVaultNewPw] = useState('')
+  const [vaultConfirmPw, setVaultConfirmPw] = useState('')
+  const [vaultErr, setVaultErr] = useState('')
+  const [vaultSaving, setVaultSaving] = useState(false)
+  const [kdfTarget, setKdfTarget] = useState<'argon2id' | 'pbkdf2-sha256' | null>(null)
+  const [kdfPw, setKdfPw] = useState('')
+  const [kdfErr, setKdfErr] = useState('')
+  const [kdfSaving, setKdfSaving] = useState(false)
+
+  const submitChangeVaultPassword = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setVaultErr('')
+    if (vaultNewPw.length < 6) {
+      setVaultErr(t('vault.errTooShort'))
+      return
+    }
+    if (vaultNewPw !== vaultConfirmPw) {
+      setVaultErr(t('vault.errMismatch'))
+      return
+    }
+    setVaultSaving(true)
+    try {
+      await api.vaultChangePassword(vaultCurPw, vaultNewPw)
+      setVaultModalOpen(false)
+      setVaultCurPw('')
+      setVaultNewPw('')
+      setVaultConfirmPw('')
+      onNotify(t('vault.changed'))
+      onRefresh()
+    } catch (err) {
+      setVaultErr(err instanceof APIError ? err.message : String(err))
+    } finally {
+      setVaultSaving(false)
+    }
+  }
+
+  const lockVaultNow = async () => {
+    try {
+      await api.vaultLock()
+      onRefresh()
+    } catch (err) {
+      onError(err)
+    }
+  }
+
+  const currentVaultKDF: 'argon2id' | 'pbkdf2-sha256' =
+    status.vault?.kdf === 'pbkdf2-sha256' ? 'pbkdf2-sha256' : 'argon2id'
+
+  const submitChangeKDF = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!kdfTarget) return
+    setKdfErr('')
+    if (!kdfPw) {
+      setKdfErr(t('vault.kdfPasswordRequired'))
+      return
+    }
+    setKdfSaving(true)
+    try {
+      await api.vaultChangeKDF(kdfPw, kdfTarget)
+      setKdfTarget(null)
+      setKdfPw('')
+      onRefresh()
+      onNotify(t('vault.kdfChanged', { kdf: kdfTarget === 'argon2id' ? 'Argon2id' : 'PBKDF2-SHA256' }))
+    } catch (err) {
+      setKdfErr(err instanceof APIError ? err.message : String(err))
+    } finally {
+      setKdfSaving(false)
+    }
+  }
 
   const openProxyModal = () => {
     setProxyUrl(status.settings.proxy_url || '')
@@ -4019,6 +4141,61 @@ function SettingsPage({
             ))}
           </select>
         </div>
+
+        {status.capabilities.allow_key_access && status.vault?.initialized && (
+          <>
+            <div className="row">
+              <div className="row-main">
+                <div className="row-title">{t('vault.settingsTitle')}</div>
+                <div className="row-sub">
+                  {t('vault.settingsSub', {
+                    kdf: currentVaultKDF === 'argon2id' ? 'Argon2id' : 'PBKDF2-SHA256',
+                  })}
+                </div>
+              </div>
+              <div className="row-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setVaultCurPw('')
+                    setVaultNewPw('')
+                    setVaultConfirmPw('')
+                    setVaultErr('')
+                    setVaultModalOpen(true)
+                  }}
+                >
+                  {t('vault.changeBtn')}
+                </button>
+                <button type="button" className="btn ghost" onClick={lockVaultNow}>
+                  {t('vault.lockNow')}
+                </button>
+              </div>
+            </div>
+
+            <div className="row">
+              <div className="row-main">
+                <div className="row-title">{t('vault.kdfTitle')}</div>
+                <div className="row-sub">{t('vault.kdfSub')}</div>
+              </div>
+              <select
+                className="select"
+                style={{ width: 230 }}
+                value={currentVaultKDF}
+                onChange={(e) => {
+                  const next = e.target.value as 'argon2id' | 'pbkdf2-sha256'
+                  if (next === currentVaultKDF) return
+                  setKdfPw('')
+                  setKdfErr('')
+                  setKdfTarget(next)
+                }}
+              >
+                <option value="argon2id">{t('vault.kdfArgon2id')}</option>
+                <option value="pbkdf2-sha256">{t('vault.kdfPBKDF2')}</option>
+              </select>
+            </div>
+          </>
+        )}
 
         <div className="row">
           <div className="row-main">
@@ -4224,6 +4401,92 @@ function SettingsPage({
           </form>
         </div>
       )}
+
+      {vaultModalOpen && (
+        <div className="modal-backdrop" onClick={() => !vaultSaving && setVaultModalOpen(false)}>
+          <form className="modal" onSubmit={submitChangeVaultPassword} onClick={(e) => e.stopPropagation()}>
+            <h2 style={{ margin: 0 }}>{t('vault.changeTitle')}</h2>
+            <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>{t('vault.changeSub')}</p>
+            <div className="field-group">
+              <div className="field-label"><span>{t('vault.currentPassword')}</span></div>
+              <input
+                {...NO_AUTO_CAP}
+                className="input"
+                type="password"
+                value={vaultCurPw}
+                onChange={(e) => setVaultCurPw(e.target.value)}
+                required
+                autoFocus
+              />
+            </div>
+            <div className="field-group">
+              <div className="field-label"><span>{t('vault.newPassword')}</span></div>
+              <input
+                {...NO_AUTO_CAP}
+                className="input"
+                type="password"
+                value={vaultNewPw}
+                onChange={(e) => setVaultNewPw(e.target.value)}
+                required
+              />
+            </div>
+            <div className="field-group">
+              <div className="field-label"><span>{t('vault.confirmPassword')}</span></div>
+              <input
+                {...NO_AUTO_CAP}
+                className="input"
+                type="password"
+                value={vaultConfirmPw}
+                onChange={(e) => setVaultConfirmPw(e.target.value)}
+                required
+              />
+            </div>
+            {vaultErr && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{vaultErr}</div>}
+            <div className="modal-footer">
+              <button type="button" className="btn" disabled={vaultSaving} onClick={() => setVaultModalOpen(false)}>
+                {t('common.cancel')}
+              </button>
+              <button type="submit" className="btn primary" disabled={vaultSaving}>
+                {vaultSaving ? t('common.saving') : t('common.save')}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {kdfTarget && (
+        <div className="modal-backdrop" onClick={() => !kdfSaving && setKdfTarget(null)}>
+          <form className="modal" onSubmit={submitChangeKDF} onClick={(e) => e.stopPropagation()}>
+            <h2 style={{ margin: 0 }}>{t('vault.kdfModalTitle')}</h2>
+            <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>
+              {t('vault.kdfModalSub', {
+                kdf: kdfTarget === 'argon2id' ? 'Argon2id (64 MiB)' : 'PBKDF2-SHA256 (600,000)',
+              })}
+            </p>
+            <div className="field-group">
+              <div className="field-label"><span>{t('vault.currentPassword')}</span></div>
+              <input
+                {...NO_AUTO_CAP}
+                className="input"
+                type="password"
+                value={kdfPw}
+                onChange={(e) => setKdfPw(e.target.value)}
+                required
+                autoFocus
+              />
+            </div>
+            {kdfErr && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{kdfErr}</div>}
+            <div className="modal-footer">
+              <button type="button" className="btn" disabled={kdfSaving} onClick={() => setKdfTarget(null)}>
+                {t('common.cancel')}
+              </button>
+              <button type="submit" className="btn primary" disabled={kdfSaving}>
+                {kdfSaving ? t('common.saving') : t('common.save')}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   )
 }
@@ -4231,12 +4494,16 @@ function SettingsPage({
 function BackupPage({
   agents,
   homeDir,
+  isDesktop,
+  vaultInitialized,
   onRefreshAll,
   onNotify,
   onError,
 }: {
   agents: AgentItem[]
   homeDir?: string
+  isDesktop?: boolean
+  vaultInitialized?: boolean
   onRefreshAll: () => void
   onNotify: (msg: string) => void
   onError: (e: unknown) => void
@@ -4248,15 +4515,23 @@ function BackupPage({
   const [showBrowse, setShowBrowse] = useState(false)
   const [restoreScope, setRestoreScope] = useState<RestoreScope>('all')
   const [mapHomeDir, setMapHomeDir] = useState(false)
+  const [importPassword, setImportPassword] = useState('')
+  const [exportModalOpen, setExportModalOpen] = useState(false)
+  const [exportEncrypt, setExportEncrypt] = useState(true)
+  const [exportMasterPw, setExportMasterPw] = useState('')
+  const [exportPw, setExportPw] = useState('')
+  const [exportPwConfirm, setExportPwConfirm] = useState('')
+  const [exportErr, setExportErr] = useState('')
   const [confirmAction, setConfirmAction] = useState<{
     title: string
     message: string
     confirmLabel: string
     danger?: boolean
     showScope?: boolean
+    encrypted?: boolean
     sourceOS?: string
     sourceHomeDir?: string
-    run: (scope: RestoreScope, mapHome: boolean) => Promise<void>
+    run: (scope: RestoreScope, mapHome: boolean, decryptPassword: string) => Promise<void>
   } | null>(null)
   const importRef = useRef<HTMLInputElement | null>(null)
 
@@ -4285,10 +4560,51 @@ function BackupPage({
     }
   }
 
-  const doExport = async () => {
+  const doExport = () => {
+    setExportEncrypt(true)
+    setExportMasterPw('')
+    setExportPw('')
+    setExportPwConfirm('')
+    setExportErr('')
+    setExportModalOpen(true)
+  }
+
+  const submitExportModal = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setExportErr('')
+    if (exportEncrypt) {
+      if (exportPw.length < 6) {
+        setExportErr(t('vault.errTooShort'))
+        return
+      }
+      if (exportPw !== exportPwConfirm) {
+        setExportErr(t('vault.errMismatch'))
+        return
+      }
+    }
+    const needMasterVerify = Boolean(vaultInitialized && (exportEncrypt || includeKeys))
+    if (needMasterVerify && !exportMasterPw) {
+      setExportErr(t('backup.exportMasterRequired'))
+      return
+    }
     setBusy(true)
     try {
-      const { filename, text } = await api.exportAppBackup(includeKeys)
+      const payload = {
+        include_keys: includeKeys,
+        encrypt: exportEncrypt,
+        master_password: exportMasterPw,
+        export_password: exportEncrypt ? exportPw : undefined,
+      }
+      if (isDesktop) {
+        const res = await api.exportAppBackupToFile(payload)
+        setExportModalOpen(false)
+        if (!res.cancelled) {
+          onNotify(t('backup.exported', { filename: res.path || res.filename || '0key-backup.json' }))
+        }
+        return
+      }
+      const { filename, text } = await api.exportAppBackup(payload)
+      setExportModalOpen(false)
       const blob = new Blob([text], { type: 'application/json;charset=utf-8' })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -4299,8 +4615,8 @@ function BackupPage({
       a.remove()
       URL.revokeObjectURL(url)
       onNotify(t('backup.exported', { filename }))
-    } catch (e) {
-      onError(e)
+    } catch (err) {
+      setExportErr(err instanceof APIError ? err.message : String(err))
     } finally {
       setBusy(false)
     }
@@ -4310,11 +4626,13 @@ function BackupPage({
     let text = ''
     let sourceOS: string | undefined
     let sourceHomeDir: string | undefined
+    let encrypted = false
     try {
       text = await file.text()
-      const parsed = JSON.parse(text) as { os?: unknown; home_dir?: unknown }
+      const parsed = JSON.parse(text) as { os?: unknown; home_dir?: unknown; encrypted?: unknown }
       if (typeof parsed?.os === 'string' && parsed.os.trim()) sourceOS = parsed.os.trim()
       if (typeof parsed?.home_dir === 'string' && parsed.home_dir.trim()) sourceHomeDir = parsed.home_dir.trim()
+      if (parsed?.encrypted === true) encrypted = true
     } catch {
       // Let the backend validate and return a clear error if invalid JSON.
     }
@@ -4322,18 +4640,24 @@ function BackupPage({
     const crossOS = Boolean(sourceOS && currentOS && sourceOS !== currentOS)
     setRestoreScope('all')
     setMapHomeDir(crossOS)
+    setImportPassword('')
     setConfirmAction({
       title: t('backup.importTitle'),
       message: t('backup.importConfirm', { name: file.name }),
       confirmLabel: t('common.restore'),
       showScope: true,
+      encrypted,
       sourceOS,
       sourceHomeDir,
-      run: async (scope, mapHome) => {
+      run: async (scope, mapHome, decryptPassword) => {
         setBusy(true)
         try {
           const payload = text || (await file.text())
-          const res = await api.importAppBackup(payload, { scope, map_home_dir: mapHome })
+          const res = await api.importAppBackup(payload, {
+            scope,
+            map_home_dir: mapHome,
+            decrypt_password: decryptPassword || undefined,
+          })
           if (scope === 'providers') {
             onNotify(t('backup.importedProviders', { providers: res.providers }))
           } else if (scope === 'agents') {
@@ -4694,6 +5018,20 @@ function BackupPage({
                   </label>
                 </div>
               )}
+            {confirmAction.encrypted && (
+              <div className="field-group" style={{ marginTop: 4 }}>
+                <div className="field-label"><span>{t('backup.decryptPasswordLabel')}</span></div>
+                <input
+                  {...NO_AUTO_CAP}
+                  className="input"
+                  type="password"
+                  placeholder={t('backup.decryptPasswordPlaceholder')}
+                  value={importPassword}
+                  onChange={(e) => setImportPassword(e.target.value)}
+                  autoFocus
+                />
+              </div>
+            )}
             <div className="modal-footer">
               <button type="button" className="btn" disabled={busy} onClick={() => setConfirmAction(null)}>
                 {t('common.cancel')}
@@ -4701,10 +5039,11 @@ function BackupPage({
               <button
                 type="button"
                 className={`btn ${confirmAction.danger ? 'danger' : 'primary'}`}
-                disabled={busy}
+                disabled={busy || (Boolean(confirmAction.encrypted) && !importPassword)}
                 onClick={async () => {
                   const fn = confirmAction.run
                   const selectedScope = restoreScope
+                  const pw = importPassword
                   const shouldMapHome =
                     selectedScope !== 'providers' &&
                     Boolean(
@@ -4714,13 +5053,81 @@ function BackupPage({
                         mapHomeDir,
                     )
                   setConfirmAction(null)
-                  await fn(selectedScope, shouldMapHome)
+                  await fn(selectedScope, shouldMapHome, pw)
                 }}
               >
                 {confirmAction.confirmLabel}
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {exportModalOpen && (
+        <div className="modal-backdrop" onClick={() => !busy && setExportModalOpen(false)}>
+          <form className="modal" onSubmit={submitExportModal} onClick={(e) => e.stopPropagation()}>
+            <h2 style={{ margin: 0 }}>{t('backup.exportModalTitle')}</h2>
+            <p className="row-sub" style={{ margin: 0, whiteSpace: 'normal' }}>{t('backup.exportModalDesc')}</p>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={exportEncrypt}
+                onChange={(e) => setExportEncrypt(e.target.checked)}
+              />
+              <span>{t('backup.exportEncryptLabel')}</span>
+            </label>
+            {vaultInitialized && (exportEncrypt || includeKeys) && (
+              <div className="field-group">
+                <div className="field-label"><span>{t('vault.currentPassword')}</span></div>
+                <input
+                  {...NO_AUTO_CAP}
+                  className="input"
+                  type="password"
+                  placeholder={t('backup.exportMasterPlaceholder')}
+                  value={exportMasterPw}
+                  onChange={(e) => setExportMasterPw(e.target.value)}
+                  required
+                  autoFocus
+                />
+              </div>
+            )}
+            {exportEncrypt && (
+              <>
+                <div className="field-group">
+                  <div className="field-label"><span>{t('backup.exportPasswordLabel')}</span></div>
+                  <input
+                    {...NO_AUTO_CAP}
+                    className="input"
+                    type="password"
+                    placeholder={t('backup.exportPasswordPlaceholder')}
+                    value={exportPw}
+                    onChange={(e) => setExportPw(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field-group">
+                  <div className="field-label"><span>{t('backup.exportPasswordConfirm')}</span></div>
+                  <input
+                    {...NO_AUTO_CAP}
+                    className="input"
+                    type="password"
+                    value={exportPwConfirm}
+                    onChange={(e) => setExportPwConfirm(e.target.value)}
+                    required
+                  />
+                </div>
+              </>
+            )}
+            {exportErr && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{exportErr}</div>}
+            <div className="modal-footer">
+              <button type="button" className="btn" disabled={busy} onClick={() => setExportModalOpen(false)}>
+                {t('common.cancel')}
+              </button>
+              <button type="submit" className="btn primary" disabled={busy}>
+                {busy ? t('common.saving') : t('common.export')}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
@@ -5142,6 +5549,183 @@ function ExtensionPairModal({
             {busy ? t('ext.pairing') : t('ext.pairSubmit')}
           </button>
         </div>
+      </form>
+    </div>
+  )
+}
+
+function AboutPage({
+  status,
+  onNotify,
+}: {
+  status: StatusResponse | null
+  onNotify: (msg: string) => void
+}) {
+  const { t } = useI18n()
+  const version = status?.app?.version || 'dev'
+  const platform = status?.app ? `${status.app.os} / ${status.app.arch}` : '—'
+  const configDir = status?.app?.config_dir || '—'
+  const backupDir = status?.app?.backup_dir || '—'
+
+  const copyText = (val: string) => {
+    if (!val || val === '—') return
+    navigator.clipboard?.writeText(val).then(() => onNotify(t('common.copied'))).catch(() => {})
+  }
+
+  return (
+    <div>
+      <div className="header">
+        <h1>{t('about.title')}</h1>
+      </div>
+
+      <div className="section">
+        <div className="row-list">
+          <div className="row" style={{ padding: '18px 16px' }}>
+            <div className="row-main" style={{ gap: 6 }}>
+              <BrandLogo iconSize={34} fontSize={22} />
+              <div className="row-sub" style={{ whiteSpace: 'normal', marginTop: 4 }}>
+                {t('about.tagline')}
+              </div>
+            </div>
+            <span className="badge ok mono">{version}</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="section">
+        <div className="section-title">{t('about.systemInfo')}</div>
+        <div className="row-list">
+          <div className="row">
+            <div className="row-main">
+              <div className="row-title">{t('about.version')}</div>
+            </div>
+            <span className="row-sub mono">{version}</span>
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-title">{t('about.platform')}</div>
+            </div>
+            <span className="row-sub mono">{platform}</span>
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-title">{t('about.configDir')}</div>
+              <div className="row-sub mono">{configDir}</div>
+            </div>
+            {configDir !== '—' && (
+              <button className="btn ghost" onClick={() => copyText(configDir)}>{t('common.copy')}</button>
+            )}
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-title">{t('about.backupDir')}</div>
+              <div className="row-sub mono">{backupDir}</div>
+            </div>
+            {backupDir !== '—' && (
+              <button className="btn ghost" onClick={() => copyText(backupDir)}>{t('common.copy')}</button>
+            )}
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-title">{t('about.supportedAgents')}</div>
+              <div className="row-sub">Claude Code · Codex · OpenCode · pi · dsh</div>
+            </div>
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-title">{t('about.repository')}</div>
+              <div className="row-sub mono">https://github.com/yisuper/0key</div>
+            </div>
+            <button className="btn ghost" onClick={() => copyText('https://github.com/yisuper/0key')}>
+              {t('common.copy')}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function VaultGate({
+  needsSetup,
+  onUnlocked,
+}: {
+  needsSetup: boolean
+  onUnlocked: () => void
+}) {
+  const { t } = useI18n()
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setErr('')
+    if (needsSetup) {
+      if (password.length < 6) {
+        setErr(t('vault.errTooShort'))
+        return
+      }
+      if (password !== confirm) {
+        setErr(t('vault.errMismatch'))
+        return
+      }
+    }
+    setBusy(true)
+    try {
+      if (needsSetup) {
+        await api.vaultSetup(password)
+      } else {
+        await api.vaultUnlock(password)
+      }
+      setPassword('')
+      setConfirm('')
+      onUnlocked()
+    } catch (error) {
+      setErr(error instanceof APIError ? error.message : String(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="auth-screen">
+      <form className="auth-box" onSubmit={handleSubmit}>
+        <h2 style={{ margin: 0 }}><BrandLogo iconSize={24} fontSize={18} /></h2>
+        <div style={{ fontWeight: 600, fontSize: 15 }}>
+          {needsSetup ? t('vault.setupTitle') : t('vault.unlockTitle')}
+        </div>
+        <p className="row-sub" style={{ whiteSpace: 'normal', margin: 0 }}>
+          {needsSetup ? t('vault.setupDesc') : t('vault.unlockDesc')}
+        </p>
+        <input
+          {...NO_AUTO_CAP}
+          className="input"
+          type="password"
+          placeholder={t('vault.passwordPlaceholder')}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+          autoFocus
+        />
+        {needsSetup && (
+          <input
+            {...NO_AUTO_CAP}
+            className="input"
+            type="password"
+            placeholder={t('vault.confirmPlaceholder')}
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            required
+          />
+        )}
+        {err && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{err}</div>}
+        <button className="btn primary" type="submit" disabled={busy}>
+          {busy
+            ? (needsSetup ? t('vault.settingUp') : t('vault.unlocking'))
+            : (needsSetup ? t('vault.setupSubmit') : t('vault.unlockSubmit'))}
+        </button>
       </form>
     </div>
   )

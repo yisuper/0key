@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -79,15 +80,21 @@ func paddedTrayIcon(src []byte, marginRatio float64) []byte {
 }
 
 type desktopHost struct {
-	app            *application.App
-	store          *store.Store
-	api            *api.Server
-	ownsGateway    bool
-	allowQuit      *atomic.Bool
-	closingForLite *atomic.Bool
+	app         *application.App
+	store       *store.Store
+	api         *api.Server
+	ownsGateway bool
+	allowQuit   *atomic.Bool
 
-	winMu     sync.Mutex
-	win       *application.WebviewWindow
+	// winOpMu serializes window creation, focus, and Lite-mode teardown so
+	// concurrent tray clicks / menu clicks can never spawn duplicate windows.
+	winOpMu sync.Mutex
+
+	winMu         sync.Mutex
+	win           *application.WebviewWindow
+	winAllowClose *atomic.Bool
+
+	idleMu    sync.Mutex
 	idleTimer *time.Timer
 
 	trayMu sync.Mutex
@@ -97,6 +104,29 @@ type desktopHost struct {
 func (h *desktopHost) IsDesktop() bool       { return true }
 func (h *desktopHost) Notify(string, string) {}
 func (h *desktopHost) OnStateChanged()       { h.refreshTrayMenu() }
+
+func (h *desktopHost) SaveFileDialog(defaultFilename string) (string, error) {
+	if h.app == nil {
+		return "", fmt.Errorf("desktop app not initialized")
+	}
+	dlg := h.app.Dialog.SaveFile().
+		SetFilename(defaultFilename).
+		AddFilter("JSON Files", "*.json").
+		CanCreateDirectories(true)
+	if home, err := os.UserHomeDir(); err == nil {
+		downloads := filepath.Join(home, "Downloads")
+		if fi, err := os.Stat(downloads); err == nil && fi.IsDir() {
+			dlg.SetDirectory(downloads)
+		}
+	}
+	h.winMu.Lock()
+	w := h.win
+	h.winMu.Unlock()
+	if w != nil {
+		dlg.AttachToWindow(w)
+	}
+	return dlg.PromptForSingleSelection()
+}
 
 func (h *desktopHost) refreshTrayMenu() {
 	h.trayMu.Lock()
@@ -108,27 +138,52 @@ func (h *desktopHost) refreshTrayMenu() {
 	tray.SetMenu(buildTrayMenu(h.app, h, h.store))
 }
 
-func (h *desktopHost) openOrFocusWindow() *application.WebviewWindow {
-	h.winMu.Lock()
+func (h *desktopHost) stopIdleTimer() {
+	h.idleMu.Lock()
 	if h.idleTimer != nil {
 		h.idleTimer.Stop()
 		h.idleTimer = nil
 	}
+	h.idleMu.Unlock()
+}
+
+func (h *desktopHost) openOrFocusWindow() *application.WebviewWindow {
+	h.winOpMu.Lock()
+	defer h.winOpMu.Unlock()
+
+	h.stopIdleTimer()
+
+	h.winMu.Lock()
 	w := h.win
 	h.winMu.Unlock()
 
+	created := false
 	if w == nil && h.app != nil {
-		w = h.createWindow()
+		w = h.createWindowLocked()
+		created = true
 	}
 	if w != nil {
-		w.Restore()
-		w.Show()
+		if !created {
+			w.Restore()
+			w.Show()
+		}
 		w.Focus()
 	}
 	return w
 }
 
 func (h *desktopHost) createWindow() *application.WebviewWindow {
+	h.winOpMu.Lock()
+	defer h.winOpMu.Unlock()
+	return h.createWindowLocked()
+}
+
+func (h *desktopHost) createWindowLocked() *application.WebviewWindow {
+	// Per-window close gate: set to true permanently by enterLiteMode() before
+	// calling w.Close(). Because Wails v3 dispatches WindowClosing asynchronously
+	// over an event channel, a shared flag reset right after w.Close() would
+	// race back to false before the hook runs and accidentally cancel the close.
+	allowClose := &atomic.Bool{}
 	w := h.app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:     "0key",
 		Width:     980,
@@ -146,7 +201,7 @@ func (h *desktopHost) createWindow() *application.WebviewWindow {
 	})
 	if h.ownsGateway {
 		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-			if h.allowQuit.Load() || h.closingForLite.Load() {
+			if h.allowQuit.Load() || allowClose.Load() {
 				return
 			}
 			if cur, err := h.store.Load(); err == nil && cur.GatewayDisabled {
@@ -159,6 +214,7 @@ func (h *desktopHost) createWindow() *application.WebviewWindow {
 	}
 	h.winMu.Lock()
 	h.win = w
+	h.winAllowClose = allowClose
 	h.winMu.Unlock()
 	return w
 }
@@ -172,14 +228,14 @@ func (h *desktopHost) scheduleLiteModeIfConfigured() {
 		return
 	}
 	dur := time.Duration(d.LiteModeIdleMins) * time.Minute
-	h.winMu.Lock()
+	h.idleMu.Lock()
 	if h.idleTimer != nil {
 		h.idleTimer.Stop()
 	}
 	h.idleTimer = time.AfterFunc(dur, func() {
 		h.enterLiteMode()
 	})
-	h.winMu.Unlock()
+	h.idleMu.Unlock()
 }
 
 // enterLiteMode closes/destroys the WebView window to free memory while keeping
@@ -188,19 +244,32 @@ func (h *desktopHost) enterLiteMode() {
 	if !h.ownsGateway {
 		return
 	}
+	h.winOpMu.Lock()
+	defer h.winOpMu.Unlock()
+
+	h.stopIdleTimer()
+
 	h.winMu.Lock()
-	if h.idleTimer != nil {
-		h.idleTimer.Stop()
-		h.idleTimer = nil
-	}
 	w := h.win
+	allowClose := h.winAllowClose
 	h.win = nil
+	h.winAllowClose = nil
 	h.winMu.Unlock()
 
 	if w != nil {
-		h.closingForLite.Store(true)
+		if allowClose != nil {
+			allowClose.Store(true)
+		}
+		// Navigate to about:blank before closing so WebKit/WebKitGTK immediately
+		// tears down the SPA DOM, JS heap, and SSE stream even if the engine keeps
+		// a warm standby WebContent process alive.
+		w.SetURL("about:blank")
 		w.Close()
-		h.closingForLite.Store(false)
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			debug.FreeOSMemory()
+			trimOSMemory()
+		}()
 	}
 }
 
@@ -246,7 +315,7 @@ func (h *desktopHost) showQuitPrompt() {
 	if h.api != nil {
 		h.api.RequestQuit()
 	}
-	h.openOrFocusWindow()
+	go h.openOrFocusWindow()
 }
 
 func (h *desktopHost) requestQuit() {
@@ -278,11 +347,10 @@ func Run(s *store.Store) error {
 
 	// Single-gateway model: if no gateway is healthy on port (and not in direct mode),
 	// run one in-process. Secondary instances do not own the gateway or create a tray.
-	var allowQuit, closingForLite atomic.Bool
+	var allowQuit atomic.Bool
 	host := &desktopHost{
-		store:          s,
-		allowQuit:      &allowQuit,
-		closingForLite: &closingForLite,
+		store:     s,
+		allowQuit: &allowQuit,
 	}
 
 	var localGW *gateway.Gateway
@@ -379,7 +447,7 @@ func Run(s *store.Store) error {
 		tray.SetMenu(buildTrayMenu(app, host, s))
 		if runtime.GOOS == "windows" {
 			tray.OnClick(func() {
-				host.openOrFocusWindow()
+				go host.openOrFocusWindow()
 			})
 			tray.OnRightClick(func() {
 				host.refreshTrayMenu()

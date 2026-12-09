@@ -14,8 +14,10 @@ import (
 const DefaultGatewayPort = 4100
 
 var (
-	saveHookMu sync.RWMutex
-	saveHook   func(s *Store, prev, next *Data)
+	saveHookMu        sync.RWMutex
+	saveHook          func(s *Store, prev, next *Data)
+	vaultRewrapHookMu sync.RWMutex
+	vaultRewrapHook   func(s *Store)
 )
 
 // RegisterSaveHook registers a callback invoked after Store.Save persists a
@@ -26,10 +28,21 @@ func RegisterSaveHook(fn func(s *Store, prev, next *Data)) {
 	saveHookMu.Unlock()
 }
 
+// RegisterVaultRewrapHook registers a callback invoked after ChangeMasterPassword
+// or ChangeKDF updates the vault's protected key envelope.
+func RegisterVaultRewrapHook(fn func(s *Store)) {
+	vaultRewrapHookMu.Lock()
+	vaultRewrapHook = fn
+	vaultRewrapHookMu.Unlock()
+}
+
 // Store reads and writes the app's data under one directory.
 type Store struct {
 	Dir       string
 	BackupDir string
+
+	vaultMu  sync.RWMutex
+	vaultKey []byte
 }
 
 // ResolveDir returns the app config directory in XDG priority order across all OSes:
@@ -90,7 +103,9 @@ func Open() (*Store, error) {
 	} else {
 		_ = os.MkdirAll(bakDir, 0o700)
 	}
-	return &Store{Dir: dir, BackupDir: bakDir}, nil
+	st := &Store{Dir: dir, BackupDir: bakDir}
+	_ = st.UnlockVaultFromEnv()
+	return st, nil
 }
 
 // BackupBaseDir returns the base directory for backups (XDG data dir when

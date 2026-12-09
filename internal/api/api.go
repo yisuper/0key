@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -31,6 +32,9 @@ import (
 	"github.com/agent-0key/agent-0key/internal/store"
 )
 
+// AppVersion is set by cmd/0key at startup so /0key/api/status can report it.
+var AppVersion = "dev"
+
 // Host abstracts desktop-specific capabilities (Wails vs WebUI/CLI).
 type Host interface {
 	IsDesktop() bool
@@ -38,6 +42,7 @@ type Host interface {
 	HideToTray()
 	ConfirmQuit()
 	OnStateChanged()
+	SaveFileDialog(defaultFilename string) (string, error)
 }
 
 // HeadlessHost is the default Host for WebUI and background gateway processes.
@@ -48,6 +53,9 @@ func (HeadlessHost) Notify(string, string) {}
 func (HeadlessHost) HideToTray()           {}
 func (HeadlessHost) ConfirmQuit()          {}
 func (HeadlessHost) OnStateChanged()       {}
+func (HeadlessHost) SaveFileDialog(string) (string, error) {
+	return "", fmt.Errorf("save file dialog is only available in desktop mode")
+}
 
 // Options configures the management API handler.
 type Options struct {
@@ -158,16 +166,28 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /0key/api/backups/app/{id}/restore", s.handleRestoreAppBackup)
 	mux.HandleFunc("DELETE /0key/api/backups/app/{id}", s.handleDeleteAppBackup)
 	mux.HandleFunc("GET /0key/api/backups/app/export", s.handleExportAppBackup)
+	mux.HandleFunc("POST /0key/api/backups/app/export", s.handleExportAppBackup)
+	mux.HandleFunc("POST /0key/api/backups/app/export-file", s.handleExportAppBackupToFile)
 	mux.HandleFunc("POST /0key/api/backups/app/import", s.handleImportAppBackup)
 	mux.HandleFunc("POST /0key/api/backups/agents/snapshot", s.handleSnapshotAgentConfigs)
 
 	mux.HandleFunc("GET /0key/api/activity", s.handleListActivity)
 	mux.HandleFunc("GET /0key/api/events", s.handleEvents)
 	mux.HandleFunc("GET /0key/api/app/poll", s.handleAppPoll)
+	mux.HandleFunc("GET /0key/api/vault/status", s.handleVaultStatus)
+	mux.HandleFunc("POST /0key/api/vault/setup", s.handleVaultSetup)
+	mux.HandleFunc("POST /0key/api/vault/unlock", s.handleVaultUnlock)
+	mux.HandleFunc("POST /0key/api/vault/lock", s.handleVaultLock)
+	mux.HandleFunc("POST /0key/api/vault/change-password", s.handleVaultChangePassword)
+	mux.HandleFunc("POST /0key/api/vault/kdf", s.handleVaultChangeKDF)
 	mux.HandleFunc("GET /0key/api/extension/status", s.handleExtensionStatus)
 	mux.HandleFunc("POST /0key/api/extension/install-host", s.handleExtensionInstallHost)
 	mux.HandleFunc("POST /0key/api/extension/uninstall-host", s.handleExtensionUninstallHost)
 	mux.HandleFunc("POST /0key/api/extension/notify", s.handleExtensionNotify)
+	mux.HandleFunc("OPTIONS /0key/api/extension/bridge/{action}", s.handleExtensionBridgeCORS)
+	mux.HandleFunc("POST /0key/api/extension/bridge/ping", s.handleExtensionBridgePing)
+	mux.HandleFunc("POST /0key/api/extension/bridge/import", s.handleExtensionBridgeImport)
+	mux.HandleFunc("POST /0key/api/extension/bridge/import-batch", s.handleExtensionBridgeImportBatch)
 	mux.HandleFunc("POST /0key/api/app/hide", s.handleAppHide)
 	mux.HandleFunc("POST /0key/api/app/quit", s.handleAppQuit)
 
@@ -256,6 +276,124 @@ func (s *Server) requireKeyAccess(w http.ResponseWriter) bool {
 	return false
 }
 
+func (s *Server) handleVaultStatus(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.store.VaultStatus())
+}
+
+func (s *Server) handleVaultSetup(w http.ResponseWriter, r *http.Request) {
+	if !s.requireKeyAccess(w) {
+		return
+	}
+	var body struct {
+		Password string `json:"password"`
+		KDF      string `json:"kdf"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.store.SetupVaultWithKDF(body.Password, body.KDF); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, store.ErrVaultAlreadyInitialized) {
+			status = http.StatusConflict
+		}
+		writeErr(w, status, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "vault"})
+	writeJSON(w, http.StatusOK, s.store.VaultStatus())
+}
+
+func (s *Server) handleVaultUnlock(w http.ResponseWriter, r *http.Request) {
+	if !s.requireKeyAccess(w) {
+		return
+	}
+	var body struct {
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.store.UnlockVault(body.Password); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, store.ErrInvalidMasterPassword) {
+			status = http.StatusUnauthorized
+		}
+		writeErr(w, status, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "vault"})
+	writeJSON(w, http.StatusOK, s.store.VaultStatus())
+}
+
+func (s *Server) handleVaultLock(w http.ResponseWriter, _ *http.Request) {
+	if !s.requireKeyAccess(w) {
+		return
+	}
+	s.mu.Lock()
+	s.store.LockVault()
+	s.mu.Unlock()
+	s.broadcast("state_changed", map[string]string{"scope": "vault"})
+	writeJSON(w, http.StatusOK, s.store.VaultStatus())
+}
+
+func (s *Server) handleVaultChangePassword(w http.ResponseWriter, r *http.Request) {
+	if !s.requireKeyAccess(w) {
+		return
+	}
+	var body struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.store.ChangeMasterPassword(body.CurrentPassword, body.NewPassword); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, store.ErrInvalidMasterPassword) {
+			status = http.StatusUnauthorized
+		}
+		writeErr(w, status, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "vault"})
+	writeJSON(w, http.StatusOK, s.store.VaultStatus())
+}
+
+func (s *Server) handleVaultChangeKDF(w http.ResponseWriter, r *http.Request) {
+	if !s.requireKeyAccess(w) {
+		return
+	}
+	var body struct {
+		CurrentPassword string `json:"current_password"`
+		KDF             string `json:"kdf"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.store.ChangeKDF(body.CurrentPassword, body.KDF); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, store.ErrInvalidMasterPassword) {
+			status = http.StatusUnauthorized
+		}
+		writeErr(w, status, err)
+		return
+	}
+	s.broadcast("state_changed", map[string]string{"scope": "vault"})
+	writeJSON(w, http.StatusOK, s.store.VaultStatus())
+}
+
 func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	d, err := s.store.Load()
 	if err != nil {
@@ -297,6 +435,13 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	homeDir, _ := os.UserHomeDir()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"home_dir": homeDir,
+		"app": map[string]any{
+			"version":    AppVersion,
+			"os":         runtime.GOOS,
+			"arch":       runtime.GOARCH,
+			"config_dir": s.store.Dir,
+			"backup_dir": s.store.BackupBaseDir(),
+		},
 		"gateway": map[string]any{
 			"running": running,
 			"port":    port,
@@ -323,6 +468,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 			"allow_key_access": s.allowKeyAccess,
 			"owns_gateway":     s.gw != nil,
 		},
+		"vault": s.store.VaultStatus(),
 	})
 }
 
@@ -587,56 +733,86 @@ func (s *Server) handleAddProvider(w http.ResponseWriter, r *http.Request) {
 var faviconLinkRe = regexp.MustCompile(`(?i)<link[^>]+rel=["'][^"']*icon[^"']*["'][^>]*>`)
 var hrefAttrRe = regexp.MustCompile(`(?i)href=["']([^"']+)["']`)
 
+const faviconUserAgent = "Mozilla/5.0 (compatible; 0key/1.0)"
+
+func fetchImageDataURL(ctx context.Context, imgURL string) string {
+	trimmed := strings.TrimSpace(imgURL)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(trimmed), "data:image/") {
+		if len(trimmed) <= 256*1024 {
+			return trimmed
+		}
+		return ""
+	}
+	fctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	client := netproxy.NewClient(6 * time.Second)
+	req, err := http.NewRequestWithContext(fctx, http.MethodGet, trimmed, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("User-Agent", faviconUserAgent)
+	req.Header.Set("Accept", "image/*,*/*;q=0.8")
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024+1))
+	if err != nil || len(data) == 0 || len(data) > 256*1024 {
+		return ""
+	}
+	ct := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]))
+	if ct == "" || ct == "application/octet-stream" || ct == "text/plain" {
+		ct = http.DetectContentType(data)
+		if strings.Contains(strings.ToLower(string(data[:min(256, len(data))])), "<svg") {
+			ct = "image/svg+xml"
+		}
+	}
+	if !strings.HasPrefix(ct, "image/") {
+		return ""
+	}
+	return "data:" + ct + ";base64," + base64.StdEncoding.EncodeToString(data)
+}
+
 func fetchFaviconDataURL(ctx context.Context, rawURL string) string {
-	u, err := url.Parse(rawURL)
+	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return ""
 	}
 	origin := u.Scheme + "://" + u.Host
-	fctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	client := netproxy.NewClient(3 * time.Second)
-
-	tryImage := func(imgURL string) string {
-		req, err := http.NewRequestWithContext(fctx, http.MethodGet, imgURL, nil)
-		if err != nil {
-			return ""
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return ""
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return ""
-		}
-		data, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024+1))
-		if err != nil || len(data) == 0 || len(data) > 256*1024 {
-			return ""
-		}
-		ct := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]))
-		if ct == "" || ct == "application/octet-stream" || ct == "text/plain" {
-			ct = http.DetectContentType(data)
-			if strings.Contains(strings.ToLower(string(data[:min(256, len(data))])), "<svg") {
-				ct = "image/svg+xml"
-			}
-		}
-		if !strings.HasPrefix(ct, "image/") {
-			return ""
-		}
-		return "data:" + ct + ";base64," + base64.StdEncoding.EncodeToString(data)
+	originURL, err := url.Parse(origin + "/")
+	if err != nil {
+		return ""
 	}
+	fctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	client := netproxy.NewClient(6 * time.Second)
 
 	// 1. Try parsing <link rel="icon" href="..."> from homepage HTML first.
 	if req, err := http.NewRequestWithContext(fctx, http.MethodGet, origin+"/", nil); err == nil {
+		req.Header.Set("User-Agent", faviconUserAgent)
+		req.Header.Set("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
 		if resp, err := client.Do(req); err == nil {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
 			resp.Body.Close()
 			for _, tag := range faviconLinkRe.FindAllString(string(body), 5) {
 				if m := hrefAttrRe.FindStringSubmatch(tag); len(m) == 2 {
-					if ref, err := url.Parse(strings.TrimSpace(m[1])); err == nil {
-						resolved := u.ResolveReference(ref).String()
-						if dataURL := tryImage(resolved); dataURL != "" {
+					href := strings.TrimSpace(m[1])
+					if strings.HasPrefix(strings.ToLower(href), "data:image/") {
+						if dataURL := fetchImageDataURL(fctx, href); dataURL != "" {
+							return dataURL
+						}
+						continue
+					}
+					if ref, err := url.Parse(href); err == nil {
+						resolved := originURL.ResolveReference(ref).String()
+						if dataURL := fetchImageDataURL(fctx, resolved); dataURL != "" {
 							return dataURL
 						}
 					}
@@ -647,7 +823,7 @@ func fetchFaviconDataURL(ctx context.Context, rawURL string) string {
 
 	// 2. Fallback to standard favicon paths.
 	for _, path := range []string{"/favicon.svg", "/favicon.png", "/favicon.ico"} {
-		if dataURL := tryImage(origin + path); dataURL != "" {
+		if dataURL := fetchImageDataURL(fctx, origin+path); dataURL != "" {
 			return dataURL
 		}
 	}
@@ -1051,6 +1227,8 @@ type ImportPayload struct {
 	Type    string `json:"_type,omitempty"`
 	Text    string `json:"text,omitempty"`
 	URL     string `json:"url"`
+	SiteURL string `json:"site_url,omitempty"`
+	IconURL string `json:"icon_url,omitempty"`
 	Key     string `json:"key"`
 	Name    string `json:"name,omitempty"`
 	KeyName string `json:"key_name,omitempty"`
@@ -1166,7 +1344,19 @@ func ImportKeyWithResult(ctx context.Context, st *store.Store, payload ImportPay
 		}
 		p = d.FindProvider(provName)
 		p.IsNew = true
-		if fav := fetchFaviconDataURL(ctx, baseURL); fav != "" {
+	}
+	if p != nil && p.Icon == nil {
+		var fav string
+		if strings.TrimSpace(payload.IconURL) != "" {
+			fav = fetchImageDataURL(ctx, payload.IconURL)
+		}
+		if fav == "" && strings.TrimSpace(payload.SiteURL) != "" && !strings.EqualFold(strings.TrimSpace(payload.SiteURL), baseURL) {
+			fav = fetchFaviconDataURL(ctx, payload.SiteURL)
+		}
+		if fav == "" {
+			fav = fetchFaviconDataURL(ctx, baseURL)
+		}
+		if fav != "" {
 			p.Icon = &store.ProviderIcon{DataURL: fav}
 		}
 	}
@@ -1689,6 +1879,7 @@ func (s *Server) handleListAgents(w http.ResponseWriter, _ *http.Request) {
 		AllowedProtocols    []store.Protocol `json:"allowed_protocols"`
 		GatewayKeyMasked    string           `json:"gateway_key_masked,omitempty"`
 		IssuesCount         int              `json:"issues_count"`
+		CanDelete           bool             `json:"can_delete"`
 	}
 	homeDir, _ := os.UserHomeDir()
 	gwOnline := s.gw != nil
@@ -1742,6 +1933,7 @@ func (s *Server) handleListAgents(w http.ResponseWriter, _ *http.Request) {
 			AllowedProtocols:    a.EffectiveProtocols(),
 			GatewayKeyMasked:    masked,
 			IssuesCount:         issues,
+			CanDelete:           a.CanDelete(),
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"agents": views})
@@ -2077,8 +2269,8 @@ func (s *Server) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, fmt.Errorf("agent %q not found", id))
 		return
 	}
-	if !a.IsManual() {
-		writeErr(w, http.StatusBadRequest, fmt.Errorf("auto-scanned agent cannot be deleted; hide it instead"))
+	if !a.CanDelete() {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("auto-scanned agent with an existing config path cannot be deleted; hide it instead"))
 		return
 	}
 	ref, err := d.RemoveAgent(a.ID)
@@ -2542,18 +2734,57 @@ func (s *Server) handleDeleteAppBackup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
-func (s *Server) handleExportAppBackup(w http.ResponseWriter, r *http.Request) {
+type exportBackupReq struct {
+	IncludeKeys    *bool  `json:"include_keys"`
+	Encrypt        bool   `json:"encrypt"`
+	MasterPassword string `json:"master_password"`
+	ExportPassword string `json:"export_password"`
+}
+
+func (s *Server) buildExportBackupBytes(r *http.Request) ([]byte, int, error) {
 	includeKeys := r.URL.Query().Get("include_keys") != "0" && r.URL.Query().Get("include_keys") != "false"
-	if includeKeys && !s.allowKeyAccess {
-		writeErr(w, http.StatusForbidden, fmt.Errorf("exporting API keys is disabled in WebUI unless started with --allow-key-access"))
-		return
+	var body exportBackupReq
+	if r.Method == http.MethodPost && r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.IncludeKeys != nil {
+			includeKeys = *body.IncludeKeys
+		}
 	}
+	if includeKeys && !s.allowKeyAccess {
+		return nil, http.StatusForbidden, fmt.Errorf("exporting API keys is disabled in WebUI unless started with --allow-key-access")
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if s.store.VaultStatus().Initialized && (body.Encrypt || includeKeys) {
+		if err := s.store.VerifyMasterPassword(body.MasterPassword); err != nil {
+			if errors.Is(err, store.ErrInvalidMasterPassword) {
+				return nil, http.StatusUnauthorized, err
+			}
+			return nil, http.StatusInternalServerError, err
+		}
+	}
+
 	mgr := backup.NewAppManager(s.store.BackupBaseDir())
+	if body.Encrypt {
+		raw, err := mgr.ExportEncrypted(s.store, includeKeys, body.ExportPassword)
+		if err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		return raw, http.StatusOK, nil
+	}
 	raw, err := mgr.Export(s.store, includeKeys)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		return nil, http.StatusInternalServerError, err
+	}
+	return raw, http.StatusOK, nil
+}
+
+func (s *Server) handleExportAppBackup(w http.ResponseWriter, r *http.Request) {
+	raw, code, err := s.buildExportBackupBytes(r)
+	if err != nil {
+		writeErr(w, code, err)
 		return
 	}
 	filename := fmt.Sprintf("0key-backup-%s.json", time.Now().Format("20060102-150405"))
@@ -2561,6 +2792,37 @@ func (s *Server) handleExportAppBackup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(raw)
+}
+
+func (s *Server) handleExportAppBackupToFile(w http.ResponseWriter, r *http.Request) {
+	if !s.host.IsDesktop() {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("saving backup directly to disk requires desktop mode"))
+		return
+	}
+	raw, code, err := s.buildExportBackupBytes(r)
+	if err != nil {
+		writeErr(w, code, err)
+		return
+	}
+	defaultFilename := fmt.Sprintf("0key-backup-%s.json", time.Now().Format("20060102-150405"))
+	path, err := s.host.SaveFileDialog(defaultFilename)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if strings.TrimSpace(path) == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"cancelled": true})
+		return
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"cancelled": false,
+		"path":      path,
+		"filename":  filepath.Base(path),
+	})
 }
 
 func (s *Server) handleImportAppBackup(w http.ResponseWriter, r *http.Request) {
@@ -2571,6 +2833,7 @@ func (s *Server) handleImportAppBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	mapHomeParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("map_home_dir")))
 	mapHomeDir := mapHomeParam == "1" || mapHomeParam == "true"
+	decryptPassword := r.Header.Get("X-Backup-Password")
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 20<<20))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -2589,11 +2852,16 @@ func (s *Server) handleImportAppBackup(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	mgr := backup.NewAppManager(s.store.BackupBaseDir())
 	bundle, err := mgr.ImportWithOptions(s.store, raw, backup.RestoreOptions{
-		Scope:      scope,
-		MapHomeDir: mapHomeDir,
+		Scope:           scope,
+		MapHomeDir:      mapHomeDir,
+		DecryptPassword: decryptPassword,
 	})
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		code := http.StatusBadRequest
+		if errors.Is(err, store.ErrInvalidMasterPassword) || errors.Is(err, backup.ErrBackupPasswordRequired) {
+			code = http.StatusUnauthorized
+		}
+		writeErr(w, code, err)
 		return
 	}
 	s.broadcast("state_changed", map[string]string{"scope": "all"})

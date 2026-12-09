@@ -15,6 +15,11 @@ on:
         required: false
         type: boolean
         default: false
+      force_extension:
+        description: "Force building & publishing the browser extension even if extension/ did not change"
+        required: false
+        type: boolean
+        default: false
 
 # Security: deny all permissions by default; grant minimal permissions per job.
 permissions: {}
@@ -40,6 +45,7 @@ jobs:
       tag: ${{ steps.validate.outputs.tag }}
       commit_sha: ${{ steps.validate.outputs.commit_sha }}
       is_prerelease: ${{ steps.validate.outputs.is_prerelease }}
+      extension_changed: ${{ steps.validate.outputs.extension_changed }}
     steps:
       - name: Checkout repository (tags only)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,6 +61,7 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_FORCE_EXTENSION: ${{ inputs.force_extension }}
         run: |
           set -euo pipefail
 
@@ -84,13 +91,35 @@ jobs:
             IS_PRERELEASE="true"
           fi
 
+          EXTENSION_CHANGED="false"
+          if [ "$INPUT_FORCE_EXTENSION" = "true" ]; then
+            EXTENSION_CHANGED="true"
+            echo "Browser extension build forced via workflow_dispatch input."
+          else
+            PREV_TAG="$(git describe --tags --abbrev=0 --match "v*" "${COMMIT_SHA}^" 2>/dev/null || true)"
+            if [ -z "$PREV_TAG" ]; then
+              EXTENSION_CHANGED="true"
+              echo "No previous release tag found; marking browser extension as changed."
+            else
+              EXT_DIFF="$(git diff --name-only "${PREV_TAG}" "${COMMIT_SHA}" -- extension/ ':!extension/README.md' ':!extension/**/.DS_Store')"
+              if [ -n "$EXT_DIFF" ]; then
+                EXTENSION_CHANGED="true"
+                echo "Browser extension changed since ${PREV_TAG}:"
+                echo "$EXT_DIFF"
+              else
+                echo "No browser extension code changes since ${PREV_TAG}; skipping extension release."
+              fi
+            fi
+          fi
+
           {
             echo "tag=${RAW_TAG}"
             echo "commit_sha=${COMMIT_SHA}"
             echo "is_prerelease=${IS_PRERELEASE}"
+            echo "extension_changed=${EXTENSION_CHANGED}"
           } >> "$GITHUB_OUTPUT"
 
-          echo "Validated release tag: ${RAW_TAG} -> ${COMMIT_SHA} (prerelease=${IS_PRERELEASE})"
+          echo "Validated release tag: ${RAW_TAG} -> ${COMMIT_SHA} (prerelease=${IS_PRERELEASE}, extension_changed=${EXTENSION_CHANGED})"
 
   # ---------------------------------------------------------------------------
   # 2. Build shared React/Vite frontend ONCE for deterministic embedding
@@ -205,8 +234,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config \
-            libgtk-3-dev \
-            libwebkit2gtk-4.1-dev
+            libgtk-4-dev \
+            libwebkitgtk-6.0-dev
 
       - name: Build GUI binary
         shell: bash
@@ -224,7 +253,7 @@ jobs:
 
           OUT="dist/0key-${TARGET_OS}-${TARGET_ARCH}-gui${TARGET_EXT}"
           if [ "$TARGET_OS" = "linux" ]; then
-            go build -tags gtk3 -trimpath -buildvcs=false \
+            go build -trimpath -buildvcs=false \
               -ldflags "-s -w -buildid= -X main.version=${VERSION}" \
               -o "$OUT" ./cmd/0key
           elif [ "$TARGET_OS" = "darwin" ]; then
@@ -389,11 +418,75 @@ jobs:
           overwrite: true
 
   # ---------------------------------------------------------------------------
-  # 5. Verify completeness, generate checksums & SLSA attestations, publish
+  # 5. Build & sign browser extension (ONLY when extension/ code changed)
+  # ---------------------------------------------------------------------------
+  build-extension:
+    name: Build & Sign Browser Extension
+    needs: [prepare]
+    if: needs.prepare.outputs.extension_changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      extension_id: ${{ steps.pack.outputs.extension_id }}
+      extension_version: ${{ steps.pack.outputs.extension_version }}
+    steps:
+      - name: Checkout pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit_sha }}
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Pack & sign browser extension (CRX3 + ZIP)
+        id: pack
+        shell: bash
+        env:
+          EXTENSION_PRIVATE_KEY: ${{ secrets.EXTENSION_PRIVATE_KEY }}
+          VERSION: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "${EXTENSION_PRIVATE_KEY:-}" ]; then
+            echo "::error::Secret EXTENSION_PRIVATE_KEY is not set. Configure it in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          mkdir -p dist
+          go run ./scripts/pack-extension \
+            -src extension \
+            -version "${VERSION}" \
+            -out-crx dist/0key-extension.crx \
+            -out-zip dist/0key-extension.zip \
+            -github-output "$GITHUB_OUTPUT"
+
+      - name: Upload extension artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-extension
+          path: |
+            dist/0key-extension.crx
+            dist/0key-extension.zip
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  # ---------------------------------------------------------------------------
+  # 6. Verify completeness, generate checksums & SLSA attestations, publish
   # ---------------------------------------------------------------------------
   release:
     name: Checksum, Attest & Publish Release
-    needs: [prepare, build-gui, build-nogui]
+    needs: [prepare, build-gui, build-nogui, build-extension]
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.build-gui.result == 'success' &&
+      needs.build-nogui.result == 'success' &&
+      (needs.build-extension.result == 'success' || needs.build-extension.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -411,6 +504,8 @@ jobs:
       - name: Verify all expected binaries exist & generate SHA-256 checksums
         working-directory: release-dist
         shell: bash
+        env:
+          EXTENSION_CHANGED: ${{ needs.prepare.outputs.extension_changed }}
         run: |
           set -euo pipefail
 
@@ -431,6 +526,13 @@ jobs:
             "0key-windows-arm64-nogui.exe"
           )
 
+          if [ "$EXTENSION_CHANGED" = "true" ]; then
+            EXPECTED_FILES+=(
+              "0key-extension.crx"
+              "0key-extension.zip"
+            )
+          fi
+
           for f in "${EXPECTED_FILES[@]}"; do
             if [ ! -f "$f" ]; then
               echo "::error::Missing expected release artifact: $f"
@@ -450,6 +552,55 @@ jobs:
             release-dist/0key-*
             release-dist/checksums.txt
 
+      - name: Prepare Release Notes
+        shell: bash
+        env:
+          EXTENSION_CHANGED: ${{ needs.prepare.outputs.extension_changed }}
+          EXTENSION_ID: ${{ needs.build-extension.outputs.extension_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          {
+            if [ "$EXTENSION_CHANGED" = "true" ]; then
+              cat <<EOF
+          ### Browser Extension (0key Companion)
+
+          This release includes an updated browser extension (Extension ID: \`${EXTENSION_ID}\`):
+          - **\`0key-extension.crx\`**: Signed CRX3 package (drag into \`chrome://extensions\` with Developer Mode enabled).
+          - **\`0key-extension.zip\`**: Unpacked archive with the same fixed Extension ID (unzip and click **Load unpacked** if your browser blocks off-store \`.crx\` installation).
+
+          EOF
+            fi
+            cat <<EOF
+          ### macOS Note (Unsigned / Ad-hoc Signed)
+
+          This release is not yet notarized with an Apple Developer ID certificate. If macOS Gatekeeper blocks the downloaded app or binary, remove the quarantine attribute once:
+
+          \`\`\`bash
+          # For 0key.app (after unzipping 0key-darwin-<arch>-gui.app.zip)
+          xattr -cr 0key.app
+
+          # For standalone CLI/GUI binary
+          chmod +x 0key-darwin-<arch>-<gui|nogui>
+          xattr -d com.apple.quarantine 0key-darwin-<arch>-<gui|nogui>
+          \`\`\`
+
+          ### Verify SHA-256 Checksums
+
+          \`\`\`bash
+          sha256sum -c checksums.txt --ignore-missing
+          \`\`\`
+
+          ### Verify Binary Provenance (SLSA Attestation)
+
+          All release binaries are built exclusively by GitHub Actions from this repository and attested with SLSA build provenance:
+
+          \`\`\`bash
+          gh attestation verify 0key-<os>-<arch>-<gui|nogui> --repo ${REPO}
+          \`\`\`
+          EOF
+          } > release-body.md
+
       - name: Publish GitHub Release (idempotent)
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
@@ -458,33 +609,7 @@ jobs:
           prerelease: ${{ needs.prepare.outputs.is_prerelease == 'true' }}
           fail_on_unmatched_files: true
           generate_release_notes: true
+          body_path: release-body.md
           files: |
             release-dist/0key-*
             release-dist/checksums.txt
-          body: |
-            ### macOS Note (Unsigned / Ad-hoc Signed)
-
-            This release is not yet notarized with an Apple Developer ID certificate. If macOS Gatekeeper blocks the downloaded app or binary, remove the quarantine attribute once:
-
-            ```bash
-            # For 0key.app (after unzipping 0key-darwin-<arch>-gui.app.zip)
-            xattr -cr 0key.app
-
-            # For standalone CLI/GUI binary
-            chmod +x 0key-darwin-<arch>-<gui|nogui>
-            xattr -d com.apple.quarantine 0key-darwin-<arch>-<gui|nogui>
-            ```
-
-            ### Verify SHA-256 Checksums
-
-            ```bash
-            sha256sum -c checksums.txt --ignore-missing
-            ```
-
-            ### Verify Binary Provenance (SLSA Attestation)
-
-            All release binaries are built exclusively by GitHub Actions from this repository and attested with SLSA build provenance:
-
-            ```bash
-            gh attestation verify 0key-<os>-<arch>-<gui|nogui> --repo ${{ github.repository }}
-            ```

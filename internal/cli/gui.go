@@ -13,6 +13,7 @@ func guiCmd() *cobra.Command {
 		Short: "Launch the desktop GUI and system tray",
 		Args:  cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
+			gui.LoadShellEnv()
 			s, err := store.Open()
 			if err != nil {
 				return err

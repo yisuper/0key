@@ -2,9 +2,11 @@ package backup
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -417,3 +419,172 @@ func TestAgentBackupDeleteAndPrunePreservesOldest(t *testing.T) {
 		t.Fatalf("expected 0 remaining after DeleteAll, got %d", len(after))
 	}
 }
+
+func TestEncryptedLocalBackupAndPasswordExport(t *testing.T) {
+	dir := t.TempDir()
+	st := &store.Store{Dir: dir, BackupDir: dir}
+
+	const masterPW = "vault-master-pass-123"
+	const secretVal = "sk-super-secret-live-key-9876543210"
+	if err := st.SetupVault(masterPW); err != nil {
+		t.Fatal(err)
+	}
+	d, err := st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.AddProvider("acme", "https://api.acme.test"); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := d.AddKey("acme", "prod", "default", secretVal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSecret(ref, secretVal); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveWithoutHook(d); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewAppManager(st.BackupBaseDir())
+
+	// 1. Local on-disk backup MUST NOT contain plaintext API key.
+	entry, err := mgr.CreateWithSummary(st, "manual", "Manual backup", true, 10)
+	if err != nil {
+		t.Fatalf("CreateWithSummary: %v", err)
+	}
+	bakRaw, err := os.ReadFile(filepath.Join(mgr.Dir, entry.ID+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(bakRaw), secretVal) {
+		t.Fatalf("local backup file leaked plaintext API key!")
+	}
+	if !strings.Contains(string(bakRaw), `"encrypted_secrets"`) {
+		t.Fatalf("expected encrypted_secrets envelope in local backup")
+	}
+
+	// Mutate secret, then restore local backup -> original secret recovered.
+	if err := st.SetSecret(ref, "sk-mutated-value"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Restore(st, entry.ID); err != nil {
+		t.Fatalf("Restore local encrypted backup: %v", err)
+	}
+	got, err := st.GetSecret(ref)
+	if err != nil || got != secretVal {
+		t.Fatalf("expected restored secret %q, got %q err=%v", secretVal, got, err)
+	}
+
+	// 2. Password-encrypted export MUST NOT contain plaintext API key or export password.
+	const exportPW = "export-bundle-pass-456"
+	encBytes, err := mgr.ExportEncrypted(st, true, exportPW)
+	if err != nil {
+		t.Fatalf("ExportEncrypted: %v", err)
+	}
+	if strings.Contains(string(encBytes), secretVal) || strings.Contains(string(encBytes), exportPW) {
+		t.Fatalf("encrypted export leaked plaintext!")
+	}
+
+	// Importing into a fresh vault with a DIFFERENT master password:
+	dir2 := t.TempDir()
+	st2 := &store.Store{Dir: dir2, BackupDir: dir2}
+	if err := st2.SetupVault("other-machine-master-pw"); err != nil {
+		t.Fatal(err)
+	}
+	mgr2 := NewAppManager(st2.BackupBaseDir())
+
+	if _, err := mgr2.ImportWithOptions(st2, encBytes, RestoreOptions{Scope: RestoreScopeAll}); !errors.Is(err, ErrBackupPasswordRequired) {
+		t.Fatalf("expected ErrBackupPasswordRequired, got %v", err)
+	}
+	if _, err := mgr2.ImportWithOptions(st2, encBytes, RestoreOptions{Scope: RestoreScopeAll, DecryptPassword: "wrong-export-pw"}); !errors.Is(err, store.ErrInvalidMasterPassword) {
+		t.Fatalf("expected ErrInvalidMasterPassword, got %v", err)
+	}
+	if _, err := mgr2.ImportWithOptions(st2, encBytes, RestoreOptions{Scope: RestoreScopeAll, DecryptPassword: exportPW}); err != nil {
+		t.Fatalf("ImportWithOptions encrypted: %v", err)
+	}
+	got2, err := st2.GetSecret(ref)
+	if err != nil || got2 != secretVal {
+		t.Fatalf("expected decrypted imported secret %q, got %q err=%v", secretVal, got2, err)
+	}
+	// Verify target machine's secrets.json is still encrypted (no plaintext on disk).
+	rawSec2, err := os.ReadFile(filepath.Join(dir2, "secrets.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawSec2), secretVal) {
+		t.Fatalf("target secrets.json leaked plaintext!")
+	}
+}
+
+func TestChangeMasterPasswordRewrapsHistoricalBackups(t *testing.T) {
+	EnableSaveHook()
+
+	dir := t.TempDir()
+	st := &store.Store{Dir: dir}
+	const oldPW = "old-master-password-1"
+	const newPW = "new-master-password-2"
+	if err := st.SetupVault(oldPW); err != nil {
+		t.Fatalf("SetupVault: %v", err)
+	}
+
+	d := &store.Data{Version: 1, GatewayPort: 4100}
+	_ = d.AddProvider("acme", "https://api.acme.test")
+	ref1, _ := d.AddKey("acme", "k1", "default", "sk-historical-key-1111")
+	if err := st.SetSecret(ref1, "sk-historical-key-1111"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveWithoutHook(d); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewAppManager(st.BackupBaseDir())
+	entry, err := mgr.CreateWithSummary(st, "manual", "Before deletion", true, 10)
+	if err != nil {
+		t.Fatalf("CreateWithSummary: %v", err)
+	}
+	bakPath := filepath.Join(mgr.Dir, entry.ID+".json")
+	beforeBytes, err := os.ReadFile(bakPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Delete key1 from active store, then change master password.
+	_, _ = d.RemoveKey("acme", "k1")
+	_ = st.DeleteSecret(ref1)
+	_ = st.SaveWithoutHook(d)
+
+	if err := st.ChangeMasterPassword(oldPW, newPW); err != nil {
+		t.Fatalf("ChangeMasterPassword: %v", err)
+	}
+
+	afterBytes, err := os.ReadFile(bakPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(beforeBytes) == string(afterBytes) {
+		t.Fatalf("expected historical backup envelope to be re-wrapped after master password change")
+	}
+
+	// Restoring the historical backup into a fresh store must ONLY unlock with newPW, not oldPW,
+	// and must still preserve the historically deleted key1 secret.
+	restoreDir := t.TempDir()
+	st2 := &store.Store{Dir: restoreDir}
+	mgr2 := NewAppManager(st2.BackupBaseDir())
+	if _, err := mgr2.ImportWithOptions(st2, afterBytes, RestoreOptions{Scope: RestoreScopeAll}); err != nil {
+		t.Fatalf("ImportWithOptions: %v", err)
+	}
+	if err := st2.UnlockVault(oldPW); !errors.Is(err, store.ErrInvalidMasterPassword) {
+		t.Fatalf("old master password should no longer unlock historical backup, got %v", err)
+	}
+	if err := st2.UnlockVault(newPW); err != nil {
+		t.Fatalf("new master password should unlock historical backup: %v", err)
+	}
+	got, err := st2.GetSecret(ref1)
+	if err != nil || got != "sk-historical-key-1111" {
+		t.Fatalf("expected historical secret preserved after rewrap, got %q err=%v", got, err)
+	}
+}
+
+

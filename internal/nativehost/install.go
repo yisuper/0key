@@ -152,25 +152,69 @@ func ResolveBinaryPath(override string) (string, error) {
 	return abs, nil
 }
 
+// extraLinuxManifestPaths returns additional NativeMessagingHosts manifest paths
+// for Snap-packaged Chromium browsers on Ubuntu/Linux when those browser profiles exist.
+func extraLinuxManifestPaths(browser string) []string {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil
+	}
+	fileName := HostName + ".json"
+	var candidates []string
+	switch strings.ToLower(strings.TrimSpace(browser)) {
+	case "chromium":
+		candidates = append(candidates,
+			filepath.Join(home, "snap", "chromium", "common", "chromium"),
+			filepath.Join(home, ".var", "app", "org.chromium.Chromium", "config", "chromium"),
+		)
+	case "chrome":
+		candidates = append(candidates,
+			filepath.Join(home, ".var", "app", "com.google.Chrome", "config", "google-chrome"),
+		)
+	case "brave":
+		candidates = append(candidates,
+			filepath.Join(home, "snap", "brave", "current", ".config", "BraveSoftware", "Brave-Browser"),
+			filepath.Join(home, ".var", "app", "com.brave.Browser", "config", "BraveSoftware", "Brave-Browser"),
+		)
+	case "edge":
+		candidates = append(candidates,
+			filepath.Join(home, ".var", "app", "com.microsoft.Edge", "config", "microsoft-edge"),
+		)
+	}
+	var out []string
+	for _, base := range candidates {
+		if fi, err := os.Stat(base); err == nil && fi.IsDir() {
+			out = append(out, filepath.Join(base, "NativeMessagingHosts", fileName))
+		}
+	}
+	return out
+}
+
 // WriteLauncher writes the OS-appropriate wrapper script that invokes "<binary> native-host".
 // Chromium Native Messaging manifests require "path" to be an executable with no arguments.
 func WriteLauncher(dataDir, binaryPath string) (string, error) {
 	hostDir := filepath.Join(dataDir, "native-host")
-	if err := os.MkdirAll(hostDir, 0o700); err != nil {
+	if err := os.MkdirAll(hostDir, 0o755); err != nil {
 		return "", err
 	}
 	if runtime.GOOS == "windows" {
 		launcher := filepath.Join(hostDir, "0key-native-host.cmd")
-		content := fmt.Sprintf("@echo off\r\n\"%s\" native-host %%*\r\n", binaryPath)
-		if err := os.WriteFile(launcher, []byte(content), 0o700); err != nil {
+		content := fmt.Sprintf("@echo off\r\n\"%s\" native-host\r\n", binaryPath)
+		if err := os.WriteFile(launcher, []byte(content), 0o755); err != nil {
 			return "", err
 		}
 		return launcher, nil
 	}
 	launcher := filepath.Join(hostDir, "0key-native-host.sh")
 	escaped := strings.ReplaceAll(binaryPath, "'", "'\\''")
-	content := fmt.Sprintf("#!/bin/sh\nexec '%s' native-host \"$@\"\n", escaped)
+	content := fmt.Sprintf("#!/bin/sh\nexec '%s' native-host\n", escaped)
 	if err := os.WriteFile(launcher, []byte(content), 0o755); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(launcher, 0o755); err != nil {
 		return "", err
 	}
 	return launcher, nil
@@ -253,6 +297,11 @@ func Install(browsers []string, extensionIDs []string, binaryOverride string, re
 		if err := os.WriteFile(manifestPath, raw, 0o644); err != nil {
 			return nil, fmt.Errorf("write manifest for %s: %w", browser, err)
 		}
+		for _, extraPath := range extraLinuxManifestPaths(browser) {
+			if err := os.MkdirAll(filepath.Dir(extraPath), 0o755); err == nil {
+				_ = os.WriteFile(extraPath, raw, 0o644)
+			}
+		}
 		if err := registerPlatformHost(browser, manifestPath); err != nil {
 			return nil, fmt.Errorf("register native host for %s: %w", browser, err)
 		}
@@ -288,8 +337,36 @@ func Uninstall(browsers []string) ([]string, error) {
 		} else if !os.IsNotExist(err) {
 			return nil, err
 		}
+		for _, extraPath := range extraLinuxManifestPaths(browser) {
+			if err := os.Remove(extraPath); err == nil {
+				removed = append(removed, extraPath)
+			}
+		}
 	}
 	return removed, nil
+}
+
+// IsOriginAllowed reports whether origin (e.g. "chrome-extension://<id>" or
+// "chrome-extension://<id>/") is registered in any installed Native Messaging manifest.
+func IsOriginAllowed(origin string) bool {
+	clean := strings.TrimSpace(strings.ToLower(origin))
+	if !strings.HasPrefix(clean, "chrome-extension://") {
+		return false
+	}
+	if !strings.HasSuffix(clean, "/") {
+		clean += "/"
+	}
+	for _, st := range Status() {
+		if !st.Installed {
+			continue
+		}
+		for _, allowed := range st.AllowedOrigins {
+			if strings.EqualFold(strings.TrimSpace(allowed), clean) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Status inspects all supported browsers on this OS for installed Native Messaging manifests.

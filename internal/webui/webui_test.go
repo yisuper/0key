@@ -26,11 +26,11 @@ func TestWebUIAuthAndCSRFAndKeyGuard(t *testing.T) {
 
 	h := srv.Handler()
 
-	// 1. Unauthenticated API call returns 401.
+	// 1. Unauthenticated API call returns 401 with auth_required code.
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/0key/api/status", nil))
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 unauthenticated, got %d", rec.Code)
+	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), `"code":"auth_required"`) {
+		t.Fatalf("expected 401 with auth_required code, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// 2. Login via ?key=... sets session cookie and redirects to /.

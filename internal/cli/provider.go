@@ -81,7 +81,7 @@ func providerCmd() *cobra.Command {
 		Short: "Remove a provider and its keys",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			return withData(func(s *store.Store, d *store.Data) error {
+			return withUnlockedData(func(s *store.Store, d *store.Data) error {
 				refs, err := d.RemoveProvider(args[0])
 				if err != nil {
 					return err
@@ -164,6 +164,9 @@ func providerCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := ensureVaultUnlocked(s); err != nil {
+				return err
+			}
 			res, err := api.ImportKeyWithResult(cmd.Context(), s, payload)
 			if err != nil {
 				return err
@@ -222,7 +225,7 @@ type keySyncReport struct {
 
 func runProviderSync(ctx context.Context, name string) error {
 	var reports []keySyncReport
-	err := withData(func(s *store.Store, d *store.Data) error {
+	err := withUnlockedData(func(s *store.Store, d *store.Data) error {
 		p := d.FindProvider(name)
 		if p == nil {
 			return fmt.Errorf("provider %q not found", name)
@@ -301,7 +304,7 @@ type keyTestReport struct {
 }
 
 func runProviderTest(ctx context.Context, name string, probe bool, onlyModel string) error {
-	s, d, err := readData()
+	s, d, err := readUnlockedData()
 	if err != nil {
 		return err
 	}

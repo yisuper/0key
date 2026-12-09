@@ -29,14 +29,17 @@ endif
 OUT_GUI := $(DIST_DIR)/0key-$(GOOS)-$(GOARCH)$(EXE)
 OUT_NOGUI := $(DIST_DIR)/0key-$(GOOS)-$(GOARCH)-nogui$(EXE)
 OUT_APP := $(DIST_DIR)/0key-$(GOOS)-$(GOARCH).app
+WIN_ARCH ?= amd64
+OUT_WIN_APP := $(DIST_DIR)/0key-windows-$(WIN_ARCH)-gui.exe
 
-.PHONY: help ui build build-nogui cross-nogui macos-app test install clean
+.PHONY: help ui build build-nogui cross-nogui macos-app windows-app test install clean
 
 help:
 	@echo "Targets:"
 	@echo "  make ui           Build shared React/Vite frontend into internal/uiassets/dist"
 	@echo "  make build        Build full binary (CLI/TUI/Gateway/WebUI/GUI) -> $(OUT_GUI)"
 	@echo "  make macos-app    Build double-clickable macOS .app bundle      -> $(OUT_APP)"
+	@echo "  make windows-app  Build double-clickable Windows GUI exe        -> $(OUT_WIN_APP) (WIN_ARCH=amd64|arm64)"
 	@echo "  make build-nogui  Build pure-Go headless binary (no CGO)       -> $(OUT_NOGUI)"
 	@echo "  make cross-nogui  Cross-compile nogui binaries for macOS/Linux/Windows into $(DIST_DIR)/"
 	@echo "  make test         Run Go test suite (both GUI and nogui builds)"
@@ -107,6 +110,11 @@ macos-app: build
 		/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$(OUT_APP)" 2>/dev/null || true; \
 	fi
 	@echo "Built $(OUT_APP) (double-click in Finder to launch GUI without Terminal)"
+
+windows-app:
+	@mkdir -p $(DIST_DIR)
+	CGO_ENABLED=0 GOOS=windows GOARCH=$(WIN_ARCH) $(GO) build -trimpath -buildvcs=false -ldflags "-H=windowsgui $(LDFLAGS)" -o $(OUT_WIN_APP) ./cmd/0key
+	@echo "Built $(OUT_WIN_APP) (double-click in Explorer to launch GUI without Console)"
 
 build-nogui:
 	@mkdir -p $(DIST_DIR)

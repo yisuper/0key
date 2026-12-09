@@ -4,34 +4,76 @@
 // 2. 通过 Chrome Native Messaging（dev.zerokey.host）与本机 0key 进程安全通信
 
 const NATIVE_HOST_NAME = "dev.zerokey.host";
+const LOCAL_BRIDGE_BASE = "http://127.0.0.1:4100/0key/api/extension/bridge";
 const tabStates = new Map();
+
+async function callLocalBridge(message) {
+  let endpoint = "";
+  let body = {};
+  if (message.action === "ping") {
+    endpoint = "/ping";
+  } else if (message.action === "import_key") {
+    endpoint = "/import";
+    body = message.payload || {};
+  } else if (message.action === "import_batch") {
+    endpoint = "/import-batch";
+    body = { payloads: message.payloads || [] };
+  } else {
+    return null;
+  }
+
+  try {
+    const resp = await fetch(LOCAL_BRIDGE_BASE + endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    if (!resp.ok) {
+      return null;
+    }
+    const data = await resp.json();
+    return {
+      ...(data || {}),
+      connected: true,
+      transport: "http",
+      extensionId: chrome.runtime.id
+    };
+  } catch {
+    return null;
+  }
+}
 
 function callNativeHost(message) {
   return new Promise((resolve) => {
+    const fallbackOrError = async (errMsg) => {
+      const bridgeResp = await callLocalBridge(message);
+      if (bridgeResp) {
+        resolve(bridgeResp);
+        return;
+      }
+      resolve({
+        ok: false,
+        connected: false,
+        extensionId: chrome.runtime.id,
+        error: errMsg || "Native host unavailable"
+      });
+    };
+
     try {
       chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, message, (response) => {
         if (chrome.runtime.lastError) {
-          resolve({
-            ok: false,
-            connected: false,
-            extensionId: chrome.runtime.id,
-            error: chrome.runtime.lastError.message || "Native host unavailable"
-          });
+          fallbackOrError(chrome.runtime.lastError.message);
           return;
         }
         resolve({
           ...(response || {}),
           connected: true,
+          transport: "native",
           extensionId: chrome.runtime.id
         });
       });
     } catch (err) {
-      resolve({
-        ok: false,
-        connected: false,
-        extensionId: chrome.runtime.id,
-        error: err && err.message ? err.message : String(err)
-      });
+      fallbackOrError(err && err.message ? err.message : String(err));
     }
   });
 }
